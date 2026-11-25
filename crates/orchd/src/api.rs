@@ -530,17 +530,23 @@ pub async fn kill_session(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<serde_json::Value> {
-    /* **Closing a stopped row puts it in the archive.** Its process is gone, so
-    there is nothing to kill, and the row would otherwise stay owed a resume you
-    do not want. */
+    /* **Closing a stopped or sleeping row puts it in the archive.** Its process
+    is gone, so there is nothing to kill, and the row would otherwise stay owed a
+    resume you do not want. Its exit skipped what a last exit owes the workspace,
+    because the conversation was coming back (`spawn::watch_session_exit`); it is not
+    now, so that is paid here. */
     let dismissed = app
         .with_session(id, |s| {
-            (!s.state.is_live() && s.killed.is_some()).then(|| s.killed = None)
+            (!s.state.is_live() && (s.killed.is_some() || s.asleep)).then(|| {
+                s.killed = None;
+                s.asleep = false;
+                s.workspace.clone()
+            })
         })
         .await
-        .flatten()
-        .is_some();
-    if dismissed {
+        .flatten();
+    if let Some(ws) = dismissed {
+        crate::spawn::left_workspace(&app, &ws).await;
         app.notify().await;
         return Ok(Json(json!({ "archived": id })));
     }
@@ -4081,6 +4087,44 @@ mod tests {
 
     /// The whole point of the channel: the agent's poll is released by the answer
     /// rather than by a timeout, and it comes back carrying the choice.
+    /// Closing a sleeping row archives it: no process to kill, and no longer owed
+    /// a resume. A live row with no process is still refused.
+    #[tokio::test]
+    async fn closing_a_sleeping_session_archives_it() {
+        use crate::model::{Session, State, MAIN};
+
+        let (app, dir) = crate::testutil::app("close-asleep");
+        let (sleeper, ghost) = (Uuid::new_v4(), Uuid::new_v4());
+        {
+            let mut inner = app.inner.write().await;
+            let mut s = Session::new(sleeper, MAIN.to_string(), dir.clone(), None);
+            s.set_state(State::Exited);
+            s.had_a_turn = true;
+            s.asleep = true;
+            inner.sessions.insert(sleeper, s);
+            let mut g = Session::new(ghost, MAIN.to_string(), dir.clone(), None);
+            g.set_state(State::Working);
+            inner.sessions.insert(ghost, g);
+        }
+
+        let Ok(Json(answer)) = kill_session(State(app.clone()), Path(sleeper)).await else {
+            panic!("a sleeping row closes");
+        };
+        assert_eq!(answer["archived"], sleeper.to_string());
+        // Read in a statement of its own: a guard held to the end of the test
+        // would block the write lock the next close takes.
+        let owed = {
+            let inner = app.inner.read().await;
+            let s = &inner.sessions[&sleeper];
+            s.asleep || s.killed.is_some()
+        };
+        assert!(!owed, "and is owed no resume");
+        assert!(
+            kill_session(State(app.clone()), Path(ghost)).await.is_err(),
+            "a live row with no process has nothing to close"
+        );
+    }
+
     #[tokio::test]
     async fn an_answer_releases_the_poll_the_agent_is_sitting_in() {
         use crate::model::{Interaction, InteractionOption, Session, MAIN};

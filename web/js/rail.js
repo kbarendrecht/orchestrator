@@ -2512,7 +2512,8 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
     // The worktree, not the session: the row is the only place a worktree is
     // visible, so its workspace-level action lives here too.
     [moveLabel, null, moveDo],
-    ['close', 'bad', s.alive ? () => closeSession(s.id) : null],
+    // A sleeping or stopped row closes too: into the archive, no longer owed a resume.
+    ['close', 'bad', s.alive || isStopped(s) ? () => closeSession(s.id) : null],
     ['delete', 'bad', () => deleteSession(s)],
   ]);
   return btn;

@@ -3521,7 +3521,17 @@ try {
     await page.click(`#rail .sess[data-id="${sleeper}"]`, { button: 'right' })
     const again = await item.waitFor({ timeout: 5000 }).then(() => item.isEnabled(), () => true)
     check(!again, 'and a sleeping row offers no second sleep')
-    await page.keyboard.press('Escape')
+    // Close is offered, though: a sleeper you are done with goes to the archive.
+    const close = page.locator('#ctxmenu:not([hidden]) button', { hasText: /^close$/ })
+    const closable = await close.waitFor({ timeout: 5000 }).then(() => close.isEnabled(), () => false)
+    check(closable, 'and a sleeping row offers close')
+    if (closable) await close.click()
+    else await page.keyboard.press('Escape')
+    const archived = await until('the sleeper to be archived', async () => {
+      const s = await t.session(sleeper)
+      return !!s && !s.asleep && !s.killed
+    }).then(() => true, () => false)
+    check(archived, 'and closing it puts it in the archive, owed no resume')
   }
 
   /* --- the mouse's back and forward buttons walk the sessions --------------- */
