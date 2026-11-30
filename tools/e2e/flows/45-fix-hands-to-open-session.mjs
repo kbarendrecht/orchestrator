@@ -47,4 +47,20 @@ export async function run(t) {
   // started, so nothing may claim a run is going.
   const auto = (await t.state()).automation?.[PR]
   assert.ok(!auto || auto.state !== 'running', `no fix run is recorded, got ${JSON.stringify(auto)}`)
+
+  /* **A sleeping session still holds the branch.** The press used to read it as
+     nobody there and start a second session on the same tree. Now it goes in the
+     sleeper's inbox and wakes it, and the agent hears it once its prompt is up. */
+  await t.settled(session)
+  await t.api('POST', `/api/session/${session}/sleep`)
+  await until('the session to sleep', async () => {
+    const s = await t.session(session)
+    return !!s && s.asleep && !s.alive
+  })
+  const before = (await t.state()).sessions.length
+  const asleep = await t.api('POST', `/api/pr/${PR}/fix-pr`)
+  assert.equal(asleep.session, session, 'the press goes to the sleeping session')
+  assert.equal((await t.state()).sessions.length, before, 'and no second session is started')
+  await until('the woken session to be typed the fix', async () =>
+    t.agentLog().split(`turn: /orchd:fix-pr ${PR}`).length - 1 === 2, { timeout: 30_000 })
 }

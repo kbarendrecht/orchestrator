@@ -41,6 +41,8 @@ pub async fn pr_handle_review(
     let session =
         crate::triage::spawn_command_session(&app, number, &pr.head_ref, Pass::HANDLE_REVIEW)
             .await?;
+    // A sleeper on the branch was handed the command in its inbox; this wakes it.
+    crate::api::wake_for_a_message(&app, session).await;
     Ok(Json(json!({ "session": session })))
 }
 

@@ -286,7 +286,7 @@ pub(crate) async fn hand_to_live_session(
         .or(with_process)
         .or_else(|| live.first().copied())
     else {
-        return Ok(None);
+        return hand_to_sleeper(app, &ws, pr, command).await;
     };
     /* **Landing on it is half the press, and it used to be all of it.** This
     returned the id alone: the rail selected the session you already had,
@@ -335,6 +335,37 @@ pub(crate) async fn hand_to_live_session(
             Ok(Some(id))
         }
     }
+}
+
+/// Hand the command to a session asleep in `ws`, the newest if there are several.
+///
+/// **A sleeper still holds the branch**, so it is asked rather than a second
+/// session started on the same tree. The command goes in its inbox, and the route
+/// that asked wakes the session (`api::wake_for_a_message`), as it does for any
+/// message to a sleeper: the inbox rides the resume and is typed in once the
+/// prompt is up. `None` when nobody sleeps there.
+async fn hand_to_sleeper(
+    app: &Arc<AppState>,
+    ws: &str,
+    pr: u64,
+    command: &str,
+) -> Result<Option<SessionId>> {
+    let found = {
+        let inner = app.inner.read().await;
+        inner
+            .sessions
+            .values()
+            .filter(|s| s.workspace == ws && s.asleep && !s.state.is_live())
+            .max_by_key(|s| s.created_at)
+            .map(|s| (s.id, s.agent))
+    };
+    let Some((id, agent)) = found else {
+        return Ok(None);
+    };
+    let line = agent.skill_line(command, &pr.to_string());
+    app.with_session(id, |s| s.inbox.push(line)).await;
+    app.notify().await;
+    Ok(Some(id))
 }
 
 /// Spawn an interactive session pinned to a PR's head branch, and type a slash

@@ -1389,7 +1389,7 @@ async fn is_asleep(app: &Arc<AppState>, id: SessionId) -> bool {
 /// did. The inbox rides the resume (`spawn::Carried`) and `SessionStart` types it
 /// in once the prompt is up.
 ///
-async fn wake_for_a_message(app: &Arc<AppState>, id: SessionId) -> bool {
+pub(crate) async fn wake_for_a_message(app: &Arc<AppState>, id: SessionId) -> bool {
     if !is_asleep(app, id).await {
         return false;
     }
@@ -3774,6 +3774,8 @@ pub async fn fix_pr(
         crate::triage::settle_dirty(&app, number, &head, how).await?;
     }
     let session = crate::fix_pr::start(&app, number).await?;
+    // A sleeper on the branch was handed the command in its inbox; this wakes it.
+    wake_for_a_message(&app, session).await;
     Ok(Json(json!({ "session": session })))
 }
 
