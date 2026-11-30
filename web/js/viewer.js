@@ -1078,7 +1078,16 @@ export function paintMarkdown(blocks) {
       const pre = el('pre', 'md-code');
       const lang = b.lang ? langFor(`x.${b.lang}`) : null;
       paintRanges(pre, b.text, hlTokens(b.text, lang));
-      frag.appendChild(pre);
+      /* A copy button over the block's corner, beside the `pre` rather than in
+         it, so the block's text stays exactly the code. It copies the raw text,
+         not what the colouring drew. */
+      const box = el('div', 'md-codebox');
+      const copy = el('button', 'md-copy', 'Copy');
+      copy.type = 'button';
+      copy.title = 'Copy this code block';
+      copy.onclick = () => void copyText(b.text).then((ok) => toast(ok ? 'copied' : 'could not copy', !ok));
+      box.append(pre, copy);
+      frag.appendChild(box);
     } else if (b.kind === 'quote') {
       const q = el('blockquote', 'md-quote');
       /* `append(...)` rather than a loop over `childNodes`: that list is live, so

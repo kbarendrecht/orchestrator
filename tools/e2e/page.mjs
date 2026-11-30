@@ -3039,6 +3039,22 @@ try {
       && shape.code === 'const x = 1' && shape.href === 'https://example.com/' && shape.rows === 0,
     `the blocks arrive as elements, got ${JSON.stringify(shape)}`,
   )
+  /* **A code block copies its own text.** The clipboard is caught rather than
+     read, because the page's copy goes through `navigator.clipboard` first and a
+     headless Chrome may refuse a read; what is asserted is the text it was handed. */
+  await page.hover('#fvsrc .md .md-codebox')
+  const copied = await page.evaluate(async () => {
+    /** @type {string[]} */
+    const got = []
+    const was = navigator.clipboard.writeText
+    navigator.clipboard.writeText = async (t) => { got.push(t) }
+    document.querySelector('#fvsrc .md .md-copy')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await new Promise((r) => setTimeout(r, 50))
+    navigator.clipboard.writeText = was
+    return got
+  })
+  check(JSON.stringify(copied) === '["const x = 1"]', `a code block's Copy hands over exactly its code, got ${JSON.stringify(copied)}`)
+
   /* The two the painter got wrong, asserted on the shape rather than the text:
      a quote keeps both of its paragraphs, and an indented item is a list inside
      a list rather than a sibling. */

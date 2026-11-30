@@ -2827,6 +2827,16 @@ select.opfield,input.opfield{appearance:none}
   background:var(--surface);border:1px solid var(--line);border-radius:3px;
   padding:10px 12px;margin:0 0 1em;overflow:auto;white-space:pre;
 }
+/* The block's copy button sits in its top-right corner and shows on hover or
+   focus, so it never covers code at rest. */
+.md-codebox{position:relative}
+.md-copy{
+  position:absolute;top:6px;right:6px;padding:1px 8px;font-size:calc(11px * var(--fs));
+  color:var(--faint-solid);background:var(--raised);border:1px solid var(--line);border-radius:var(--r);
+  opacity:0;transition:opacity .12s;
+}
+.md-codebox:hover .md-copy,.md-copy:focus-visible{opacity:1}
+.md-copy:hover{color:var(--text);border-color:var(--faint-solid)}
 .md-tick{
   font-family:var(--code);font-size:.92em;
   background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:1px 4px;
