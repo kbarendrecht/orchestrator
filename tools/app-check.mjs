@@ -498,6 +498,44 @@ try {
   if (kept.has_transcript) ok(`and its conversation is still there in ${kept.workspace}`)
   else bad(`the session came back with no transcript: ${JSON.stringify(kept)}`)
   await shot('5-restarted')
+
+  // --- 7. the restart after Homebrew replaced the bundle ----------------------
+  //
+  /* **Stage 6 restarts a bundle nobody touched; an upgrade does not.** `brew
+     upgrade --cask` moves the running `.app` away and puts a freshly downloaded
+     one, carrying `com.apple.quarantine`, at the same path, and only then does the
+     bar offer Restart. So this does what brew does, to the bundle the app is
+     running from, and asks for the same restart. macOS only: the bundle and the
+     quarantine are the point. */
+  const bundle = appBin.includes('.app/') ? appBin.slice(0, appBin.indexOf('.app/') + 4) : null
+  if (process.platform === 'darwin' && bundle) {
+    console.log('\n7. restart after the bundle was replaced, the way brew upgrades it')
+    const run = (/** @type {string} */ cmd, /** @type {string[]} */ args) => new Promise((resolve, reject) =>
+      execFile(cmd, args, (e, out, err) => (e ? reject(new Error(`${cmd} ${args.join(' ')}: ${err || e.message}`)) : resolve(out))))
+    const fresh = `${bundle}.fresh`
+    const old = `${bundle}.old`
+    await run('ditto', [bundle, fresh])
+    const stamp = Math.floor(Date.now() / 1000).toString(16)
+    await run('xattr', ['-rw', 'com.apple.quarantine', `0083;${stamp};Homebrew Cask;`, fresh])
+    fs.renameSync(bundle, old)
+    fs.renameSync(fresh, bundle)
+    ok('replaced the running bundle with a quarantined copy')
+    const tokenAt = host.token
+    const daemonAt = childPid()
+    const again = await api(host.base, host.base, host.token, 'POST', '/api/window/restart')
+    if (again.status !== 200) bad(`the restart was refused: ${JSON.stringify(again.json)}`)
+    else ok('asked the window to restart')
+    const replaced = await until('the app to come back from the replaced bundle', async () => {
+      const token = await tokenOf(host.base)
+      if (!token || token === tokenAt) return null
+      const daemon = childPid()
+      return daemon && daemon !== daemonAt ? { token, daemon } : null
+    }, 90)
+    ok(`it came back, and its checkout's daemon is pid ${replaced.daemon}, was ${daemonAt}`)
+    relaunched = { base: host.base, token: replaced.token }
+    host = relaunched
+    fs.rmSync(old, { recursive: true, force: true })
+  }
 } catch (e) {
   bad(String(e?.message ?? e))
   if (outFile && fs.existsSync(outFile)) {
