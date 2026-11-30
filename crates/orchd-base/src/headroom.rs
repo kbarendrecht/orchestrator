@@ -90,6 +90,27 @@ pub fn below_floor() -> bool {
     available_mb().is_some_and(|free| free < FLOOR_MB)
 }
 
+/// Give up an OOM protection inherited from whoever launched us.
+///
+/// GNOME runs the shell at `oom_score_adj` -1000 and every app it starts inherits
+/// that, so the app, each checkout daemon, each session and every test runner an
+/// agent starts were all unkillable. When an agent's jest run filled the machine
+/// the kernel had nothing big to pick and killed the session's dbus instead,
+/// which logs the desktop out. 0 is the default every other process runs at, and
+/// raising your own value needs no privilege. A missing file (macOS) is a no-op.
+pub fn drop_inherited_oom_protection() {
+    raise_oom_score_adj(Path::new("/proc/self/oom_score_adj"));
+}
+
+fn raise_oom_score_adj(path: &Path) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    if text.trim().parse::<i32>().is_ok_and(|adj| adj < 0) {
+        let _ = std::fs::write(path, "0");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +145,31 @@ mod tests {
         let p = dir.join("meminfo");
         std::fs::write(&p, "MemTotal: 32302708 kB\n").unwrap();
         assert_eq!(read_available(&p), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A protection is dropped to the default, and a value somebody raised on
+    /// purpose is left alone: lowering it would need a privilege we do not have.
+    #[test]
+    fn only_a_negative_oom_score_adj_is_raised() {
+        let dir = std::env::temp_dir().join(format!("orchd-oom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("oom_score_adj");
+        for (before, after) in [
+            ("-1000\n", "0"),
+            ("-500\n", "0"),
+            ("0\n", "0\n"),
+            ("300\n", "300\n"),
+        ] {
+            std::fs::write(&p, before).unwrap();
+            raise_oom_score_adj(&p);
+            assert_eq!(
+                std::fs::read_to_string(&p).unwrap(),
+                after,
+                "from {before:?}"
+            );
+        }
+        raise_oom_score_adj(&dir.join("missing"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

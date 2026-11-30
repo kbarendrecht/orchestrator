@@ -43,6 +43,8 @@ async fn main() -> Result<()> {
         say(&format!("orchd {}", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
+    // A terminal `orchd` inherits its shell's value, which on GNOME is -1000 too.
+    orchd::headroom::drop_inherited_oom_protection();
 
     // The same subscriber the app installs, so a daemon in a terminal and a daemon
     // the app spawned leave the same lines in the same place. It used to be a

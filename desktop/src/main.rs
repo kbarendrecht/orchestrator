@@ -148,6 +148,9 @@ fn poisoned_is_still_usable<T>(poisoned: std::sync::PoisonError<T>) -> T {
 }
 
 fn main() {
+    // First, so every daemon, session and tool started below inherits the default.
+    orchd::headroom::drop_inherited_oom_protection();
+
     // Before anything opens a window: a one-shot for the person who wants the
     // entry written now, or written again somewhere the refresh below declines to
     // touch. The launch-time refresh covers the ordinary case.
