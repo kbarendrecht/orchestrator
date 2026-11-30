@@ -290,8 +290,11 @@ fn list_hooks(
             r#"{{"jsonrpc":"2.0","id":2,"method":"hooks/list","params":{{"cwds":[{cwd_json}]}}}}"#
         ),
     );
-    stdin.write_all(ask.as_bytes())?;
-    stdin.flush()?;
+    /* **A failed write is not the answer.** A server that exits at once (a mise
+    shim refusing the worktree) closes stdin before this lands, and returning the
+    broken pipe here lost what it printed. Its stdout closes too, so the wait below
+    ends at once and reports what it said. */
+    let _ = stdin.write_all(ask.as_bytes()).and_then(|()| stdin.flush());
 
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
