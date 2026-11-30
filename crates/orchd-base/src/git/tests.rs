@@ -2411,6 +2411,81 @@ fn unpushed_commits_block_teardown() {
     assert!(!Unpushed::UpToDate.blocks_teardown());
 }
 
+/// A checkout detached on a pushed commit (a QA checkout of a story's head) has
+/// nothing to lose, and one with a commit of its own still does.
+#[test]
+fn a_detached_checkout_counts_only_what_no_remote_has() {
+    let root = std::env::temp_dir().join(format!("orchd-detached-{}", uuid::Uuid::new_v4()));
+    let (origin, main, qa) = (root.join("origin.git"), root.join("main"), root.join("qa"));
+    std::fs::create_dir_all(&root).unwrap();
+    git(
+        &root,
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "develop",
+            origin.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    git(
+        &root,
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            main.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    for (k, v) in [("user.email", "t@t"), ("user.name", "t")] {
+        git(&main, &["config", k, v]).unwrap();
+    }
+    let commit = |cwd: &Path, file: &str| {
+        std::fs::write(cwd.join(file), file).unwrap();
+        git(cwd, &["add", "-A"]).unwrap();
+        git(cwd, &["commit", "-qm", file]).unwrap();
+    };
+    commit(&main, "base");
+    git(&main, &["push", "-q", "origin", "HEAD:develop"]).unwrap();
+    git(&main, &["switch", "-q", "-c", "story"]).unwrap();
+    commit(&main, "story-work");
+    git(&main, &["push", "-q", "origin", "story"]).unwrap();
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            qa.to_str().unwrap(),
+            "origin/story",
+        ],
+    )
+    .unwrap();
+    assert_eq!(current_branch(&qa).unwrap(), "HEAD");
+
+    let pushed = unpushed(&qa, "HEAD", "origin/develop").unwrap();
+    assert!(
+        matches!(&pushed, Unpushed::Detached { commits, .. } if commits.is_empty()),
+        "{pushed:?}"
+    );
+    assert!(
+        !pushed.blocks_teardown(),
+        "a pushed commit has nothing to lose"
+    );
+
+    commit(&qa, "qa-only");
+    let local = unpushed(&qa, "HEAD", "origin/develop").unwrap();
+    assert!(
+        local.blocks_teardown(),
+        "a commit no remote has still blocks: {local:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_fresh_worktree_carrying_nothing_can_still_be_removed() {
     // Branched straight off upstream/develop and never pushed: there is no

@@ -20,6 +20,13 @@ pub enum Unpushed {
         commits: Vec<String>,
     },
     UpToDate,
+    /// A checkout on no branch, at `at`. `commits` is what no remote branch has:
+    /// a QA checkout of a story's head carries none, since origin has them under
+    /// the story's branch.
+    Detached {
+        at: String,
+        commits: Vec<String>,
+    },
 }
 
 impl Unpushed {
@@ -34,7 +41,9 @@ impl Unpushed {
     pub fn blocks_teardown(&self) -> bool {
         match self {
             Unpushed::UpToDate => false,
-            Unpushed::NeverPushed { commits } => !commits.is_empty(),
+            Unpushed::NeverPushed { commits } | Unpushed::Detached { commits, .. } => {
+                !commits.is_empty()
+            }
             Unpushed::Ahead { .. } => true,
         }
     }
@@ -80,6 +89,20 @@ pub fn is_untracked(cwd: &Path, path: &str) -> bool {
 }
 
 pub fn unpushed(cwd: &Path, branch: &str, upstream: &str) -> Result<Unpushed> {
+    /* **A detached checkout has no branch to compare.** `current_branch` reads it
+    as `HEAD`, there is no `origin/HEAD` of it, and every commit past the base
+    counted as unpushed, so a checkout of a pushed commit could never be removed.
+    What can be lost is what no remote branch has. */
+    if branch == "HEAD" {
+        let at = git(cwd, &["rev-parse", "--short", "HEAD"])?
+            .trim()
+            .to_string();
+        let commits = git(cwd, &["log", "HEAD", "--not", "--remotes", "--oneline"])?
+            .lines()
+            .map(|l| l.trim().to_string())
+            .collect();
+        return Ok(Unpushed::Detached { at, commits });
+    }
     let (range, on_origin) = unpushed_range(cwd, branch, upstream);
     if !on_origin {
         let commits = git(cwd, &["log", &range, "--oneline"])

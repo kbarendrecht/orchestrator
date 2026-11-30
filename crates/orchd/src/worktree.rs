@@ -138,6 +138,13 @@ pub async fn preflight(app: &Arc<AppState>, workspace: &str) -> Result<Preflight
                 format!("{} commit(s) not on origin/{branch}", commits.len())
             }
             Unpushed::UpToDate => format!("origin/{branch} is up to date"),
+            Unpushed::Detached { at, commits } if commits.is_empty() => {
+                format!("detached at {at}, and every commit is on a remote branch")
+            }
+            Unpushed::Detached { at, commits } => format!(
+                "detached at {at}, with {} commit(s) no remote branch has",
+                commits.len()
+            ),
         },
     });
 
