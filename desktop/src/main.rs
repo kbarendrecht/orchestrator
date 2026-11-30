@@ -327,18 +327,12 @@ fn main() {
             let ah = app_handle.clone();
             std::thread::spawn(move || {
                 shutdown();
-                /* **The successor starts here, not on the main thread.** The
-                closure below may never run: once Homebrew has replaced the bundle
-                under a running app, macOS can end the main loop first. A spawn
-                does not need the main thread, and the successor waits for this pid
-                before it takes the lock, so the order holds: children gone, the
-                successor, then the exit. */
-                if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
-                    relaunch();
-                }
                 let main = ah.clone();
                 let ran = ah.run_on_main_thread(move || {
                     main.cleanup_before_exit();
+                    if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
+                        relaunch();
+                    }
                     // `None` is a user closing the window; `Some` came from an
                     // `exit(n)` of ours, and a failed start that reports success
                     // is a lie to whatever launched us.
@@ -347,6 +341,9 @@ fn main() {
                 // The loop is held open, so this only happens if it is already
                 // gone; the exit still has to happen.
                 if ran.is_err() {
+                    if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
+                        relaunch();
+                    }
                     std::process::exit(code.unwrap_or(0));
                 }
             });
@@ -1451,8 +1448,6 @@ fn relaunch() {
         Ok(p) => p,
         Err(e) => return tracing::error!("cannot restart, no path to this binary: {e}"),
     };
-    // Before the spawn, so a restart that goes wrong names the step it reached.
-    tracing::info!("restart: children stopped, starting {}", exe.display());
     let args = handoff_args(std::env::args_os().skip(1), std::process::id());
     match std::process::Command::new(&exe).args(&args).spawn() {
         Ok(child) => tracing::info!(pid = child.id(), "restarting"),
