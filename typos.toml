@@ -23,6 +23,9 @@ ges = "ges"
 # changes pane's title (`files` + `name`), beside `filestitle` and `filescount`.
 practic = "practic"
 filesname = "filesname"
+# The Rust terminal UI library Codex is built on, named where the terminal's
+# character widths are matched to it.
+ratatui = "ratatui"
 
 [default.extend-identifiers]
 # `PN` is the start of `PNGs`.
