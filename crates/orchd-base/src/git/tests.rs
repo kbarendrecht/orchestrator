@@ -2887,3 +2887,41 @@ fn a_restack_after_a_squash_merge_keeps_only_its_own_commits() {
         "lower 2\n"
     );
 }
+
+/// A review reads a PR by number, from a remote that need not have its branch,
+/// and checks it out with no branch of its own.
+///
+/// The PR's commit is reachable only through `refs/pull/9/head` here, which is the
+/// case that matters: a PR from a fork has no branch on the base repository.
+#[test]
+fn a_pr_head_is_fetched_by_number_and_checked_out_with_no_branch() {
+    use crate::testutil::{git as sh, scratch, scratch_repo};
+    let remote = scratch_repo("prhead-remote");
+    sh(&remote, &["commit", "-q", "--allow-empty", "-m", "the pr"]);
+    let sha = sh(&remote, &["rev-parse", "HEAD"]);
+    sh(&remote, &["update-ref", "refs/pull/9/head", &sha]);
+    sh(&remote, &["reset", "-q", "--hard", "HEAD~1"]);
+
+    let main = scratch_repo("prhead-main");
+    sh(
+        &main,
+        &["remote", "add", "upstream", &remote.to_string_lossy()],
+    );
+    let got = fetch_pr_head(&main, "upstream", 9).expect("the PR head fetches");
+    assert_eq!(got, sha);
+
+    let tree = scratch("prhead-tree").join("review-9");
+    worktree_add_detached(&main, &tree, &got).expect("a detached tree is cut");
+    assert_eq!(sh(&tree, &["rev-parse", "HEAD"]), sha);
+    assert_eq!(
+        sh(&tree, &["branch", "--show-current"]),
+        "",
+        "no branch was made"
+    );
+
+    let err = format!(
+        "{:#}",
+        fetch_pr_head(&main, "upstream", 10).expect_err("no such PR")
+    );
+    assert!(err.contains("#10"), "the refusal names the PR: {err}");
+}

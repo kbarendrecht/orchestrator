@@ -900,6 +900,9 @@ pub(crate) enum Want<'a> {
         branch: &'a str,
         from: Option<&'a str>,
     },
+    /// No branch, at a commit. A review of someone else's PR: nothing in the tree
+    /// is committed or pushed, so a branch would only be a name to clean up.
+    Detached { at: &'a str },
 }
 
 /// Create a worktree the repo's way if it has one, ours otherwise.
@@ -970,22 +973,26 @@ async fn cut_worktree(
     // one can fetch and a fetch against an unreachable remote parks a runtime worker
     // for as long as git waits.
     let main = app.cfg.main_checkout.clone();
-    let branch = match &want {
-        Want::New { branch, .. } | Want::Existing { branch, .. } => branch.to_string(),
+    /* The branch, or for a detached tree the commit: both are what the checkout
+    is put on, and `at` says which of the two it is. */
+    let (branch, at) = match &want {
+        Want::New { branch, .. } | Want::Existing { branch, .. } => (branch.to_string(), false),
+        Want::Detached { at } => (at.to_string(), true),
     };
     let base = match &want {
         Want::New { base, .. } => Some(base.to_string()),
-        Want::Existing { .. } => None,
+        Want::Existing { .. } | Want::Detached { .. } => None,
     };
     let from = match &want {
         Want::Existing { from, .. } => from.map(str::to_string),
-        Want::New { .. } => None,
+        Want::New { .. } | Want::Detached { .. } => None,
     };
 
     if let Some(made) = hook_cut_worktree(app, name, board).await {
         let (m, tree, b, ba) = (main.clone(), made.clone(), branch.clone(), base.clone());
         let fr = from.clone();
         let applied = tokio::task::spawn_blocking(move || match ba {
+            _ if at => git::checkout_detached(&tree, &b),
             Some(base) => git::checkout_new_branch(&m, &tree, &b, &base),
             None => git::checkout_existing_branch(&m, &tree, &b, fr.as_deref()),
         })
@@ -1017,6 +1024,7 @@ async fn cut_worktree(
         app.create_step("worktree add").await;
     }
     let added = tokio::task::spawn_blocking(move || match base {
+        _ if at => git::worktree_add_detached(&main, &p, &branch),
         Some(base) => git::worktree_add_new(&main, &p, &branch, &base),
         None => git::worktree_add_existing(&main, &p, &branch, from.as_deref()),
     })

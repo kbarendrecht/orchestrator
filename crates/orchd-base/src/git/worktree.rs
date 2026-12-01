@@ -350,6 +350,45 @@ pub fn worktree_add_existing(
     Ok(())
 }
 
+/// The commit a PR's head is at, fetched from `remote` so it is in this repo.
+///
+/// Read by number, not by branch: a PR under review is usually someone else's, from
+/// a fork this checkout has no remote for, and `refs/pull/<n>/head` is where GitHub
+/// keeps every PR's head on the base repository. The sha comes from `ls-remote`
+/// rather than `FETCH_HEAD`, because the daemon fetches in the background and a
+/// second fetch can rewrite `FETCH_HEAD` between this one and the read.
+pub fn fetch_pr_head(main: &Path, remote: &str, pr: u64) -> Result<String> {
+    let reference = format!("refs/pull/{pr}/head");
+    let listed = git(main, &["ls-remote", remote, &reference])?;
+    let Some(sha) = listed.split_whitespace().next().map(str::to_string) else {
+        bail!("{remote} has no {reference}: is #{pr} a pull request on that remote?");
+    };
+    git(main, &["fetch", "-q", remote, &reference])?;
+    // A push between the two calls fetches the newer head; the older one may then
+    // not be here, and saying so beats a worktree add failing on an unknown object.
+    git(main, &["cat-file", "-e", &format!("{sha}^{{commit}}")])
+        .with_context(|| format!("#{pr} moved while it was being fetched, try again"))?;
+    Ok(sha)
+}
+
+/// Add a worktree with no branch, at `at`.
+///
+/// For a review of someone else's PR: nothing in it is committed or pushed, so a
+/// branch would only be a name to clean up afterwards.
+pub fn worktree_add_detached(main: &Path, path: &Path, at: &str) -> Result<()> {
+    let path_str = path.to_string_lossy().into_owned();
+    git(main, &["worktree", "add", "-q", "--detach", &path_str, at])?;
+    Ok(())
+}
+
+/// Put an existing tree on `at`, with no branch. The detached half of
+/// [`checkout_existing_branch`], for a tree the repo's `WorktreeCreate` hook made.
+pub fn checkout_detached(tree: &Path, at: &str) -> Result<()> {
+    refuse_if_dirty(tree, at)?;
+    git(tree, &["checkout", "-q", "--detach", at])?;
+    Ok(())
+}
+
 /// Rebuild an archived session's worktree at the path it was recorded under.
 ///
 /// Transcripts are keyed by working directory, so `--resume` only finds the

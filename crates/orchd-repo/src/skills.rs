@@ -59,6 +59,15 @@ pub const FIX_PR: &str = include_str!("../../../skills/fix-pr/SKILL.md");
 /// for a pane: the person is reading the terminal.
 pub const HANDLE_REVIEW: &str = include_str!("../../../skills/handle-review/SKILL.md");
 
+/// Reviewing a PR, usually someone else's, in a pane with a person watching.
+///
+/// Generalised from the monorepo's own review skill: its evidence bar and its
+/// re-review verdicts are kept, and its rules are not. A repo's rules are found in
+/// the repo (`CLAUDE.md`, `AGENTS.md`, lint configs, its own review guidance), so the
+/// skill means something in a repo it has never seen. A repo with a review it
+/// already trusts sets `review_prompt` and this one is never typed.
+pub const REVIEW: &str = include_str!("../../../skills/review/SKILL.md");
+
 /// The four values a fix run finds in its environment.
 ///
 /// Named here because **the two halves must agree**: `spawn::spawn_fix_pr_session`
@@ -87,6 +96,7 @@ pub const VENDORED: &[(&str, &str)] = &[
     ("orch", ORCH),
     ("fix-pr", FIX_PR),
     ("handle-review", HANDLE_REVIEW),
+    ("review", REVIEW),
 ];
 
 /// The plugin manifest.
@@ -205,7 +215,7 @@ fn write_plugin_at(dir: &Path) -> Result<()> {
 /// **Named, not inferred from [`VENDORED`].** A folder in the plugin dir that is
 /// not vendored may be one this daemon wrote, or one somebody put there by hand,
 /// and only the first is the writer's to remove.
-const RETIRED: &[&str] = &["green", "review", "story"];
+const RETIRED: &[&str] = &["green", "story"];
 
 /// Remove a skill an earlier build wrote and this one no longer ships.
 ///
@@ -253,9 +263,9 @@ mod tests {
         std::fs::create_dir_all(&kept).unwrap();
         std::fs::write(kept.join("SKILL.md"), "---\nname: mine\n---\n").unwrap();
         // Beside a retired skill, a file that is not the writer's.
-        let leftover = dir.join("skills").join("review");
+        let leftover = dir.join("skills").join("story");
         std::fs::create_dir_all(&leftover).unwrap();
-        std::fs::write(leftover.join("SKILL.md"), "---\nname: review\n---\n").unwrap();
+        std::fs::write(leftover.join("SKILL.md"), "---\nname: story\n---\n").unwrap();
         std::fs::write(leftover.join("notes.txt"), "not the daemon's").unwrap();
 
         write_plugin_at(&dir).unwrap();
@@ -274,6 +284,18 @@ mod tests {
             assert!(dir.join("skills").join(name).join("SKILL.md").exists());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A name back in [`VENDORED`] has to leave [`RETIRED`], or the prune that runs
+    /// after the write deletes the skill it just wrote, on every start.
+    #[test]
+    fn no_shipped_skill_is_also_retired() {
+        for name in RETIRED {
+            assert!(
+                !VENDORED.iter().any(|(v, _)| v == name),
+                "{name} is shipped and retired, so the prune removes it right after the write"
+            );
+        }
     }
 
     /// Codex is told each skill by name, file and description, and a skill
@@ -323,6 +345,11 @@ mod tests {
                 "handle-review",
                 HANDLE_REVIEW,
                 &[VAR_PR, VAR_LANGUAGE, VAR_MAY_PUSH][..],
+            ),
+            (
+                "review",
+                REVIEW,
+                &[VAR_PR, VAR_LANGUAGE, VAR_UPSTREAM, VAR_UPSTREAM_REMOTE][..],
             ),
         ] {
             for v in vars {

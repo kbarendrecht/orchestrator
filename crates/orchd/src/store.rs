@@ -67,7 +67,7 @@ impl OnDiskKind {
         match self {
             OnDiskKind::Interactive => false,
             OnDiskKind::Automation { command, .. } => {
-                command != Pass::FIX_PR && command != Pass::HANDLE_REVIEW
+                ![Pass::FIX_PR, Pass::HANDLE_REVIEW, Pass::REVIEW].contains(&command.as_str())
             }
         }
     }
@@ -2798,10 +2798,15 @@ mod tests {
     }
 
     /// A pass this build no longer runs loads as a plain conversation, and says
-    /// it is retired so auto-resume leaves it alone. The two live ones do not.
+    /// it is retired so auto-resume leaves it alone. The live ones do not.
+    ///
+    /// `review` was the overlay's retired pass and is a live one again, for a
+    /// different run. A record of the old one was rewritten as a conversation by
+    /// the first save of any build that retired it, so only a jump straight from a
+    /// build that still had the overlay can meet one.
     #[test]
     fn a_retired_pass_loads_as_a_conversation() {
-        for command in ["review", "story", "triage", "resolve-run", "green"] {
+        for command in ["story", "triage", "resolve-run", "green"] {
             let k = OnDiskKind::Automation {
                 pr: 7,
                 command: command.into(),
@@ -2812,6 +2817,7 @@ mod tests {
         for command in [
             crate::model::Pass::FIX_PR,
             crate::model::Pass::HANDLE_REVIEW,
+            crate::model::Pass::REVIEW,
         ] {
             let k = OnDiskKind::Automation {
                 pr: 7,

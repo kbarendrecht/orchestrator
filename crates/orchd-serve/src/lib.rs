@@ -857,6 +857,8 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         // is typed, so it is the PR to work on rather than a pass over it.
         .route("/api/pr/:number/open", post(review_api::open_pr))
         .route("/api/pr/:number/fix-pr", post(api::fix_pr))
+        // A review of someone else's PR, from the review queue's menu.
+        .route("/api/pr/:number/review", post(review_api::pr_review))
         .route("/api/preview", post(orchd::preview::open))
         .route("/api/file/image", get(orchd::preview::image))
         .route(

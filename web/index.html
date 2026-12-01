@@ -985,6 +985,16 @@
         <input class="settings-in" id="setreviews" type="text" spellcheck="false"
                placeholder="argv, printing the queue as JSON">
       </label>
+
+      <label class="settings-field">
+        <span class="settings-k">Review skill</span>
+        <input class="settings-in" id="setrvprompt" type="text" spellcheck="false"
+               placeholder="empty = /orchd:review {pr}">
+      </label>
+      <p class="settings-help">What <i>review</i> in a queue row's menu types as the
+        session's first line. <code>{pr}</code> is the PR number; without it, the
+        number goes at the end. Set it to use a review the repo already has, like
+        <code>/review {pr}</code>.</p>
     </section>
 
     <!-- `data-config` marks the half that is a *draft* until Save, which is what

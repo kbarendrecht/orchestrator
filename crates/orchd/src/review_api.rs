@@ -46,6 +46,16 @@ pub async fn pr_handle_review(
     Ok(Json(json!({ "session": session })))
 }
 
+/// Review a PR from the review queue: a pane on a detached tree at its head. See
+/// [`crate::triage::spawn_review_session`].
+pub async fn pr_review(
+    State(app): State<Arc<AppState>>,
+    Path(number): Path<u64>,
+) -> ApiResult<serde_json::Value> {
+    let session = crate::triage::spawn_review_session(&app, number).await?;
+    Ok(Json(json!({ "session": session })))
+}
+
 /// Where an `open` request wants the session.
 #[derive(Deserialize)]
 pub struct OpenPr {

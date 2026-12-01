@@ -159,6 +159,11 @@ pub struct Config {
     /// What a story ref printed in a terminal or a note links to. See [`StoryLink`].
     #[serde(default)]
     pub story_link: Option<StoryLink>,
+    /// What a review of someone else's PR types as its first turn, with `{pr}`
+    /// for the number. Unset means the daemon's own `review` skill. See
+    /// [`Settings::review_line`].
+    #[serde(default)]
+    pub review_prompt: Option<String>,
     /// Remove the worktree of a conversation this many days old. `0` never does.
     ///
     /// **The tree, never the conversation.** The row stays in the rail and stays
@@ -434,6 +439,9 @@ pub struct Settings {
     /// Defaulted, so a save from a page that predates it still parses.
     #[serde(default)]
     pub story_link: Option<StoryLink>,
+    /// Defaulted, so a save from a page that predates it still parses.
+    #[serde(default)]
+    pub review_prompt: Option<String>,
 }
 
 /// A story ref the terminals and the markdown viewer turn into a link:
@@ -484,7 +492,29 @@ impl Settings {
             protect_base: cfg.protect_base,
             default_agent: cfg.default_agent,
             story_link: cfg.story_link.clone(),
+            review_prompt: cfg.review_prompt.clone(),
         }
+    }
+
+    /// The first turn of a review of `pr`, when the repo brings its own review.
+    ///
+    /// **A line rather than a skill path**, because a repo that has a review it
+    /// trusts already ships it where its agent finds it (`.claude/skills`, a
+    /// command, an `AGENTS.md` section), and the only thing the daemon has to know
+    /// is how to ask for it. `{pr}` is the number; a line without one gets the
+    /// number appended, which is how every slash command takes it anyway. `None`
+    /// for unset or blank, and the daemon types its own skill.
+    pub fn review_line(&self, pr: u64) -> Option<String> {
+        let line = self
+            .review_prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())?;
+        Some(if line.contains("{pr}") {
+            line.replace("{pr}", &pr.to_string())
+        } else {
+            format!("{line} {pr}")
+        })
     }
 
     /// Whether moving from `self` to `next` gives a different review queue.
@@ -1840,6 +1870,28 @@ mod tests {
     }
 
     #[test]
+    fn a_review_line_fills_the_number_in_or_appends_it() {
+        let with = |line: Option<&str>| Settings {
+            review_prompt: line.map(str::to_string),
+            ..Settings::of(&Config::parse(r#"{"main_checkout":"/tmp/x"}"#).expect("parse"))
+        };
+        assert_eq!(
+            with(None).review_line(7),
+            None,
+            "unset is the daemon's own skill"
+        );
+        assert_eq!(with(Some("  ")).review_line(7), None, "blank is unset");
+        assert_eq!(
+            with(Some("/review {pr} deep")).review_line(7).as_deref(),
+            Some("/review 7 deep")
+        );
+        assert_eq!(
+            with(Some("/review")).review_line(7).as_deref(),
+            Some("/review 7")
+        );
+    }
+
+    #[test]
     fn writing_settings_touches_only_its_keys_and_round_trips() {
         // A slim config must stay slim: merging settings sets the editable keys
         // and leaves everything else (here, just main_checkout) alone.
@@ -1857,6 +1909,7 @@ mod tests {
             protect_base: true,
             default_agent: None,
             story_link: None,
+            review_prompt: None,
         };
         let out = s
             .merge_into(r#"{"main_checkout":"/tmp/x","port":8080}"#)
@@ -1943,6 +1996,7 @@ mod tests {
             protect_base: true,
             default_agent: None,
             story_link: None,
+            review_prompt: None,
         };
         assert!(
             !base.queue_differs(&base),

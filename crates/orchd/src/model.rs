@@ -474,6 +474,9 @@ impl Pass {
     pub const FIX_PR: &'static str = "fix-pr";
     /// The pane pass over a PR's review threads, and the rail's default review verb.
     pub const HANDLE_REVIEW: &'static str = "handle-review";
+    /// A review of a PR, usually someone else's, from the review queue's menu.
+    /// Reads and posts; never pushes.
+    pub const REVIEW: &'static str = "review";
 
     /// The pass a prompt asks for: `/orchd:fix-pr 4` from Claude Code,
     /// `orchd:fix-pr 4` from Codex, the shapes [`Agent::skill_line`] types.
@@ -485,7 +488,7 @@ impl Pass {
             .strip_prefix('/')
             .unwrap_or(word)
             .strip_prefix("orchd:")?;
-        [Self::FIX_PR, Self::HANDLE_REVIEW]
+        [Self::FIX_PR, Self::HANDLE_REVIEW, Self::REVIEW]
             .into_iter()
             .find(|c| *c == skill)
     }
@@ -1515,9 +1518,11 @@ mod tests {
             Pass::prompted("orchd:handle-review"),
             Some(Pass::HANDLE_REVIEW)
         );
+        assert_eq!(Pass::prompted("/orchd:review 4"), Some(Pass::REVIEW));
         for not in [
             "fix-pr 4",
             "/orchd:fix-pr-later",
+            "/orchd:reviewer 4",
             "please /orchd:fix-pr",
             "",
         ] {

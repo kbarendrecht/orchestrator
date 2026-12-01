@@ -3,7 +3,7 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, badgesShown, bandOf, call, caret, checkoutBadge, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, refreshButton, safeHref, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, badgesShown, bandOf, call, caret, checkoutBadge, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
 
 /** Above this many, the press asks first.
  *
@@ -318,8 +318,16 @@ function renderReviews() {
     if (anyFiles) a.appendChild(el('span', 'fc', r.changed_files != null ? String(r.changed_files) : '·'));
     const why = reviewReason(r);
     if (why) a.appendChild(el('span', 'why', why));
-    // The number the row leaves out, for a branch name, a `gh` command or a reply.
+    /* `review` starts a pane on a detached tree at the PR's head, with the review
+       skill typed, or the repo's own `review_prompt` when it set one. A second
+       press lands on the review already running. The number below is what the row
+       leaves out, for a branch name, a `gh` command or a reply. */
     a.oncontextmenu = (ev) => openMenu(ev, [
+      ['review', null, () => {
+        call(`/api/pr/${r.number}/review`)
+          .then((/** @type {{ session: string }} */ res) => { setPendingSelect(res.session); toast(`reviewing ${r.number}`); })
+          .catch((e) => toast(reason(e), true));
+      }],
       ['copy PR number', null, () => { void copyText(String(r.number)).then((ok) => { if (ok) toast(`copied ${r.number}`); }); }],
     ]);
     return a;

@@ -453,10 +453,82 @@ async fn start_with_prompt(
                 app.settings().default_language,
             ),
         ],
+        prompt: None,
     };
     // Its own id: this is the `handle-review` pane, the one run with no record of the
     // daemon's beside it, so there is nothing for a caller to write first.
     crate::spawn::spawn_run(app, workspace, pr, uuid::Uuid::new_v4(), spec).await
+}
+
+/// Start a review of `pr`, usually someone else's, on a detached tree at its head.
+///
+/// **None of [`spawn_command_session`]'s gates, and that is the point.** Those
+/// exist because the passes amend and force-push the PR's branch: a review writes
+/// nothing to the branch, so whether you may push it, and whether its tree is
+/// dirty, are not its questions. It reads the PR from its number rather than from
+/// the PR poll, which holds only your own and assigned PRs, and a review queue row
+/// is neither.
+///
+/// One tree per PR, `review-<n>`, apart from the `pr-<n>` the pushing passes use,
+/// so a review never shares a tree with a run rewriting it. A live session there
+/// is the answer to a second press: the review already running.
+pub async fn spawn_review_session(app: &Arc<AppState>, pr: u64) -> Result<SessionId> {
+    let name = format!("review-{pr}");
+    crate::spawn::validate_worktree_name(&name)?;
+    if let Some(id) = app.live_sessions_in(&name).await.first().copied() {
+        return Ok(id);
+    }
+
+    let (main, remote) = (
+        app.cfg.main_checkout.clone(),
+        app.cfg.upstream_remote.clone(),
+    );
+    let head = tokio::task::spawn_blocking(move || crate::git::fetch_pr_head(&main, &remote, pr))
+        .await??;
+
+    /* A tree an earlier review left is moved to the new head rather than cut again:
+    it is ours and nobody commits in it, and the move refuses a dirty tree, which
+    would be something a person did there by hand. */
+    let mut path = app.cfg.worktree_path(&name);
+    if path.is_dir() {
+        let (tree, at) = (path.clone(), head.clone());
+        tokio::task::spawn_blocking(move || crate::git::checkout_detached(&tree, &at)).await??;
+    } else {
+        path = crate::worktree::create_worktree(
+            app,
+            &name,
+            &path,
+            crate::worktree::Want::Detached { at: &head },
+            Board::Loud,
+        )
+        .await?;
+    }
+    app.register_worktree(&name, path, None).await;
+
+    let settings = app.settings();
+    let spec = crate::spawn::RunSpec {
+        command: Pass::REVIEW.to_string(),
+        skill: Pass::REVIEW.to_string(),
+        args: pr.to_string(),
+        agent: app.agent_for(None).await?,
+        extra_env: vec![
+            (crate::skills::VAR_PR.to_string(), pr.to_string()),
+            (
+                crate::skills::VAR_UPSTREAM.to_string(),
+                app.cfg.upstream_ref.clone(),
+            ),
+            (
+                crate::skills::VAR_UPSTREAM_REMOTE.to_string(),
+                app.cfg.upstream_remote.clone(),
+            ),
+            (
+                crate::skills::VAR_LANGUAGE.to_string(),
+                settings.default_language.clone(),
+            ),
+        ],
+        prompt: settings.review_line(pr),
+    };
+    crate::spawn::spawn_run(app, &name, pr, uuid::Uuid::new_v4(), spec).await
 }
 
 #[cfg(test)]
@@ -735,6 +807,45 @@ mod tests {
         }
         pushable(&app, 4, true).await;
         (app, dir, id)
+    }
+
+    /// A second press on a PR already under review lands on that review, before
+    /// any git runs: the scratch directory here is not a repo, so reaching the
+    /// fetch would fail. And nothing asks whether you may push, because a review
+    /// of a PR that is not in your poll at all is the common case.
+    #[tokio::test]
+    async fn a_second_review_press_lands_on_the_review_already_running() {
+        let (app, dir, _) = with_live_session("review-again", None).await;
+        let id = {
+            let mut inner = app.inner.write().await;
+            inner.prs.clear();
+            inner.workspaces.insert(
+                "review-4".into(),
+                crate::model::Workspace {
+                    id: "review-4".into(),
+                    path: dir.join("review-4"),
+                    kind: crate::model::WorkspaceKind::Worktree {
+                        name: "review-4".into(),
+                    },
+                    branches: Default::default(),
+                    processes: Vec::new(),
+                    occupant: None,
+                    tree: crate::model::Tree::default(),
+                    banked: None,
+                },
+            );
+            let id = uuid::Uuid::new_v4();
+            let mut s = Session::new(id, "review-4".into(), dir.join("review-4"), None);
+            s.set_state(State::Working);
+            s.pid = Some(std::process::id());
+            inner.sessions.insert(id, s);
+            id
+        };
+        let got = spawn_review_session(&app, 4)
+            .await
+            .expect("landed on the running review");
+        assert_eq!(got, id);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The press has to reach the agent, not just the rail.

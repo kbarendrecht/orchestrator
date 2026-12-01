@@ -1342,6 +1342,9 @@ pub struct RunSpec {
     pub agent: crate::agent::Agent,
     /// Variables the run needs beyond the checkout's own and the daemon's.
     pub extra_env: Vec<(String, String)>,
+    /// A first turn the repo chose in place of the skill line, typed as written.
+    /// A review's `review_prompt`; `None` for every pass that only has ours.
+    pub prompt: Option<String>,
 }
 
 impl RunSpec {
@@ -1358,7 +1361,11 @@ impl RunSpec {
                 command: self.command.clone(),
             }),
         );
-        session.pending_prompt = Some(self.agent.skill_line(&self.skill, &self.args));
+        session.pending_prompt = Some(
+            self.prompt
+                .clone()
+                .unwrap_or_else(|| self.agent.skill_line(&self.skill, &self.args)),
+        );
         session.agent = self.agent;
         session
     }
@@ -1627,6 +1634,7 @@ pub async fn spawn_fix_pr_session(
         args: pr.to_string(),
         agent: app.agent_for(None).await?,
         extra_env,
+        prompt: None,
     };
     spawn_run(app, &workspace, pr, id, spec).await
 }
@@ -3126,6 +3134,7 @@ mod tests {
             args: "7".to_string(),
             agent: crate::agent::Agent::Claude,
             extra_env: Vec::new(),
+            prompt: None,
         };
         let id = Uuid::new_v4();
         let s = spec.session(id, "pr-7", PathBuf::from("/tmp"), 7);
@@ -3141,10 +3150,19 @@ mod tests {
         let codex = RunSpec {
             agent: crate::agent::Agent::Codex,
             ..spec
+        };
+        let session = codex.session(id, "pr-7", PathBuf::from("/tmp"), 7);
+        assert_eq!(session.agent, crate::agent::Agent::Codex);
+        assert_eq!(session.pending_prompt.as_deref(), Some("orchd:fix-pr 7"));
+
+        // A repo's own first turn is typed as written, on either agent: it names
+        // the repo's command, not one of ours.
+        let own = RunSpec {
+            prompt: Some("/review 7".to_string()),
+            ..codex
         }
-        .session(id, "pr-7", PathBuf::from("/tmp"), 7);
-        assert_eq!(codex.agent, crate::agent::Agent::Codex);
-        assert_eq!(codex.pending_prompt.as_deref(), Some("orchd:fix-pr 7"));
+        .session(id, "review-7", PathBuf::from("/tmp"), 7);
+        assert_eq!(own.pending_prompt.as_deref(), Some("/review 7"));
     }
 
     /// Every field a resume carries actually lands on the record that continues it.
