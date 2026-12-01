@@ -1992,6 +1992,9 @@ pub(crate) fn watch_session_exit(app: Arc<AppState>, id: SessionId, handle: Arc<
                     // to hand out again — and the next start kills whatever a
                     // record's pid names. See `store::SessionRecord::pid`.
                     s.pid = None;
+                    // Claude Code ends its background commands with itself, and no
+                    // notice for them reaches a transcript nobody is writing.
+                    s.background.clear();
                     /* **A signal orchd did not send.** Every stop orchd makes goes
                     through `kill_gracefully`, which marks the handle first, and a
                     shutdown is its own kill; anything else that ends the agent with

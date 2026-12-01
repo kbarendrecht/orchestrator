@@ -503,7 +503,10 @@ pub async fn user_prompt_submit(
     Json(payload): Json<HookPayload>,
 ) -> HookResult {
     let note = match session_of(&headers, &payload) {
-        Some(id) => app.overlap_note(id).await,
+        Some(id) => {
+            tokio::spawn(settle_background(app.clone(), id));
+            app.overlap_note(id).await
+        }
         None => None,
     };
     tokio::spawn(prompt_observed(app, headers, payload));
@@ -670,6 +673,39 @@ async fn adopt_worktree(app: &Arc<AppState>, path: &Path) -> Option<String> {
     Some(name)
 }
 
+/// Drop the session's background tasks that the transcript says have ended, and
+/// repaint if any did.
+///
+/// Spawned rather than awaited: a hook has about a second to answer and this reads
+/// a file. Asked on the hooks that follow a task's end soonest: every tool call
+/// while the agent works, and the turn a finished task starts when it is idle.
+/// A session with nothing running pays one read lock.
+async fn settle_background(app: Arc<AppState>, id: orchd::model::SessionId) {
+    let found = {
+        let inner = app.inner.read().await;
+        inner.sessions.get(&id).and_then(|s| {
+            (!s.background.is_empty()).then(|| {
+                let open: Vec<String> = s.background.iter().map(|t| t.id.clone()).collect();
+                (open, s.cwd.clone(), s.transcript_path.clone())
+            })
+        })
+    };
+    let Some((open, cwd, recorded)) = found else {
+        return;
+    };
+    let ended = orchd::proc::run_blocking("reading which background tasks ended", move || {
+        orchd::store::ended_tasks(id, &cwd, recorded.as_deref(), &open)
+    })
+    .await
+    .unwrap_or_default();
+    if ended.is_empty() {
+        return;
+    }
+    app.with_session(id, |s| s.background.retain(|t| !ended.contains(&t.id)))
+        .await;
+    app.notify().await;
+}
+
 pub async fn post_tool_use(
     AxState(app): AxState<Arc<AppState>>,
     headers: HeaderMap,
@@ -678,6 +714,17 @@ pub async fn post_tool_use(
     let Some(id) = session_of(&headers, &payload) else {
         return ok();
     };
+    tokio::spawn(settle_background(app.clone(), id));
+    /* A command the agent left running shows on its row until it ends, beside the
+    drawer's shells: the daemon did not start it, so this answer is the only
+    place it learns of one. */
+    if let Some(task) = orchd::model::background_started(
+        payload.tool_input.as_ref(),
+        payload.tool_response.as_ref(),
+    ) {
+        app.with_session(id, |s| s.background.push(task)).await;
+        app.notify().await;
+    }
     let edited = edited_paths(&payload);
 
     /* **`EnterWorktree` fires no `SessionStart`, so a tree it entered is adopted
@@ -871,6 +918,7 @@ pub async fn stop(
         return ok();
     };
     learn_agent_id(&app, id, &payload, false).await;
+    tokio::spawn(settle_background(app.clone(), id));
 
     let workspace = {
         let inner = app.inner.read().await;
@@ -2346,6 +2394,70 @@ mod tests {
             "a tool call left the session claiming the turn was complete"
         );
         drop(inner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A command the agent left running is on the session until the transcript
+    /// says it ended, and the next hook is what notices: here a `Stop`.
+    #[tokio::test]
+    async fn an_agent_background_command_runs_until_its_notice() {
+        let dir = orchd::testutil::scratch("bgtask");
+        let app = orchd::testutil::app_at(&dir, "");
+        let transcript = dir.join("t.jsonl");
+        std::fs::write(&transcript, "{\"type\":\"user\"}\n").unwrap();
+        let id = Uuid::new_v4();
+        {
+            let mut inner = app.inner.write().await;
+            let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
+            s.transcript_path = Some(transcript.clone());
+            inner.sessions.insert(id, s);
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert("x-orch-session", id.to_string().parse().unwrap());
+        let background = || async {
+            app.inner
+                .read()
+                .await
+                .sessions
+                .get(&id)
+                .unwrap()
+                .background
+                .clone()
+        };
+
+        let _ = post_tool_use(
+            AxState(app.clone()),
+            headers.clone(),
+            Json(HookPayload {
+                tool_name: Some("Bash".into()),
+                tool_input: Some(serde_json::json!({
+                    "command": "mise run release",
+                    "description": "Run the release",
+                    "run_in_background": true,
+                })),
+                tool_response: Some(serde_json::json!({ "backgroundTaskId": "b2yq0fk64" })),
+                ..HookPayload::default()
+            }),
+        )
+        .await;
+        let running = background().await;
+        assert_eq!(running.len(), 1, "the task is recorded on the session");
+        assert_eq!(running[0].program, "mise");
+
+        std::fs::write(
+            &transcript,
+            "{\"type\":\"user\"}\n{\"type\":\"queue-operation\",\"content\":\"<task-notification> <task-id>b2yq0fk64</task-id> <status>completed</status>\"}\n",
+        )
+        .unwrap();
+        let _ = stop(AxState(app.clone()), headers, Json(HookPayload::default())).await;
+        // The read is spawned so the hook can answer at once; give it a moment.
+        for _ in 0..100 {
+            if background().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(background().await.is_empty(), "the notice ended the task");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

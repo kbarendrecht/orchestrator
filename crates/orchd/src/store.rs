@@ -1283,6 +1283,46 @@ fn relocate_file(src: &Path, dest: &Path) -> Result<PathBuf> {
 /// rather than a window that has to grow with the conversation.
 const FIRST_TURN_BYTES: u64 = 8 * 1024;
 
+/// How much of the transcript's tail to read for a background task's end. Asked on
+/// every hook while a task is open, so the notice is at most one tool call back,
+/// and this leaves room for a large tool result after it.
+const TASK_TAIL_BYTES: u64 = 256 * 1024;
+
+/// Which of `open` the transcript says have ended.
+///
+/// Claude Code writes `<task-notification><task-id>…</task-id>…<status>…` into
+/// the transcript the moment a background command ends, as a `queue-operation`
+/// record, whatever the agent is doing; it reaches the agent later. Matched as
+/// text rather than parsed, because the id inside the tag is the whole question,
+/// and every status ends the task. Undocumented, like the title records
+/// ([`ai_title`]): a version that stops writing it leaves the arc up until the
+/// session exits, which is the watcher's to clear.
+pub fn ended_tasks(
+    id: uuid::Uuid,
+    cwd: &Path,
+    recorded: Option<&Path>,
+    open: &[String],
+) -> Vec<String> {
+    let Some(path) = transcript_file(id, cwd, recorded) else {
+        return Vec::new();
+    };
+    let Ok(tail) = read_tail(&path, TASK_TAIL_BYTES) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&tail);
+    let notices: Vec<&str> = text
+        .split('\n')
+        .filter(|l| l.contains("<task-notification>") && l.contains("<status>"))
+        .collect();
+    open.iter()
+        .filter(|t| {
+            let tag = format!("<task-id>{t}</task-id>");
+            notices.iter().any(|l| l.contains(&tag))
+        })
+        .cloned()
+        .collect()
+}
+
 /// How much of the transcript's tail to read looking for a title.
 const TITLE_TAIL_BYTES: u64 = 128 * 1024;
 
@@ -1607,6 +1647,28 @@ fn read_tail(path: &Path, n: u64) -> std::io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    /// A background task has ended when the transcript holds its notice, in the
+    /// record shape Claude Code writes; a task with no notice is still running.
+    #[test]
+    fn a_background_task_ends_at_its_notice_in_the_transcript() {
+        let dir = std::env::temp_dir().join(format!("orchd-tasks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("t.jsonl");
+        std::fs::write(
+            &file,
+            concat!(
+                "{\"type\":\"user\",\"message\":{\"content\":\"run it\"}}\n",
+                "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":",
+                "\"<task-notification> <task-id>ba0oqdl4n</task-id> <status>completed</status>\"}\n",
+            ),
+        )
+        .unwrap();
+        let open = ["ba0oqdl4n".to_string(), "b2yq0fk64".to_string()];
+        let ended = super::ended_tasks(uuid::Uuid::new_v4(), &dir, Some(&file), &open);
+        assert_eq!(ended, vec!["ba0oqdl4n".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The delete guard: a remnant with only headers goes, a file with anything
     /// said in it stays, whatever the caller believed.
     #[test]

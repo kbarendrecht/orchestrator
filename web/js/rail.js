@@ -1336,12 +1336,12 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
   const rowSig = (/** @type {import('../snapshot').SessionView} */ s, /** @type {any} */ w, /** @type {boolean} */ fromMain) =>
     paintSig([s, w, s.id === selected, startingShown(), fromMain, order, c.path,
       stateLabel(s), stateClass(s), dotClass(s), hasPr(s), overlapMark(state, s.workspace),
-      runningNames(state, s.workspace)], NOT_DRAWN);
+      runningOf(state, s)], NOT_DRAWN);
   for (const s of mainRows) {
     items.push({
       key: `s:${s.id}`,
       sig: rowSig(s, main, true),
-      build: () => draggable(sessionRow(s, main, true, overlapMark(state, s.workspace), runningNames(state, s.workspace)), s, 'main'),
+      build: () => draggable(sessionRow(s, main, true, overlapMark(state, s.workspace), runningOf(state, s)), s, 'main'),
     });
   }
   if (starting && !creatingIntoMain()) items.push(placeholder);
@@ -1350,7 +1350,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
     items.push({
       key: `s:${s.id}`,
       sig: rowSig(s, { id: s.workspace }, false),
-      build: () => draggable(sessionRow(s, { id: s.workspace }, false, overlapMark(state, s.workspace), runningNames(state, s.workspace)), s, 'tree'),
+      build: () => draggable(sessionRow(s, { id: s.workspace }, false, overlapMark(state, s.workspace), runningOf(state, s)), s, 'tree'),
     });
   }
 
@@ -2329,16 +2329,28 @@ function overlapMark(state, workspace) {
   return conflict || level ? { conflict, level } : null;
 }
 
-/** What a row's workspace has running in its drawer, by name, each once: two
- *  shells are one `shell`, since the row says *that* it runs and the drawer says
- *  how many. Read from the row's own checkout's snapshot, like `overlapMark`.
+/** What a row has running, by name, each once: two shells are one `shell`, since
+ *  the row says *that* it runs and the drawer says how many.
  *
- *  @param {import('../snapshot').Snapshot} state @param {string} workspace
- *  @returns {string[]} */
-function runningNames(state, workspace) {
-  const w = state.workspaces.find((x) => x.id === workspace);
-  const names = (w?.processes ?? []).filter(isRunning).map((p) => (p.kind.kind === 'shell' ? 'shell' : p.name));
-  return [...new Set(names)];
+ *  Two sources. The workspace's drawer, read from the row's own checkout's
+ *  snapshot like `overlapMark`, which every session in that workspace shares. Then
+ *  the commands this session's agent left running in the background, which are its
+ *  own, named by their program with the agent's description as the tooltip.
+ *
+ *  @param {import('../snapshot').Snapshot} state @param {import('../snapshot').SessionView} s
+ *  @returns {{ name: string, title: string }[]} */
+function runningOf(state, s) {
+  const w = state.workspaces.find((x) => x.id === s.workspace);
+  /** @type {Map<string, string>} */
+  const seen = new Map();
+  for (const p of (w?.processes ?? []).filter(isRunning)) {
+    const name = p.kind.kind === 'shell' ? 'shell' : p.name;
+    if (!seen.has(name)) seen.set(name, `${name} is running in the drawer`);
+  }
+  for (const t of s.background) {
+    if (!seen.has(t.program)) seen.set(t.program, t.description || `${t.program} is running in the background`);
+  }
+  return [...seen].map(([name, title]) => ({ name, title }));
 }
 
 /** One turn of the process arc, in ms; the CSS animation says the same. */
@@ -2351,16 +2363,17 @@ const ARC_TURN_MS = 12000;
  *  would snap the arc back to twelve o'clock. A negative delay taken from the wall
  *  clock puts it where it would have been had it never stopped.
  *
- *  @param {string} name */
-function processArc(name) {
+ *  @param {string} name @param {string} title */
+function processArc(name, title) {
   const mark = el('span', 'sess-proc');
   const arc = mark.appendChild(icon('sess-arc', 2.3, 'M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12', 'M8 2a6 6 0 0 1 6 6'));
   arc.style.animationDelay = `-${Date.now() % ARC_TURN_MS}ms`;
   mark.appendChild(el('span', null, name));
+  mark.title = title;
   return mark;
 }
 
-function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @type {{ id: string | null } | undefined} */ w, /** @type {boolean} */ fromMain = false, /** @type {{ conflict: boolean, level: number } | null} */ overlap = null, /** @type {string[]} */ running = []) {
+function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @type {{ id: string | null } | undefined} */ w, /** @type {boolean} */ fromMain = false, /** @type {{ conflict: boolean, level: number } | null} */ overlap = null, /** @type {{ name: string, title: string }[]} */ running = []) {
   const btn = el('button', 'sess');
   /* **Current means "what the centre pane is showing", not "what is selected".**
      While you are watching a create, the pane is showing the create — the selection
@@ -2448,10 +2461,10 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
     const q = sub.appendChild(el('span', 'sess-restart', 'restarts when idle'));
     q.title = `Respawns on the installed ${AGENT_LABEL[s.agent]} once this turn ends — cancel it from the menu`;
   }
-  /* What the workspace's drawer has running, so a dev server you forgot shows
-     without opening the session. Grey and never red: a failing process opens the
-     drawer by itself, and the row only says that something runs. */
-  for (const name of running) sub.appendChild(processArc(name));
+  /* What runs for this row, so a dev server you forgot, or a release the agent left
+     running, shows without opening the session. Grey and never red: a failing
+     process opens the drawer by itself, and the row only says that something runs. */
+  for (const { name, title } of running) sub.appendChild(processArc(name, title));
   /* The waiting duration is in the tooltip; the start clock stays on the row. The
      daemon cuts the worktree and runs the repo's create and link hooks before the
      agent says anything, which is ten seconds of nothing, and a number that moves

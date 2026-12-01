@@ -23,6 +23,30 @@ agent: Agent, };
 export type ArchiveState = { "recovery": "recoverable", name: string, branch: string, head_sha: string, } | { "recovery": "transcript_only" };
 
 /**
+ * A command the agent left running with `run_in_background`, until it ends.
+ *
+ * The drawer's shells are the daemon's own processes and it knows when they end;
+ * these are the agent's, so they are read from what Claude Code records: the
+ * start from the `PostToolUse` that returns a `backgroundTaskId`
+ * ([`background_started`]), the end from the `<task-notification>` it writes
+ * into the transcript ([`crate::store::ended_tasks`]). The rail draws each one
+ * beside the drawer's, on the session's own row.
+ */
+export type BackgroundTask = { 
+/**
+ * Claude Code's id for the task, which its end notification names.
+ */
+id: string, 
+/**
+ * What the rail calls it: the program the command runs ([`program_of`]).
+ */
+program: string, 
+/**
+ * The agent's own description of the command, for the tooltip.
+ */
+description: string, };
+
+/**
  * Work banked out of a rebase's way, as the pane needs it.
  *
  * The ref is sent rather than derived in the SPA, because it is the recovery a
@@ -499,7 +523,12 @@ conversation_id: string | null,
  * Whether the rail may offer rewind ([`crate::agent::Agent::can_rewind`]).
  * The daemon refuses on the same answer; this only decides the menu.
  */
-can_rewind: boolean, };
+can_rewind: boolean, 
+/**
+ * The agent's background commands still running, which the row draws beside
+ * the workspace's own processes ([`Session::background`]).
+ */
+background: Array<BackgroundTask>, };
 
 /**
  * What the SPA receives on every tick.

@@ -35,6 +35,75 @@ pub type WorkspaceId = String;
 // Workspace
 // ---------------------------------------------------------------------------
 
+/// A command the agent left running with `run_in_background`, until it ends.
+///
+/// The drawer's shells are the daemon's own processes and it knows when they end;
+/// these are the agent's, so they are read from what Claude Code records: the
+/// start from the `PostToolUse` that returns a `backgroundTaskId`
+/// ([`background_started`]), the end from the `<task-notification>` it writes
+/// into the transcript ([`crate::store::ended_tasks`]). The rail draws each one
+/// beside the drawer's, on the session's own row.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts")
+)]
+pub struct BackgroundTask {
+    /// Claude Code's id for the task, which its end notification names.
+    pub id: String,
+    /// What the rail calls it: the program the command runs ([`program_of`]).
+    pub program: String,
+    /// The agent's own description of the command, for the tooltip.
+    pub description: String,
+}
+
+/// The task a `Bash` tool call left running, from the hook's input and answer.
+///
+/// `None` for every other call, which is nearly all of them: a call that ran to
+/// completion has no `backgroundTaskId` in its answer.
+pub fn background_started(
+    input: Option<&serde_json::Value>,
+    response: Option<&serde_json::Value>,
+) -> Option<BackgroundTask> {
+    let id = response?.get("backgroundTaskId")?.as_str()?.to_string();
+    let field = |k: &str| {
+        input
+            .and_then(|i| i.get(k))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+    };
+    Some(BackgroundTask {
+        id,
+        program: program_of(field("command")),
+        description: field("description").to_string(),
+    })
+}
+
+/// The program a shell command runs, for a label one word long: `mise` for
+/// `cd x && FOO=1 mise run release`. The last `&&` / `;` part is the one the
+/// command is for, and leading assignments and a path are skipped. `bash` when
+/// nothing is left that looks like a program.
+pub fn program_of(command: &str) -> String {
+    let last = command
+        .split("&&")
+        .flat_map(|p| p.split(';'))
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .last()
+        .unwrap_or_default();
+    last.split_whitespace()
+        .find(|w| !w.contains('='))
+        .map(|w| w.rsplit('/').next().unwrap_or(w))
+        .filter(|w| {
+            w.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c))
+        })
+        .filter(|w| !w.is_empty())
+        .unwrap_or("bash")
+        .to_string()
+}
+
 /// One PR a session opened, as the session remembers it.
 ///
 /// Title and link are kept so the pane header can still name and open a PR the
@@ -613,6 +682,10 @@ pub struct Session {
     pub branch: Option<String>,
     /// Paths reported dirty by `PostToolUse` since the last reconcile (§4).
     pub dirty_paths: HashSet<PathBuf>,
+    /// The agent's background commands still running. In memory only: Claude Code
+    /// kills them with the process, so the exit watcher empties this and a load
+    /// from disk starts without any.
+    pub background: Vec<BackgroundTask>,
     /// Blocked tool calls surfaced by `worktree-edit-boundary` (§11) — an agent
     /// editing outside its worktree is a prompt problem worth seeing.
     pub boundary_violations: Vec<String>,
@@ -913,6 +986,7 @@ impl Session {
             inbox: Vec::new(),
             told: HashMap::new(),
             dirty_paths: HashSet::new(),
+            background: Vec::new(),
             boundary_violations: Vec::new(),
             last_reconcile: None,
             interrupted: false,
@@ -1508,6 +1582,28 @@ mod tests {
             since: SystemTime::now(),
             reason,
         }
+    }
+
+    /// A background `Bash` call is a task named by its program; a call that ran to
+    /// the end is none.
+    #[test]
+    fn a_background_command_is_a_task_named_by_its_program() {
+        let input = serde_json::json!({
+            "command": "cd /x && FOO=1 /usr/bin/mise run release > log 2>&1",
+            "description": "Run the release",
+            "run_in_background": true,
+        });
+        let answer = serde_json::json!({ "backgroundTaskId": "b2yq0fk64", "stdout": "" });
+        let task = background_started(Some(&input), Some(&answer)).expect("a task");
+        assert_eq!(task.id, "b2yq0fk64");
+        assert_eq!(task.program, "mise");
+        assert_eq!(task.description, "Run the release");
+        let done = serde_json::json!({ "stdout": "ok" });
+        assert!(background_started(Some(&input), Some(&done)).is_none());
+
+        assert_eq!(program_of("cargo test; npm run dev"), "npm");
+        assert_eq!(program_of("$(weird) | x"), "bash");
+        assert_eq!(program_of(""), "bash");
     }
 
     /// Both agents' spellings name the pass, and nothing else does.

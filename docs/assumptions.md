@@ -134,6 +134,15 @@ guard that refused a PR whose tree you had removed would have been right.
 *Kind:* contract, undocumented. *Breaks:* the rail reads the workspace name
 everywhere, which is the symptom to look for.
 
+**16a. An agent's background command is named by its `PostToolUse` answer and
+ended by a `<task-notification>` in the transcript.** The start is the
+`backgroundTaskId` in a `Bash` call's `tool_response` (`model::background_started`);
+the end is the `queue-operation` record Claude Code writes the moment the command
+ends, matched by its `<task-id>` (`store::ended_tasks`). There is no hook for the
+end. *Kind:* contract, undocumented, measured on 2.1.332. *Breaks:* a version that
+renames the field shows no arc for the agent's tasks; one that stops writing the
+notice leaves the arc up until the session exits, when the exit watcher clears it.
+
 **17. `SessionEnd` is not always an ending.** Its `reason` is one of
 `clear`, `resume`, `logout`, `prompt_input_exit`, `other`, read off the agent
 binary's own schema, and the first two leave the process running.
