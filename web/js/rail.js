@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, activeCheckout, badgesShown, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, bandOf, byNewest, call, callFor, callHost, callOn, caret, checkoutBadge, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, promptBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getHost, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isConversation, isStopped, isWaiting, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, terms, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
+import { $, activeCheckout, badgesShown, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, bandOf, byNewest, call, callFor, callHost, callOn, caret, checkoutBadge, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, promptBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getHost, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, terms, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
 import * as Open from './open.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -47,7 +47,7 @@ let editingName = null;
 
 
 /* **What a tree measures is the changed-files pane's business, not the rail's.**
-   A row is a dot, a name, a state and a clock; `sessionRow` says so in as many
+   A row is a dot, a name, a state and what runs; `sessionRow` says so in as many
    words ("No dirty-file count"). But every edit an agent makes triggers a sweep,
    and the new counts ride the same snapshot — so with these in the signature the
    rail was rebuilt continuously while anyone was working, and the `+` beside the
@@ -1335,12 +1335,13 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
      from the drawing again. */
   const rowSig = (/** @type {import('../snapshot').SessionView} */ s, /** @type {any} */ w, /** @type {boolean} */ fromMain) =>
     paintSig([s, w, s.id === selected, startingShown(), fromMain, order, c.path,
-      stateLabel(s), stateClass(s), dotClass(s), hasPr(s), overlapMark(state, s.workspace)], NOT_DRAWN);
+      stateLabel(s), stateClass(s), dotClass(s), hasPr(s), overlapMark(state, s.workspace),
+      runningNames(state, s.workspace)], NOT_DRAWN);
   for (const s of mainRows) {
     items.push({
       key: `s:${s.id}`,
       sig: rowSig(s, main, true),
-      build: () => draggable(sessionRow(s, main, true, overlapMark(state, s.workspace)), s, 'main'),
+      build: () => draggable(sessionRow(s, main, true, overlapMark(state, s.workspace), runningNames(state, s.workspace)), s, 'main'),
     });
   }
   if (starting && !creatingIntoMain()) items.push(placeholder);
@@ -1349,7 +1350,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
     items.push({
       key: `s:${s.id}`,
       sig: rowSig(s, { id: s.workspace }, false),
-      build: () => draggable(sessionRow(s, { id: s.workspace }, false, overlapMark(state, s.workspace)), s, 'tree'),
+      build: () => draggable(sessionRow(s, { id: s.workspace }, false, overlapMark(state, s.workspace), runningNames(state, s.workspace)), s, 'tree'),
     });
   }
 
@@ -2328,7 +2329,38 @@ function overlapMark(state, workspace) {
   return conflict || level ? { conflict, level } : null;
 }
 
-function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @type {{ id: string | null } | undefined} */ w, /** @type {boolean} */ fromMain = false, /** @type {{ conflict: boolean, level: number } | null} */ overlap = null) {
+/** What a row's workspace has running in its drawer, by name, each once: two
+ *  shells are one `shell`, since the row says *that* it runs and the drawer says
+ *  how many. Read from the row's own checkout's snapshot, like `overlapMark`.
+ *
+ *  @param {import('../snapshot').Snapshot} state @param {string} workspace
+ *  @returns {string[]} */
+function runningNames(state, workspace) {
+  const w = state.workspaces.find((x) => x.id === workspace);
+  const names = (w?.processes ?? []).filter(isRunning).map((p) => (p.kind.kind === 'shell' ? 'shell' : p.name));
+  return [...new Set(names)];
+}
+
+/** One turn of the process arc, in ms; the CSS animation says the same. */
+const ARC_TURN_MS = 12000;
+
+/** A running process on the state line: a slow grey arc and its name.
+ *
+ *  **The arc keeps its angle across a rebuild.** A row is rebuilt whenever what it
+ *  draws changes, and a CSS animation restarts with the node, so every rebuild
+ *  would snap the arc back to twelve o'clock. A negative delay taken from the wall
+ *  clock puts it where it would have been had it never stopped.
+ *
+ *  @param {string} name */
+function processArc(name) {
+  const mark = el('span', 'sess-proc');
+  const arc = mark.appendChild(icon('sess-arc', 2.3, 'M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12', 'M8 2a6 6 0 0 1 6 6'));
+  arc.style.animationDelay = `-${Date.now() % ARC_TURN_MS}ms`;
+  mark.appendChild(el('span', null, name));
+  return mark;
+}
+
+function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @type {{ id: string | null } | undefined} */ w, /** @type {boolean} */ fromMain = false, /** @type {{ conflict: boolean, level: number } | null} */ overlap = null, /** @type {string[]} */ running = []) {
   const btn = el('button', 'sess');
   /* **Current means "what the centre pane is showing", not "what is selected".**
      While you are watching a create, the pane is showing the create — the selection
@@ -2386,8 +2418,17 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
      round: the name is what you scan.
 
      `title` rather than nothing, because "when did I start this" is a real
-     question, just not one worth a column. */
-  btn.title = `started ${ageLabel(s.created_ms)} ago`;
+     question, just not one worth a column. The waiting time joined it, for the
+     same reason: the row says *that* it waits, the tooltip says how long.
+
+     Computed on `pointerenter` as well as here: the row is not rebuilt as time
+     passes, so a title set once would show the age the row was built at. */
+  const since = () => {
+    const waiting = isWaiting(s) && s.waiting_ms != null && !handedToPr(s);
+    return (waiting ? `waiting ${ageLabel(s.waiting_ms)} · ` : '') + `started ${ageLabel(s.created_ms)} ago`;
+  };
+  btn.title = since();
+  btn.addEventListener('pointerenter', () => { btn.title = since(); });
   btn.appendChild(row);
 
   const sub = el('div', 'sess-sub');
@@ -2407,19 +2448,15 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
     const q = sub.appendChild(el('span', 'sess-restart', 'restarts when idle'));
     q.title = `Respawns on the installed ${AGENT_LABEL[s.agent]} once this turn ends — cancel it from the menu`;
   }
-  // The waiting duration is the number to optimise down (§2). A start has a
-  // clock for a different reason: the daemon cuts the worktree and runs the
-  // repo's create and link hooks before the agent says anything, which is ten
-  // seconds of nothing. A number that moves is the difference between slow and
-  // hung.
-  /* **Not on a row whose words are the PR's.** The number says "how long it has
-     been waiting for *you*", and a parked session whose work sits on a PR is not
-     waiting on you here — the next move is on the PR, which is why `stateLabel`
-     shows the PR's state rather than `turn complete`. Drawing it anyway put a
-     duration against a sentence it did not belong to. */
-  if (isWaiting(s) && s.waiting_ms != null && !handedToPr(s)) {
-    sub.appendChild(clock('', s.waiting_ms, '', '', s));
-  } else if (s.state.state === 'starting') {
+  /* What the workspace's drawer has running, so a dev server you forgot shows
+     without opening the session. Grey and never red: a failing process opens the
+     drawer by itself, and the row only says that something runs. */
+  for (const name of running) sub.appendChild(processArc(name));
+  /* The waiting duration is in the tooltip; the start clock stays on the row. The
+     daemon cuts the worktree and runs the repo's create and link hooks before the
+     agent says anything, which is ten seconds of nothing, and a number that moves
+     is the difference between slow and hung. */
+  if (s.state.state === 'starting') {
     sub.appendChild(clock('', s.created_ms, '', '', s));
   }
   btn.appendChild(sub);

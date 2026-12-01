@@ -754,6 +754,16 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    command is the only thing on the row that is not about state. */
 .sess-cmd{color:var(--auto)}
 .sess-state{color:var(--dim)}
+/* A running process: a slow grey arc on a faint track, then its name. Grey because
+   it is not a state, and slow (one turn in 12s, `ARC_TURN_MS` in rail.js) so a rail
+   of them reads as texture, not as something asking for you. A transform, so it
+   moves on the compositor and never rebuilds the row. */
+.sess-proc{display:inline-flex;align-items:center;gap:3px;color:var(--ghost)}
+.sess-arc{display:inline-flex;font-size:9px;animation:sess-arc 12s linear infinite}
+.sess-arc svg{display:block}
+.sess-arc path:first-child{stroke-opacity:.25}
+@keyframes sess-arc{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.sess-arc{animation:none}}
 .sess-state.blocked{color:var(--attn)}
 /* A finished turn: yours to pick up, but nothing is blocked on you. Champagne,
    picked from forty: it asks for some attention and less than amber, and green

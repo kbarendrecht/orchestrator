@@ -11,7 +11,7 @@
 // It reaches for `term` the way `rail` does — a tab is a terminal — and for
 // nothing else of the SPA's beyond `core`.
 
-import { $, activeCheckout, call, caret, currentSession, currentWorkspaceId, drawerCollapsed, drawerTouched, el, icon, openMenu, pendingProcFocus, procOrder, reason, selectedProc, setDrawerCollapsed, setDrawerTouched, setPendingProcFocus, setProcOrder, setSelectedProc, toast, unchanged, workspaceById, wsKey } from './core.js';
+import { $, activeCheckout, call, caret, currentSession, currentWorkspaceId, drawerCollapsed, drawerTouched, el, icon, isRunning, openMenu, pendingProcFocus, procOrder, reason, selectedProc, setDrawerCollapsed, setDrawerTouched, setPendingProcFocus, setProcOrder, setSelectedProc, toast, unchanged, workspaceById, wsKey } from './core.js';
 import * as Term from './term.js';
 
 /* The workspace whose tab strip is being dragged, or null. A snapshot arriving
@@ -244,14 +244,11 @@ export function renderDrawer() {
   // the same word would sit on screen twice.
   $('dlabel').hidden = procs.length > 0;
 
-  const alive = (/** @type {import('../snapshot').ProcessView} */ p) =>
-    p.kind.kind === 'shell' ? p.kind.exit_code == null : p.health.health !== 'dead';
-
   let active = selectedProc[wsKey(wsId)];
   if (!procs.some((p) => p.id === active)) {
     // Prefer something still running; a dead shell is only shown when it is
     // all there is, or when you picked it yourself.
-    const fallback = (procs.find(alive) ?? procs[0])?.id ?? null;
+    const fallback = (procs.find(isRunning) ?? procs[0])?.id ?? null;
     /* Unless it is a shell you just asked for that the snapshot has not caught up
        with: writing the fallback back would spend the claim, and the process then
        arrives to find something else selected and never takes the cursor. */
@@ -275,7 +272,7 @@ export function renderDrawer() {
   for (const p of procs) {
     const isShell = p.kind.kind === 'shell';
     if (isShell) shellNo += 1;
-    const dead = !alive(p);
+    const dead = !isRunning(p);
 
     const tab = el('button', 'dtab' + (dead ? ' dead' : ''));
     tab.setAttribute('aria-selected', String(p.id === active));

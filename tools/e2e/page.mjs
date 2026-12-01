@@ -998,8 +998,14 @@ try {
   const liveRow = page.locator('#rail .sess[data-id]').first()
   check(await liveRow.locator('.sess-id').count() === 0,
     'a live row draws no creation age')
-  check(/^started .+ ago$/.test(await liveRow.getAttribute('title') ?? ''),
+  check(/^(waiting .+ · )?started .+ ago$/.test(await liveRow.getAttribute('title') ?? ''),
     `and carries it in the tooltip instead, got ${JSON.stringify(await liveRow.getAttribute('title'))}`)
+  /* The waiting duration went the same way: the row says *that* it waits, the
+     tooltip says how long. Only a start keeps a clock on the row. */
+  const clocked = await page.$$eval('#rail .sess[data-id] .sess-sub', (subs) => subs
+    .filter((sub) => sub.querySelector('[data-clock]') && sub.querySelector('.sess-state')?.textContent !== 'starting')
+    .length)
+  check(clocked === 0, `a live row draws no waiting clock, got ${clocked}`)
 
   /* **The context bar's dot and the rail row's are one spelling.** They are
      painted from the same `dotClass`, and the CSS that colours those states was
@@ -2703,6 +2709,12 @@ try {
   // its first line.
   const ws = (await t.state()).sessions.find((/** @type {any} */ x) => x.id === session).workspace
   const { process: shell } = await t.api('POST', `/api/workspace/${ws}/shell`)
+  /* A running shell shows on its session's row, so a process you forgot is
+     visible without opening the session. */
+  await page.waitForFunction((id) => [...document.querySelectorAll(`#rail .sess[data-id="${id}"] .sess-proc`)]
+    .some((m) => m.textContent === 'shell'), session, { timeout: 10_000 })
+    .then(() => check(true, 'a running shell shows on its row'),
+      () => check(false, 'a running shell shows on its row'))
   await page.waitForFunction(
     () => !!document.querySelector('#drawerbody .termhost:not([hidden]) .xterm-rows'),
     null, { timeout: 15_000 })
@@ -3503,6 +3515,10 @@ try {
   await t.api('POST', `/api/process/${folderShell}/close`).catch(() => {})
 
   await t.api('POST', `/api/process/${shell}/close`)
+  await page.waitForFunction((id) => !document.querySelector(`#rail .sess[data-id="${id}"] .sess-proc`),
+    session, { timeout: 10_000 })
+    .then(() => check(true, 'and leaves the row once every shell is closed'),
+      () => check(false, 'and leaves the row once every shell is closed'))
 
   /* --- sleep from a row's menu ------------------------------------------------ */
 

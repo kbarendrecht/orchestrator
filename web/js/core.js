@@ -1787,6 +1787,12 @@ function turnClass(reason) {
  *  idle, but shouting about it the moment you open it is noise. */
 export const isWaiting = (/** @type {import('../snapshot').SessionView} */ s) => s.wants_attention;
 
+/** Whether a drawer process still runs: a shell until it exits, a managed process
+ *  until its health says dead. A failing one still runs. The drawer's tabs and the
+ *  rail's arcs ask the same question, so it is answered once. */
+export const isRunning = (/** @type {import('../snapshot').ProcessView} */ p) =>
+  p.kind.kind === 'shell' ? p.kind.exit_code == null : p.health.health !== 'dead';
+
 /**
  * A menu at the cursor. `items` are `[label, extraClass, handler]`; a null
  * handler renders the row disabled, so right-clicking a session that has
