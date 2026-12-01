@@ -312,6 +312,9 @@ pub struct Inner {
     ///
     /// Newest first, capped: see `remember_ended`.
     pub prs_ended: Vec<crate::forge::EndedPr>,
+    /// When a workspace last gave a branch away ([`AppState::forget_branch`]), so a
+    /// `reconcile` that read the tree before that cannot hand it back.
+    pub released: HashMap<(WorkspaceId, String), std::time::Instant>,
     /// PRs that have left the open poll and have not said what became of them.
     ///
     /// `(number, head_ref)`. **Asked again on every poll while the branch is still
@@ -1621,6 +1624,7 @@ impl AppState {
                 agent_update: None,
                 upgrade_run: None,
                 external: Vec::new(),
+                released: HashMap::new(),
             }),
             swapping: tokio::sync::Mutex::new(()),
             parking_main: std::sync::atomic::AtomicBool::new(false),
@@ -3092,11 +3096,24 @@ impl AppState {
     /// set who holds a branch any more — that is [`Inner::workspace_on`], off what
     /// is checked out now — but teardown's preflight reads it for unpushed work,
     /// and a branch that moved to main with its commits is main's to lose now.
+    ///
+    /// **And remembered as given away**, because a `reconcile` already measuring
+    /// this tree read the old branch before the move and writes it after: `reconcile`
+    /// only ever adds to the set, so it put the base straight back, and the tree went
+    /// on claiming main's branch (e2e flow 18, on a slow macOS runner). Kept a
+    /// minute, which is longer than any one measurement.
     pub async fn forget_branch(&self, workspace: &str, branch: &str) {
         let mut inner = self.inner.write().await;
         if let Some(w) = inner.workspaces.get_mut(workspace) {
             w.branches.remove(branch);
         }
+        let now = std::time::Instant::now();
+        inner
+            .released
+            .retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(60));
+        inner
+            .released
+            .insert((workspace.to_string(), branch.to_string()), now);
     }
 
     /// Who is mid-turn in this workspace, named the way the rail names them.
@@ -3248,6 +3265,9 @@ impl AppState {
         describe one moment: the file list and the divergence are meant to
         agree, and interleaving them with other work is what would let them
         disagree. */
+        // Before git is asked, so a branch given away while it answers is known to
+        // be newer than the answer (`forget_branch`).
+        let measured_from = std::time::Instant::now();
         let measure = {
             let path = path.clone();
             let exclude = exclude.clone();
@@ -3316,8 +3336,11 @@ impl AppState {
         } = measure.await.context("measuring the tree")??;
 
         let mut inner = self.inner.write().await;
+        let given_away = branch
+            .as_ref()
+            .is_some_and(|b| inner.given_away_since(workspace, b, measured_from));
         if let Some(w) = inner.workspaces.get_mut(workspace) {
-            if let Some(b) = branch.clone() {
+            if let Some(b) = branch.clone().filter(|_| !given_away) {
                 w.branches.insert(b.clone());
                 // The one that is true *now*, beside the set of every one it has
                 // ever held. Kept when git could not answer, like the measurements
@@ -4348,6 +4371,21 @@ pub struct SessionView {
     pub background: Vec<crate::model::BackgroundTask>,
 }
 
+impl Inner {
+    /// Whether `workspace` gave `branch` away after `since`: a measurement from
+    /// before then is older than the move and may not record it.
+    pub fn given_away_since(
+        &self,
+        workspace: &str,
+        branch: &str,
+        since: std::time::Instant,
+    ) -> bool {
+        self.released
+            .get(&(workspace.to_string(), branch.to_string()))
+            .is_some_and(|at| *at >= since)
+    }
+}
+
 impl SessionView {
     fn of(s: &Session, now: SystemTime) -> Self {
         let waiting_ms = s.state.waiting_since().map(|since| {
@@ -4463,6 +4501,32 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A branch a tree gave away while its measurement ran is not handed back by
+    /// that measurement, and one given away before it started is the tree's to
+    /// hold again, if git says it has it.
+    #[tokio::test]
+    async fn a_measurement_from_before_a_branch_was_given_away_cannot_return_it() {
+        let (app, dir) = crate::testutil::app("given-away");
+        let before = std::time::Instant::now();
+        app.forget_branch("invoice", "main").await;
+        let after = std::time::Instant::now();
+        let inner = app.inner.read().await;
+        assert!(
+            inner.given_away_since("invoice", "main", before),
+            "measured before the move"
+        );
+        assert!(
+            !inner.given_away_since("invoice", "main", after),
+            "measured after it"
+        );
+        assert!(
+            !inner.given_away_since("other", "main", before),
+            "only that tree"
+        );
+        drop(inner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     async fn app() -> Arc<AppState> {
         crate::testutil::app("state").0
