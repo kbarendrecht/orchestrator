@@ -1375,7 +1375,12 @@ kbd{
   font-family:var(--sans);font-size:calc(12px * var(--fs));color:var(--text);
 }
 .trow:hover{background:var(--hover)}
-.trow.on{background:var(--raised)}
+/* The open file. `--raised` alone sat one step off the pane's own ground and read
+   as no selection at all from a little distance, so it is lifted toward the text
+   colour: a mix rather than a new colour, so every theme gets the same contrast.
+   The plain value first is the default theme's mix, for a WebKitGTK too old for
+   `color-mix()`, which would otherwise drop the rule and show no selection. */
+.trow.on{background:#2B2B2D;background:color-mix(in srgb, var(--raised), var(--text) 9%)}
 .trow .tic{flex:none;display:inline-flex;font-size:calc(13px * var(--fs));color:var(--ghost)}
 .trow.dir .tic{color:var(--faint-solid)}
 .trow .tname{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
