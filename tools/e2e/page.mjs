@@ -274,6 +274,24 @@ try {
   check(!!subLines && subLines.long <= subLines.one + 1,
     `a session's subtitle stays one line with a long state in a narrow rail, got ${JSON.stringify(subLines)}`)
 
+  /* **A cell per character, counted the way the agents count** (#65). Written into
+     a throwaway terminal with the same setup a pane gets: `❓` and `➡️` each take
+     two cells, so the text after them sits where Claude Code put it. */
+  const widths = await page.evaluate(async () => {
+    const { widen } = await import('/js/term.js')
+    // @ts-ignore the vendored global
+    const t = new Terminal({ cols: 40, rows: 2, allowProposedApi: true })
+    widen(t)
+    await new Promise((done) => t.write('\u2753 Q3 \u27a1\ufe0f x', done))
+    const line = t.buffer.active.getLine(0)
+    const at = (/** @type {number} */ x) => line?.getCell(x)?.getChars() ?? ''
+    const out = { q: at(3), arrowWidth: line?.getCell(6)?.getWidth(), x: at(9), firstWidth: line?.getCell(0)?.getWidth() }
+    t.dispose()
+    return out
+  })
+  check(widths.firstWidth === 2 && widths.q === 'Q', `an emoji takes two cells, got ${JSON.stringify(widths)}`)
+  check(widths.arrowWidth === 2 && widths.x === 'x', `and so does one with its selector, got ${JSON.stringify(widths)}`)
+
   /* The href rule, in the page's own module rather than a copy of it here. A PR's
      URL comes from GitHub, a review row's from whatever `reviews_command` prints,
      a story's from an agent reading third-party comments — and `javascript:` in

@@ -556,6 +556,7 @@ function openTerm(checkout, target, parent) {
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
+  widen(term);
   term.open(host);
   /* **The right-click menu is the app's, not the machine's.** A path is the one
      thing in a terminal with more than one obvious thing to do to it, and the
@@ -1427,6 +1428,29 @@ function hasSelection(/** @type {import('../serve').Checkout} */ checkout, /** @
 }
 
 /** Give the keyboard to the selected session's terminal, when it has one. */
+/** Count each character's cells the way the agents in it do.
+ *
+ *  **xterm's own table is Unicode 6, where `❓` is one cell.** Claude Code lays its
+ *  screen out with `string-width` and Codex with ratatui's `unicode-width`, and both
+ *  say two, as does every terminal people resume these sessions in. So each redraw
+ *  of a line that starts with one landed a cell off from where xterm had the line,
+ *  and left a stray character behind (#65). The graphemes addon is the only one of
+ *  xterm's that also counts an emoji plus its selector (`➡️`) as two, which both
+ *  agents do; it is marked experimental, and `page-check` asserts the widths it
+ *  gives, so an upgrade that changes them fails there rather than in a pane.
+ *
+ *  Exported for that check. A refusal leaves xterm's own table, which is worse
+ *  and still works.
+ *
+ *  @param {any} term */
+export function widen(term) {
+  try {
+    term.loadAddon(new UnicodeGraphemesAddon.UnicodeGraphemesAddon());
+  } catch (e) {
+    note(`unicode widths refused (${reason(e)}), using xterm's own`);
+  }
+}
+
 export function focusSelected(/** @type {import('../serve').Checkout} */ checkout) {
   const entry = selected ? terms.get(termKey(checkout, `session:${selected}`)) : null;
   if (!entry || entry.closed) return;

@@ -1819,6 +1819,9 @@ async fn vendor(UrlPath(file): UrlPath<String>) -> Response {
         "xterm.css" => include_str!("../../../web/vendor/xterm.css"),
         "addon-fit.js" => include_str!("../../../web/vendor/addon-fit.js"),
         "addon-webgl.js" => include_str!("../../../web/vendor/addon-webgl.js"),
+        "addon-unicode-graphemes.js" => {
+            include_str!("../../../web/vendor/addon-unicode-graphemes.js")
+        }
         // All Prism grammars, dependency-ordered, for diff/open-question
         // highlighting. Vendored whole rather than fetched: the host owns its
         // assets and must work offline, wherever the repo lives.

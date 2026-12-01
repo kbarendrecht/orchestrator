@@ -7,6 +7,7 @@
 declare const Terminal: any;
 declare const FitAddon: any;
 declare const WebglAddon: any;
+declare const UnicodeGraphemesAddon: any;
 declare const Prism: any;
 
 interface Window {

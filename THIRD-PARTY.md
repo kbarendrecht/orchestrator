@@ -21,17 +21,24 @@ so the next person can answer "which one is this" without repeating that work.
 | `web/vendor/xterm.css` | [`@xterm/xterm`](https://github.com/xtermjs/xterm.js) | 6.0.0 | MIT |
 | `web/vendor/addon-fit.js` | [`@xterm/addon-fit`](https://github.com/xtermjs/xterm.js) | 0.11.0 | MIT |
 | `web/vendor/addon-webgl.js` | [`@xterm/addon-webgl`](https://github.com/xtermjs/xterm.js) | 0.19.0 | MIT |
+| `web/vendor/addon-unicode-graphemes.js` | [`@xterm/addon-unicode-graphemes`](https://github.com/xtermjs/xterm.js), bundling [`tiny-inflate`](https://github.com/foliojs/tiny-inflate) and [`unicode-trie`](https://github.com/foliojs/unicode-trie) | 0.4.0 | MIT |
 | `web/vendor/prism.min.js` | [`prismjs`](https://github.com/PrismJS/prism) | 1.29.0 | MIT |
 
 The Prism build is the full-language download build — 230 grammars — because the
 diff viewer highlights whatever the repository happens to contain.
 
-### xterm.js, addon-fit, addon-webgl
+### xterm.js, addon-fit, addon-webgl, addon-unicode-graphemes
 
 ```
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
 Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
+```
+
+### tiny-inflate and unicode-trie, inside addon-unicode-graphemes
+
+```
+Copyright (c) 2015-2018, Devon Govett
 ```
 
 ### PrismJS
@@ -40,7 +47,7 @@ Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
 Copyright (c) 2012 Lea Verou
 ```
 
-### The MIT licence, as it applies to all five files above
+### The MIT licence, as it applies to all six files above
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy
