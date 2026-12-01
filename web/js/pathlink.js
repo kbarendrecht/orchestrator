@@ -224,6 +224,24 @@ export function commandsIn(text) {
   return out;
 }
 
+/** The slash commands in `text`, `/research` or `/orchd:review`, as candidates:
+ *  the daemon says which ones the session could run, through the caller.
+ *
+ *  One segment only, so `/tmp/x` stays a path. Not glued to a word, a path or a
+ *  URL before it, and not followed by more of a path.
+ *
+ *  @param {string} text
+ *  @returns {{ kind: 'slash', start: number, end: number, name: string }[]} */
+export function slashCommandsIn(text) {
+  /** @type {{ kind: 'slash', start: number, end: number, name: string }[]} */
+  const out = [];
+  for (const m of text.matchAll(/(?<![\w./:~@-])\/([A-Za-z0-9][\w-]*(?::[A-Za-z0-9][\w-]*)?)(?![\w/.:-])/g)) {
+    const start = m.index ?? 0;
+    out.push({ kind: 'slash', start, end: start + m[0].length, name: m[1] ?? '' });
+  }
+  return out;
+}
+
 /** Everything in `text` worth offering as a link, in the order it is written.
  *
  *  **A URL wins every overlap, and that is not a tie-breaker — it is the fix for a
@@ -238,14 +256,20 @@ export function commandsIn(text) {
  *  **A `! command` comes before all of them**: the path or URL inside it is an
  *  argument, and the click you meant was the command.
  *
+ *  **A slash command comes before a path, and only where `slash` asks for it**: an
+ *  agent's pane, where `/research` is a skill. A root folder named alone, `/tmp`,
+ *  is then not a path link there; it is rare in prose, and `/tmp/x` still is one.
+ *
  *  @param {string} text
- *  @param {{ story?: string | null }} [opts] the story ref prefix, see [`refsIn`]
+ *  @param {{ story?: string | null, slash?: boolean }} [opts] the story ref prefix,
+ *    see [`refsIn`], and whether slash commands are candidates
  *  @returns {({ kind: 'path', start: number, end: number, path: string, line: number,
  *               last: number, col: number }
  *           | { kind: 'url', start: number, end: number, url: string, bare?: boolean }
  *           | { kind: 'ref', start: number, end: number, ref: string }
  *           | { kind: 'git', start: number, end: number, name: string, sha: boolean }
- *           | { kind: 'cmd', start: number, end: number, cmd: string })[]}
+ *           | { kind: 'cmd', start: number, end: number, cmd: string }
+ *           | { kind: 'slash', start: number, end: number, name: string })[]}
  */
 export function linksIn(text, opts = {}) {
   /** @typedef {{ start: number, end: number }} Span */
@@ -253,7 +277,9 @@ export function linksIn(text, opts = {}) {
     !taken.some((u) => p.start < u.end && u.start < p.end);
   const cmds = commandsIn(text);
   const urls = urlsIn(text).filter(free(cmds));
-  const taken = [...cmds, ...urls, ...pathsIn(text).filter(free([...cmds, ...urls]))];
+  const slashes = opts.slash ? slashCommandsIn(text).filter(free([...cmds, ...urls])) : [];
+  const first = [...cmds, ...urls, ...slashes];
+  const taken = [...first, ...pathsIn(text).filter(free(first))];
   const all = [...taken, ...refsIn(text, opts.story).filter(free(taken))];
   return [...all, ...shasIn(text).filter(free(all))].sort((a, b) => a.start - b.start);
 }

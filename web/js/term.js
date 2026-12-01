@@ -70,7 +70,10 @@ export function onPathMenu(/** @type {NonNullable<typeof pathMenu>} */ fn) {
  *  gets the shell is a question about the snapshot, not the terminal. `into` is
  *  where it goes: the session that printed it (a click), or a new shell.
  *
- *  @type {((hit: { checkout: string, target: string, cmd: string, into: 'session' | 'shell' }) => void) | null} */
+ *  `slash` is a slash command (`/research`): typed as itself rather than as bash
+ *  mode, and only ever into the session.
+ *
+ *  @type {((hit: { checkout: string, target: string, cmd: string, into: 'session' | 'shell', slash?: boolean }) => void) | null} */
 let commandClick = null;
 export function onCommandClick(/** @type {NonNullable<typeof commandClick>} */ fn) {
   commandClick = fn;
@@ -245,6 +248,34 @@ const GIT_TTL = 10_000;
 /** @type {Map<string, { at: number, ok: boolean }>} */
 const gitSeen = new Map();
 
+/** Which `/names` the session can run, for their underline: a click types one
+ *  into it, so only a name with a skill or command file behind it is a link.
+ *  Kept as long as git's answers and for the same reason, and per session,
+ *  because two sessions in two worktrees can have different skills.
+ *
+ *  @param {import('./core.js').Target} checkout
+ *  @param {string} session
+ *  @param {string[]} names
+ *  @returns {Promise<boolean[]>} */
+function commandsKnown(checkout, session, names) {
+  const now = Date.now();
+  const key = (/** @type {string} */ n) => `${checkout.path}\0${session}\0${n}`;
+  const fresh = (/** @type {string} */ n) => {
+    const got = commandSeen.get(key(n));
+    return got && now - got.at <= GIT_TTL ? got : null;
+  };
+  const ask = [...new Set(names.filter((n) => !fresh(n)))];
+  const asked = ask.length
+    ? callOn(checkout, '/api/commands/known', { session, names: ask }).then((/** @type {boolean[]} */ ok) => {
+      if (commandSeen.size > 2_000) commandSeen.clear();
+      ask.forEach((n, i) => commandSeen.set(key(n), { at: now, ok: !!ok[i] }));
+    }, () => {})
+    : Promise.resolve();
+  return asked.then(() => names.map((n) => !!fresh(n)?.ok));
+}
+/** @type {Map<string, { at: number, ok: boolean }>} */
+const commandSeen = new Map();
+
 /** Offer the paths and URLs in a row as links.
  *
  *  **A plain click follows them, and the underline follows the pointer**, which is
@@ -308,7 +339,7 @@ function linkPaths(term, checkout, target) {
       const answer = (hits) => {
         const links = hits.map((h) => ({
           text: h.kind === 'url' ? h.url : h.kind === 'ref' ? h.ref : h.kind === 'git' ? h.name
-            : h.kind === 'cmd' ? h.cmd : h.path,
+            : h.kind === 'cmd' ? h.cmd : h.kind === 'slash' ? `/${h.name}` : h.path,
           // `end` is the last cell rather than one past it, which is xterm's own
           // convention — read from the OSC-8 provider in the vendored build.
           range: { start: cell(h.start, map, from), end: cell(h.end - 1, map, from) },
@@ -316,7 +347,8 @@ function linkPaths(term, checkout, target) {
             const said = h.kind === 'path' ? pathHover?.({ checkout: checkout.path, target, path: h.path })
               // What the click does, which is `onCommandClick`'s choice in app.js.
               : h.kind === 'cmd' ? (target.startsWith('session:') ? 'run it in this session'
-                : 'type it into a new shell in the drawer') : null;
+                : 'type it into a new shell in the drawer')
+                : h.kind === 'slash' ? 'run it in this session' : null;
             if (said) showTip(said, ev);
           },
           leave: hideTip,
@@ -333,6 +365,7 @@ function linkPaths(term, checkout, target) {
             if (h.kind === 'ref') { openRef(checkout, h.ref); return; }
             if (h.kind === 'git') { openGit(checkout, h); return; }
             if (h.kind === 'cmd') { commandClick?.({ checkout: checkout.path, target, cmd: h.cmd, into: 'session' }); return; }
+            if (h.kind === 'slash') { commandClick?.({ checkout: checkout.path, target, cmd: `/${h.name}`, into: 'session', slash: true }); return; }
             pathClick?.({
               checkout: checkout.path, target, path: h.path, line: h.line, last: h.last, col: h.col, ev,
             });
@@ -347,18 +380,29 @@ function linkPaths(term, checkout, target) {
       /* The story prefix is this pane's checkout's: two projects can track
          their work in two places, and a ref means what its own repo says. */
       const story = snapshotOf(checkout.path)?.story_prefix ?? null;
-      const hits = linksIn(text, { story })
+      // A slash command is a skill only to an agent, and a click has to be able to type it.
+      const hits = linksIn(text, { story, slash: agent && !!commandClick })
         .filter((h) => (h.kind !== 'path' || pathClick) && (h.kind !== 'cmd' || commandClick));
       /* A bare host is asked about as a file too, and a file of that name wins:
          `notes.io` in the workspace is the file, not a website. */
       const asked = hits.filter((h) => h.kind === 'path' || (h.kind === 'url' && h.bare && pathClick));
       /* **Then git, for what is left**: a sha, and a slash name the file list
          refused, which may be `origin/x`. Each is a link only where git has it. */
+      /* **Last, the slash commands**: each is a link only where the session has a
+         file for it, so `/research` underlines in a repo that has that skill and
+         `/thingy` never does. */
+      const viaSlash = (/** @type {typeof hits} */ list) => {
+        const names = list.filter((h) => h.kind === 'slash');
+        if (!names.length) return answer(list);
+        void commandsKnown(checkout, target.slice('session:'.length), names.map((h) => h.name)).then((known) => {
+          if (ask === newest) answer(list.filter((h) => h.kind !== 'slash' || known[names.indexOf(h)]));
+        });
+      };
       const viaGit = (/** @type {typeof hits} */ list) => {
         const names = list.filter((h) => h.kind === 'git');
-        if (!names.length) return answer(list);
+        if (!names.length) return viaSlash(list);
         void gitKnown(checkout, names.map((h) => h.name)).then((known) => {
-          if (ask === newest) answer(list.filter((h) => h.kind !== 'git' || known[names.indexOf(h)]));
+          if (ask === newest) viaSlash(list.filter((h) => h.kind !== 'git' || known[names.indexOf(h)]));
         });
       };
       if (!asked.length || !pathCheck) return viaGit(hits);
@@ -553,6 +597,16 @@ function openTerm(checkout, target, parent) {
         ['Run it in the session', null, commandClick && target.startsWith('session:')
           ? () => commandClick?.({ checkout: checkout.path, target, cmd, into: 'session' }) : null],
         ['Type it into a new shell', null, commandClick ? () => commandClick?.({ checkout: checkout.path, target, cmd, into: 'shell' }) : null],
+        ['Copy command', null, () => void copyText(cmd).then((ok) => { if (ok) toast('copied the command'); })],
+      ]);
+      return;
+    }
+    if (found.kind === 'slash') {
+      e.stopPropagation();
+      const cmd = `/${found.name}`;
+      openMenu(e, [
+        ['Run it in the session', null, commandClick
+          ? () => commandClick?.({ checkout: checkout.path, target, cmd, into: 'session', slash: true }) : null],
         ['Copy command', null, () => void copyText(cmd).then((ok) => { if (ok) toast('copied the command'); })],
       ]);
       return;

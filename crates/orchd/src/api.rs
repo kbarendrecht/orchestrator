@@ -3523,6 +3523,40 @@ pub async fn git_known(
 const NAMES_PER_ASK: usize = 16;
 
 #[derive(Deserialize)]
+pub struct CommandNames {
+    /// The session whose pane printed them: its tree decides what it can run.
+    pub session: SessionId,
+    pub names: Vec<String>,
+}
+
+/// Which `/names` an agent printed are commands its session could run, for
+/// their underline: a click types it into that session, so only a name with a
+/// file behind it is offered ([`crate::skills::command_file`]).
+pub async fn commands_known(
+    State(app): State<Arc<AppState>>,
+    Json(body): Json<CommandNames>,
+) -> ApiResult<Vec<bool>> {
+    let cwd = {
+        let inner = app.inner.read().await;
+        inner.sessions.get(&body.session).map(|s| s.cwd.clone())
+    };
+    let Some(cwd) = cwd else {
+        return Ok(Json(vec![false; body.names.len()]));
+    };
+    let names: Vec<String> = body.names.into_iter().take(NAMES_PER_ASK).collect();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    Ok(Json(
+        crate::proc::run_blocking("looking up printed commands", move || {
+            names
+                .iter()
+                .map(|n| crate::skills::command_file(n, &cwd, home.as_deref()).is_some())
+                .collect::<Vec<_>>()
+        })
+        .await?,
+    ))
+}
+
+#[derive(Deserialize)]
 pub struct OpenBranch {
     pub name: String,
 }

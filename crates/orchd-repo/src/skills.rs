@@ -99,6 +99,59 @@ pub const VENDORED: &[(&str, &str)] = &[
     ("review", REVIEW),
 ];
 
+/// The file behind a slash command an agent printed, `/research` or
+/// `/orchd:review`, when the session it was printed in could run it.
+///
+/// **Only where Claude Code looks for one on disk**: the workspace's own
+/// `.claude/skills/<n>/SKILL.md` and `.claude/commands/<n>.md`, the same two under
+/// `home`'s `.claude`, and this daemon's vendored skills for the `orchd:`
+/// namespace. A command namespace (`/a:b`) is a subfolder of `commands/`. Built-in
+/// commands and marketplace plugins have no file here and are never offered, which
+/// is the safe way round for a link that runs what it names.
+///
+/// `None` for a name that is not a plain command name, so nothing a terminal
+/// printed can make this read outside those folders.
+pub fn command_file(name: &str, workspace: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let plain = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let parts: Vec<&str> = name.split(':').collect();
+    if parts.is_empty() || parts.len() > 2 || !parts.iter().all(|p| plain(p)) {
+        return None;
+    }
+    if let [ns, skill] = parts[..] {
+        if ns == "orchd" {
+            return VENDORED
+                .iter()
+                .any(|(n, _)| *n == skill)
+                .then(|| {
+                    plugin_dir()
+                        .ok()
+                        .map(|d| d.join("skills").join(skill).join("SKILL.md"))
+                })
+                .flatten();
+        }
+    }
+    let roots = std::iter::once(workspace.join(".claude")).chain(home.map(|h| h.join(".claude")));
+    for root in roots {
+        let candidates = match parts[..] {
+            [one] => vec![
+                root.join("skills").join(one).join("SKILL.md"),
+                root.join("commands").join(format!("{one}.md")),
+            ],
+            [ns, one] => vec![root.join("commands").join(ns).join(format!("{one}.md"))],
+            _ => vec![],
+        };
+        if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// The plugin manifest.
 ///
 /// `name` is the namespace a skill is invoked through — `/orchd:orch` — so it is
@@ -284,6 +337,35 @@ mod tests {
             assert!(dir.join("skills").join(name).join("SKILL.md").exists());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A printed `/name` is a command only where a file says so, and nothing a
+    /// terminal printed reads outside the command folders.
+    #[test]
+    fn a_printed_command_is_one_only_where_its_file_is() {
+        let ws = std::env::temp_dir().join(format!("orchd-cmdfile-ws-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("orchd-cmdfile-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(ws.join(".claude/skills/research")).unwrap();
+        std::fs::write(ws.join(".claude/skills/research/SKILL.md"), "x").unwrap();
+        std::fs::create_dir_all(ws.join(".claude/commands/team")).unwrap();
+        std::fs::write(ws.join(".claude/commands/team/sync.md"), "x").unwrap();
+        std::fs::create_dir_all(home.join(".claude/commands")).unwrap();
+        std::fs::write(home.join(".claude/commands/mine.md"), "x").unwrap();
+
+        let found = |n: &str| command_file(n, &ws, Some(&home)).is_some();
+        assert!(found("research"), "the repo's skill");
+        assert!(found("team:sync"), "a namespaced command is a subfolder");
+        assert!(found("mine"), "the user's own command");
+        assert!(found("orchd:review"), "the daemon's own");
+        assert!(!found("thingy"), "a name with no file is not a command");
+        assert!(!found("orchd:thingy"), "nor one the daemon does not ship");
+        for hostile in ["../etc", "a/b", "", "a:b:c", "re search"] {
+            assert!(!found(hostile), "{hostile:?} is not a command name");
+        }
+        let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A name back in [`VENDORED`] has to leave [`RETIRED`], or the prune that runs

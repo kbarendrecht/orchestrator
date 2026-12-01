@@ -196,6 +196,17 @@ check(cmds('`! ` alone') === '', 'an empty command is nothing')
 check(cmds('  ! bash /tmp/x/scratchpad/claude-to-devtools.sh') === 'bash /tmp/x/scratchpad/claude-to-devtools.sh',
   'a code block of one `! command` is a line that starts with the bang')
 check(cmds('\u23fa ! git status') === 'git status', 'after the reply bullet too')
+
+/* A slash command is a candidate only where the caller asks (an agent's pane), and
+   the daemon then says which ones the session can run. */
+const slashes = (text, slash = true) => linksIn(text, { slash }).filter((h) => h.kind === 'slash').map((h) => h.name).join(' | ')
+check(slashes('run /research first') === 'research', 'a skill name is a candidate')
+check(slashes('then `/orchd:review 42`') === 'orchd:review', 'a namespaced one too, inside backticks')
+check(slashes('see /tmp/x/notes.md') === '', 'a path with a second segment stays a path')
+check(slashes('https://x.dev/research') === '', 'and the end of a URL is the URL')
+check(slashes('a/research or src/research') === '', 'glued to a word it is a path piece')
+check(slashes('run /research first', false) === '', 'nothing outside an agent pane')
+check(linksIn('see /tmp/x/notes.md', { slash: true }).some((h) => h.kind === 'path'), 'and the path is still a path there')
 check(cmds('Done! nothing to run') === '', 'a bang inside a sentence is not a command')
 {
   const line = '  ! bash /tmp/x/run.sh'

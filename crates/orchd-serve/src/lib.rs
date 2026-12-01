@@ -844,6 +844,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/open/ref", post(api::open_ref))
         .route("/api/open/branch", post(api::open_branch))
         .route("/api/git/known", post(api::git_known))
+        .route("/api/commands/known", post(api::commands_known))
         .route("/api/open/reveal", post(api::reveal_path))
         .route("/api/open/folder", post(api::open_folder))
         .route("/api/open/folders", post(api::folders_exist))

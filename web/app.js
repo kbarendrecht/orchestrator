@@ -1345,10 +1345,11 @@ Term.onPathClick(({ checkout, target, path, line, last, ev }) => {
    shell in this pane's drawer, not run. The drawer shows the current workspace,
    so a pane from any other one is refused rather than given a shell you cannot
    see. */
-Term.onCommandClick(({ checkout, target, cmd, into }) => {
+Term.onCommandClick(({ checkout, target, cmd, into, slash }) => {
   if (into === 'session' && target.startsWith('session:')) {
     const id = target.slice('session:'.length);
-    return void callOn(checkoutAt(checkout), `/api/session/${encodeURIComponent(id)}/tell`, { text: `! ${cmd}` })
+    // A slash command is typed as itself: it is the agent's, not bash mode's.
+    return void callOn(checkoutAt(checkout), `/api/session/${encodeURIComponent(id)}/tell`, { text: slash ? cmd : `! ${cmd}` })
       .then((r) => { if (r?.waking) toast('waking the session, the command goes in when it is up'); })
       .catch((e) => toast(reason(e), true));
   }
