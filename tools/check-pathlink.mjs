@@ -246,6 +246,16 @@ check(continues('│ inside a dialog border'.padEnd(59) + '│', '│ next row')
   'a box border is not a link carrying on')
 check(continues(top, '') === -1, 'nor is a blank row')
 
+// A command breaks at a space, so its first row stops short of the edge (#68).
+const wrapped = '! cd /x/platform && kubectl --context scienta-test-euc1-eks -n kube-system rollout restart'
+const rest = 'deploy/aws-load-balancer-controller deploy/karpenter'
+check(continues(wrapped.padEnd(wrapped.length + 10), rest) === 0,
+  'a word that would not have fitted carries the command on')
+check(continues(wrapped.padEnd(wrapped.length + 40), rest) === -1,
+  'one that would have fitted starts a line of its own')
+check(linksIn(`${wrapped} ${rest}`).find((l) => l.kind === 'cmd')?.cmd === `${wrapped.slice(2)} ${rest}`,
+  'the rejoined command is the whole command')
+
 // --- and a folder, which opens a menu of what is in it ------------------------
 
 const repo = [

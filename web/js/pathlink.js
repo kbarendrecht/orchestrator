@@ -366,6 +366,13 @@ const storyRe = (() => {
  *  exactly is joined to the next one as well, and nothing in the text tells those
  *  apart. That costs a link only when it is the word at the edge.
  *
+ *  **A row that stops short carries on too, when it was a word wrap.** A command
+ *  has spaces, so Claude Code breaks it at one and the row above ends a word
+ *  early: `kubectl … rollout restart` with `deploy/…` on the next row, and only
+ *  the first half ran. The test is the wrapper's own: this row's first word
+ *  would not have fitted in what was left. A short line followed by a new one
+ *  fails it, which is what keeps two separate lines apart.
+ *
  *  @param {string} above that row's cells, untrimmed
  *  @param {string} row this row's, untrimmed
  *  @returns {number} how many cells of indent to drop from `row`, or -1 when it
@@ -373,8 +380,10 @@ const storyRe = (() => {
 export function continues(above, row) {
   const indent = row.search(/\S/);
   const full = above.trimEnd();
-  if (indent < 0 || full.length < above.length - 1) return -1;
-  return EDGE.test(full.slice(-1)) && EDGE.test(row.charAt(indent)) ? indent : -1;
+  if (indent < 0 || !EDGE.test(full.slice(-1)) || !EDGE.test(row.charAt(indent))) return -1;
+  if (full.length >= above.length - 1) return indent;
+  const word = row.slice(indent).split(' ', 1)[0] ?? '';
+  return full.length + 1 + word.length > above.length - 1 ? indent : -1;
 }
 
 /** Printable ASCII, the space excluded. */

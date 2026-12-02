@@ -503,9 +503,14 @@ function logicalLine(term, y, agent) {
       for (let k = 0; k < piece.length; k++) map.push({ x: x + 1, y: row });
     }
     /* A row the next one joins by a real line break gives back its margin, or the
-       one blank cell the prompt echo stops short of the edge by splits the word. */
+       one blank cell the prompt echo stops short of the edge by splits the word.
+       A word wrap stops two or more cells short, and keeps one: that space was
+       between two words. */
     if (!buf.getLine(row)?.isWrapped && joins(row + 1) >= 0) {
-      while (text.endsWith(' ') && map.at(-1)?.y === row) { text = text.slice(0, -1); map.pop(); }
+      let blanks = 0;
+      let gap = null;
+      while (text.endsWith(' ') && map.at(-1)?.y === row) { text = text.slice(0, -1); gap = map.pop(); blanks++; }
+      if (blanks > 1 && gap) { text += ' '; map.push(gap); }
     }
   }
   return text.trim() ? { text, from, map } : null;
