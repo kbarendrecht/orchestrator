@@ -147,12 +147,14 @@ touched; both leave main where it is and say why.
 right-click on a process tab or on the pane itself (`paneMenu` in `web/app.js`).
 It lands as an ordinary **user turn**, which is what it is — you pointed at
 something, and the transcript should read as though a human did.
-Three states refuse it, and each is a keystroke meaning something other than a
-prompt: mid-turn (Claude Code submits whatever is half-typed), a permission
-prompt (consent) and an open question (the highlighted choice). `nudge_sessions`
-learned those first; this is the same table with one target. The refusal is a
-sentence the pane toasts, because a press that silently did nothing reads as a
-broken button.
+Mid-turn a keystroke is never typed (Claude Code submits whatever is
+half-typed), so the text waits in the session's inbox and `Stop` types it in.
+It used to be refused, and the review notes send through this route while the
+agent is nearly always working, so the refusal made them useless. Two states
+still refuse, each a keystroke meaning something other than a prompt: a
+permission prompt (consent) and an open question (the highlighted choice). The
+refusal is a sentence the pane toasts, because a press that silently did nothing
+reads as a broken button.
 Two things keep it **agnostic**, which is the whole point of the shape: the text
 is read out of *xterm* (`Term.readTerm` — the selection if there is one, else the
 last 50 non-blank rows), so no output is parsed anywhere and the payload is

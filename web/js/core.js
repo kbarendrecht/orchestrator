@@ -1176,6 +1176,13 @@ export const snapshotFor = (id) => snapshotOf((checkoutOf(id) ?? activeCheckout(
    because "the active one" is only ever right for the panes that follow the
    selection — the rail does not. */
 export const call = (/** @type {string} */ path, /** @type {any} */ body) => callOn(activeCheckout(), path, body);
+
+/** What a `tell` did, for its toast. Mid-turn the daemon queues the text for the
+ *  turn's end, which is sent as far as the caller goes: it is the daemon's now. */
+export function told(/** @type {{ title?: string | null }} */ s, /** @type {any} */ r) {
+  const name = s.title || 'the session';
+  return r?.queued ? `${name} is mid-turn, it gets this when the turn ends` : `sent to ${name}`;
+}
 export const get = (/** @type {string} */ path, /** @type {AbortSignal} */ signal) => getOn(activeCheckout(), path, signal);
 
 function duration(/** @type {number | null | undefined} */ ms) {

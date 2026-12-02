@@ -13,7 +13,7 @@
 // its scroll. The + is one button moved to the hovered row, a note row is a mark
 // in its gutter, and the box is a popover under the line.
 
-import { MOD_LABEL, activeCheckout, callFor, confirmBox, currentSession, el, reason, toast } from './core.js';
+import { MOD_LABEL, activeCheckout, callFor, confirmBox, currentSession, el, reason, toast, told } from './core.js';
 import * as Split from './split.js';
 
 /** @typedef {{ side: 'new' | 'old', line: number, text: string }} Anchor */
@@ -96,14 +96,15 @@ async function tell(/** @type {string} */ text, /** @type {string} */ kept = '')
     toast('no session in this workspace to send to', true);
     return false;
   }
+  let r;
   try {
-    await callFor(s.id, `/api/session/${encodeURIComponent(s.id)}/tell`, { text });
+    r = await callFor(s.id, `/api/session/${encodeURIComponent(s.id)}/tell`, { text });
   } catch (e) {
     toast(`${reason(e)}${kept}`, true);
     return false;
   }
   Split.open();
-  toast(`sent to ${s.title || 'the session'}`);
+  toast(told(s, r));
   return true;
 }
 

@@ -11,7 +11,7 @@
 // It reaches for `term` the way `rail` does — a tab is a terminal — and for
 // nothing else of the SPA's beyond `core`.
 
-import { $, activeCheckout, call, caret, currentSession, currentWorkspaceId, drawerCollapsed, drawerTouched, el, icon, isRunning, openMenu, pendingProcFocus, procOrder, reason, selectedProc, setDrawerCollapsed, setDrawerTouched, setPendingProcFocus, setProcOrder, setSelectedProc, toast, unchanged, workspaceById, wsKey } from './core.js';
+import { $, activeCheckout, call, caret, currentSession, currentWorkspaceId, drawerCollapsed, drawerTouched, el, icon, isRunning, openMenu, pendingProcFocus, procOrder, reason, selectedProc, setDrawerCollapsed, setDrawerTouched, setPendingProcFocus, setProcOrder, setSelectedProc, toast, told, unchanged, workspaceById, wsKey } from './core.js';
 import * as Term from './term.js';
 
 /* The workspace whose tab strip is being dragged, or null. A snapshot arriving
@@ -157,8 +157,7 @@ async function sendPaneToSession(/** @type {string} */ target, /** @type {string
   // The name is the config's, which is what keeps this free of any one workflow.
   const body = { text: `${label} says:\n\n${text}` };
   try {
-    await call(`/api/session/${encodeURIComponent(s.id)}/tell`, body);
-    toast(`sent to ${s.title || 'the session'}`);
+    toast(told(s, await call(`/api/session/${encodeURIComponent(s.id)}/tell`, body)));
   } catch (e) {
     toast(reason(e), true);
   }

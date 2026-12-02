@@ -1262,8 +1262,10 @@ const TELL_MAX: usize = 8 * 1024;
 /// guards are [`nudge_sessions`]' with one target instead of every eligible one.
 /// They are the whole safety story here:
 ///
-/// * **Never into a working session.** A keystroke mid-turn is a stray line of
-///   input, and Claude Code takes `Enter` on a half-typed prompt as a submit.
+/// * **Never into a working session, so it waits instead.** A keystroke mid-turn
+///   is a stray line of input, and Claude Code takes `Enter` on a half-typed
+///   prompt as a submit. The text goes in the inbox and `Stop` types it in: a
+///   review is read while the agent works, so a refusal here was the common case.
 /// * **Never into a permission prompt or an open question.** Both read a keystroke
 ///   as an answer — consent, or whichever choice is highlighted. Refused by name,
 ///   so a press that did nothing says why rather than looking broken.
@@ -1294,8 +1296,25 @@ pub async fn tell_session(
         let waking = wake_for_a_message(&app, id).await;
         return Ok(Json(json!({ "told": false, "waking": waking })));
     }
+    // The turn may have ended in between, and then the `Stop` that would have
+    // delivered it has been and gone: `deliver_inbox` tries once now.
+    if is_mid_turn(&app, id).await {
+        app.with_session(id, |s| s.inbox.push(text)).await;
+        let told = app.deliver_inbox(id).await;
+        return Ok(Json(json!({ "told": told, "queued": !told })));
+    }
     type_user_turn(&app, id, &text).await?;
     Ok(Json(json!({ "told": true })))
+}
+
+/// Working with a live pty: a dead one is `type_user_turn`'s to refuse by name.
+async fn is_mid_turn(app: &Arc<AppState>, id: SessionId) -> bool {
+    app.with_session(id, |s| {
+        matches!(s.state, crate::model::State::Working)
+            && s.pty.as_ref().is_some_and(|p| p.is_alive())
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Wake every session asleep in this checkout and wait until each is at its
@@ -4053,15 +4072,20 @@ mod tests {
             async move { tell_session(State(app), Path(id), Json(TellBody { text })).await }
         };
 
-        // Mid-turn: a stray line of input, and `Enter` submits whatever is typed.
+        // Mid-turn: a keystroke would be a stray line of input, so it waits in the
+        // inbox for `Stop` rather than being typed or refused.
         set(S::Working).await;
         let said = |e: ApiError| format!("{:#}", e.0);
-        let e = said(
-            tell("ng-watch said: TS2345")
-                .await
-                .expect_err("mid-turn is refused"),
-        );
-        assert!(e.contains("mid-turn"), "{e}");
+        let queued = match tell("ng-watch said: TS2345").await {
+            Ok(Json(v)) => v,
+            Err(e) => panic!("mid-turn queues: {}", said(e)),
+        };
+        assert_eq!(queued["queued"], true, "{queued}");
+        let inbox = app
+            .with_session(id, |s| std::mem::take(&mut s.inbox))
+            .await
+            .unwrap_or_default();
+        assert_eq!(inbox, vec!["ng-watch said: TS2345".to_string()]);
 
         // Both of these read a keystroke as an *answer*.
         set(S::YourTurn {
