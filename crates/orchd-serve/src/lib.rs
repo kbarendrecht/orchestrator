@@ -583,6 +583,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     start_external_poller(app.clone());
     start_restart_watcher(app.clone());
     start_sleep_tick(app.clone());
+    start_shell_tick(app.clone());
     orchd::update::start_stale_poller(app.clone());
     /* The spare pool, re-attached to the worktrees `adopt_existing_worktrees`
     just rediscovered. Spawned for the same reason the sweep above is: the
@@ -2075,6 +2076,37 @@ fn start_sleep_tick(app: Arc<AppState>) {
         loop {
             tick.tick().await;
             orchd::sleep::run_tick(&app).await;
+        }
+    });
+}
+
+/// Send a snapshot when a drawer shell starts or finishes a command.
+///
+/// Nothing else would: a command typed into a shell fires no hook, and whether
+/// one runs is `PtyHandle::running_a_command`, which only asks when asked. Every
+/// two seconds, so a command shorter than that never draws the rail's arc, and
+/// the price is one syscall per open shell.
+fn start_shell_tick(app: Arc<AppState>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        let mut was = std::collections::HashSet::new();
+        loop {
+            tick.tick().await;
+            let busy: std::collections::HashSet<(String, String)> = {
+                let inner = app.inner.read().await;
+                inner
+                    .workspaces
+                    .values()
+                    .flat_map(|w| w.processes.iter().map(move |p| (w, p)))
+                    .filter(|(_, p)| !p.is_managed())
+                    .filter(|(_, p)| p.pty.as_ref().is_some_and(|h| h.running_a_command()))
+                    .map(|(w, p)| (w.id.clone(), p.id.clone()))
+                    .collect()
+            };
+            if busy != was {
+                was = busy;
+                app.notify().await;
+            }
         }
     });
 }

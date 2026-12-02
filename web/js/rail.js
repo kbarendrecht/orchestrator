@@ -2343,7 +2343,8 @@ function runningOf(state, s) {
   const w = state.workspaces.find((x) => x.id === s.workspace);
   /** @type {Map<string, string>} */
   const seen = new Map();
-  for (const p of (w?.processes ?? []).filter(isRunning)) {
+  // A shell only while a command runs in it: open at its prompt, it does nothing.
+  for (const p of (w?.processes ?? []).filter((x) => (x.kind.kind === 'shell' ? x.busy : isRunning(x)))) {
     const name = p.kind.kind === 'shell' ? 'shell' : p.name;
     if (!seen.has(name)) seen.set(name, `${name} is running in the drawer`);
   }

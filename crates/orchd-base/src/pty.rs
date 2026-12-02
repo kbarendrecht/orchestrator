@@ -736,6 +736,25 @@ impl PtyHandle {
         self.exit_code().is_none()
     }
 
+    /// Whether the child is running something rather than waiting at its prompt.
+    ///
+    /// **The terminal's foreground group says it.** A shell with job control gives
+    /// each command a group of its own and hands it the terminal, then takes the
+    /// terminal back at the prompt. So the group `tcgetpgrp` answers is the shell's
+    /// own exactly when nothing runs. One syscall on the master, the same on Linux
+    /// and macOS, where a `/proc` walk would be neither.
+    pub fn running_a_command(&self) -> bool {
+        let Some(pid) = self.pid else { return false };
+        if !self.is_alive() {
+            return false;
+        }
+        let leader = match self.master.lock() {
+            Ok(m) => m.process_group_leader(),
+            Err(_) => return false,
+        };
+        leader.is_some_and(|g| u32::try_from(g).ok() != Some(pid))
+    }
+
     /// Resolves once the child exits. Used to drive state transitions off a
     /// process dying rather than polling for it.
     pub async fn wait(&self) -> i32 {
@@ -1355,6 +1374,34 @@ echo from-the-cwd
             elapsed < Duration::from_millis(250),
             "the write blocked for {elapsed:?} — it is back on the caller's thread"
         );
+    }
+
+    /// A shell at its prompt runs nothing, and one running `sleep` does: what the
+    /// rail's arc for a drawer shell reads. An interactive `sh` has job control, so
+    /// the command gets the terminal and gives it back.
+    #[test]
+    fn a_shell_runs_a_command_only_while_one_runs() {
+        let spawned = PtyHandle::spawn(
+            &["/bin/sh".to_string(), "-i".to_string()],
+            Path::new("/tmp"),
+            &[],
+            &[],
+            (24, 80),
+        )
+        .expect("spawn");
+        let h = &spawned.handle;
+        let until = |want: bool, what: &str| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while h.running_a_command() != want {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        until(false, "a fresh shell at its prompt reads as running");
+        h.write(b"sleep 2\n").expect("queued");
+        until(true, "a running sleep never read as running");
+        until(false, "the prompt came back and it still reads as running");
+        let _ = h.kill();
     }
 
     /// Keystrokes, so order is the whole point: one queue and one consumer.

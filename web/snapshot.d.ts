@@ -388,7 +388,13 @@ export type Press = { "kind": "open" } | { "kind": "running", session: string, c
 
 export type ProcKind = { "kind": "managed", command: Array<string>, } | { "kind": "shell", exit_code: number | null, };
 
-export type ProcessView = { id: string, name: string, kind: ProcKind, health: Health, cwd: string, alive: boolean, exit_code: number | null, };
+export type ProcessView = { id: string, name: string, kind: ProcKind, health: Health, cwd: string, alive: boolean, exit_code: number | null, 
+/**
+ * A shell running a command, rather than open at its prompt: what the rail's
+ * arc reads for a shell, and `start_shell_tick` sends the snapshot when it
+ * changes. Always false for a declared process, whose `health` says it.
+ */
+busy: boolean, };
 
 export type Repos = { 
 /**

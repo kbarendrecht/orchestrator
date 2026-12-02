@@ -2149,6 +2149,8 @@ impl AppState {
                         cwd: p.cwd.to_string_lossy().into_owned(),
                         alive: p.pty.as_ref().map(|h| h.is_alive()).unwrap_or(false),
                         exit_code: p.pty.as_ref().and_then(|h| h.exit_code()),
+                        busy: !p.is_managed()
+                            && p.pty.as_ref().is_some_and(|h| h.running_a_command()),
                     })
                     .collect(),
                 // A managed process that died stays in `processes` as a dead tab
@@ -4272,6 +4274,10 @@ pub struct ProcessView {
     pub cwd: String,
     pub alive: bool,
     pub exit_code: Option<i32>,
+    /// A shell running a command, rather than open at its prompt: what the rail's
+    /// arc reads for a shell, and `start_shell_tick` sends the snapshot when it
+    /// changes. Always false for a declared process, whose `health` says it.
+    pub busy: bool,
 }
 
 #[derive(Debug, Serialize)]
