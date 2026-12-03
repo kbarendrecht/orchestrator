@@ -1579,7 +1579,7 @@ async function openDiff(/** @type {string} */ path) {
   $('ovcount').textContent = '';
   drawMap();
   $('overlay').classList.add('on');
-  if (Split.start('diff')) Notes.begin();
+  Split.start('diff');
   notes();
   await loadSummary();
   const files = diffState.summary?.files ?? [];
@@ -1603,7 +1603,7 @@ async function closeDiff() {
   diffState.path = null;
   Notes.closeBox();
   $('overlay').classList.remove('on');
-  if (Split.end('diff')) void Notes.sendAdded();
+  Split.end('diff');
   returnFocus('diff', $('overlay'));
   renderFiles();
 }

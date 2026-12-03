@@ -1131,6 +1131,7 @@ import * as Find from './js/find.js';
 import * as Editor from './js/editor.js';
 import * as FileView from './js/fileview.js';
 import * as Split from './js/split.js';
+import * as Notes from './js/notes.js';
 
 
 
@@ -1960,9 +1961,15 @@ const inSplit = (/** @type {KeyboardEvent} */ e) => document.body.classList.cont
 
 function keymap(/** @type {KeyboardEvent} */ e) {
   /* **A note's box and the notes list answer their own Escape and Enter** (#52):
-     Escape there closes the box, not the diff or the file under it, and Enter
-     keeps the note. MOD Enter still falls through to the form binding below. */
-  if ((e.key === 'Escape' || (e.key === 'Enter' && !appMod(e)))
+     Escape closes the box or the list, not the diff or the file under it, and
+     Enter keeps the note. MOD Enter still falls through to the form binding
+     below. Escape is asked of the notes whatever has the focus, so an Escape that
+     missed the list does not close the diff the list was opened over. */
+  if (e.key === 'Escape' && Notes.dismiss()) {
+    e.preventDefault();
+    return;
+  }
+  if (e.key === 'Enter' && !appMod(e)
       && /** @type {HTMLElement} */ (e.target).closest?.('.notebox, .notelist')) return;
   /* **A bare `Backspace` outside a text field is a navigation key, and this app
      has nowhere to navigate to.** Clicking a titlebar puts focus on something

@@ -1074,7 +1074,8 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .notebox-foot,.notelist-foot{display:flex;align-items:center;gap:6px;padding:6px 8px 8px 12px}
 .notebox-hint{flex:1;min-width:0;font-size:calc(11.5px * var(--fs));color:var(--faint-solid)}
 .notebox-add{border-color:var(--faint-solid)}
-.notelist{width:min(440px, calc(100vw - 16px));padding:4px}
+.notelist{width:min(440px, calc(100vw - 16px));padding:4px;display:flex;flex-direction:column}
+.notelist-rows{flex:1 1 auto;min-height:0;overflow-y:auto}
 .notelist-head{display:flex;align-items:center;padding:8px 12px 4px;font-size:calc(11.5px * var(--fs));color:var(--faint-solid)}
 .notelist-head>span{flex:1}
 .notelist-clear{background:none;border:0;color:var(--faint-solid);font:inherit;cursor:pointer}

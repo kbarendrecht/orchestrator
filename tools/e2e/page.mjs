@@ -390,6 +390,53 @@ try {
     const opened = await page.waitForFunction((p) => document.getElementById('fvpath')?.textContent === p,
       leafPath, { timeout: 5000 }).then(() => true, () => false)
     check(opened, `a file row opens the file pane on ${leafPath}`)
+    /* **A review's worth of notes, and an Escape that misses the list.** A list
+       taller than the window hid its send button, and an Escape with the focus
+       outside it closed the pane under it, which then sent what the pane noted:
+       a 200-file review went to the agent that way. One note through the +,
+       then copied to 300, so the key is whatever the page computes. */
+    // A markdown file opens rendered, and a rendered page has no lines to note.
+    await page.evaluate(async () => (await import('/js/fileview.js')).goTo(1))
+    const fvRow = await page.waitForSelector('#fvsrc .fnrow', { timeout: 5000 }).catch(() => null)
+    let noteKey = null
+    if (fvRow) {
+      await fvRow.hover()
+      await page.click('#fvsrc .nplus')
+      await page.keyboard.type('first')
+      await page.keyboard.press('Enter')
+      noteKey = await page.evaluate(async () => {
+        const key = Object.keys(localStorage).find((k) => k.startsWith('orch.notes:'))
+        if (!key) return null
+        const [one] = JSON.parse(localStorage.getItem(key) ?? '[]')
+        localStorage.setItem(key, JSON.stringify(Array.from({ length: 300 }, (_, i) => ({ ...one, line: i + 1, body: `note ${i}` }))))
+        ;(await import('/js/notes.js')).repaint()
+        return key
+      })
+    }
+    check(!!noteKey, 'a note on a file line is kept in this browser')
+    if (noteKey) {
+      await page.click('#fvnotes')
+      const list = await page.$eval('.notelist', (p) => {
+        const rows = /** @type {HTMLElement} */ (p.querySelector('.notelist-rows'))
+        const send = /** @type {HTMLElement} */ (p.querySelector('.notelist-foot button')).getBoundingClientRect()
+        return { scrolls: rows.scrollHeight > rows.clientHeight, reached: send.bottom <= innerHeight }
+      }).catch(() => null)
+      check(!!list?.scrolls && !!list.reached, `300 notes scroll and the send stays on screen, got ${JSON.stringify(list)}`)
+      await page.evaluate(() => /** @type {HTMLElement | null} */ (document.activeElement)?.blur())
+      await page.keyboard.press('Escape')
+      const after = await page.evaluate((key) => ({
+        list: !!document.querySelector('.notelist'),
+        pane: !!document.querySelector('#fvoverlay.on'),
+        kept: JSON.parse(localStorage.getItem(key) ?? '[]').length,
+      }), noteKey)
+      check(!after.list && after.pane && after.kept === 300,
+        `Escape outside the list closes the list, not the pane, and keeps the notes, got ${JSON.stringify(after)}`)
+      await page.evaluate(async (key) => {
+        // An empty list, not a removed key: a missing key falls back to the page's own copy.
+        localStorage.setItem(key, '[]')
+        ;(await import('/js/notes.js')).repaint()
+      }, noteKey)
+    }
     await page.keyboard.press('Escape')
     // Waited for: a file pane left up takes the next Escape, which a later step
     // means for the finder.
@@ -3917,8 +3964,9 @@ try {
     }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
     check(!!sent, 'Send types the batch with the removed line into the session, and the note goes')
 
-    /* A note kept and not sent goes when the diff closes: the read is done. Read
-       off the request rather than the terminal, because the stand-in agent
+    /* A note kept and not sent stays when the diff closes: only Send sends.
+       Closing used to send it, which spent a review made while out of tokens.
+       Read off the request rather than the terminal, because the stand-in agent
        draws only the first batch typed into its prompt. */
     /** @type {string[]} */
     const told = []
@@ -3929,22 +3977,28 @@ try {
     await page.hover(del, { timeout: 5000 }).catch(() => {})
     await page.click(`${del} > .nplus`).catch(() => {})
     await page.waitForSelector('#overlay .notebox textarea', { timeout: 3000 }).catch(() => {})
-    await page.keyboard.type('sent on close')
+    await page.keyboard.type('kept on close')
     await page.keyboard.press('Enter')
     fs.writeFileSync(readme, was)
     await page.evaluate(async () => {
       const Diff = await import('/js/diff.js')
       await Diff.close()
     })
-    const gone = await page.waitForFunction(async () => {
+    // A send would be a request within a few frames; a second is plenty to miss it.
+    await page.waitForTimeout(1000)
+    page.off('request', onTell)
+    const kept = await page.evaluate(async () => {
       const core = await import('/js/core.js')
       const notes = await import('/js/notes.js')
       const s = core.currentSession()
-      return !!s && !notes.list(s.workspace).length
-    }, null, { timeout: 5000 }).then(() => true).catch(() => false)
-    page.off('request', onTell)
-    check(gone && told.length === 1 && told[0].includes('Review notes') && told[0].includes('sent on close'),
-      `closing the diff sends the notes added while it was open, and they go, got ${JSON.stringify({ gone, told })}`)
+      return s ? notes.list(s.workspace).map((n) => n.body) : null
+    })
+    check(JSON.stringify(kept) === '["kept on close"]' && told.length === 0,
+      `closing the diff sends nothing and keeps the note, got ${JSON.stringify({ kept, told })}`)
+    await page.evaluate(() => {
+      // An empty list, not a removed key: a missing key falls back to the page's own copy.
+      for (const k of Object.keys(localStorage)) if (k.startsWith('orch.notes:')) localStorage.setItem(k, '[]')
+    })
   }
 
   /* --- a file opened without a line marks none, and a click marks one -------- */

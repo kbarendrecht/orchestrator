@@ -4,6 +4,10 @@
 // sent later with the others as one prompt: reading a diff while the agent edits
 // it moves the lines under you, so most notes wait until the read is done.
 //
+// **Only Send sends a kept note.** Closing the diff used to send what it noted,
+// so an Escape meant for the list handed a 200-file review to the agent, and a
+// review made while out of tokens spent them. A note now waits under Notes.
+//
 // **Kept in this browser, per checkout and workspace.** A review takes minutes,
 // and a note is worth nothing once it is sent, so the daemon does not keep them.
 // A storage that throws (private mode) keeps them for the page's life.
@@ -31,14 +35,10 @@ const memory = new Map();
 const drafts = new Map();
 /** @type {View[]} */
 const views = [];
-/** The lines noted since the diff or the file opened, by `noteKey`: the ones a
- *  close sends. Older notes wait for the Notes list. */
-const added = new Set();
 
 const keyOf = (/** @type {string} */ ws) => `orch.notes:${activeCheckout().path}:${ws}`;
 const draftKey = (/** @type {string} */ ws, /** @type {string} */ path, /** @type {Anchor} */ a) =>
   `${keyOf(ws)}\u0000${path}\u0000${a.side}\u0000${a.line}`;
-const noteKey = (/** @type {string} */ ws, /** @type {Note} */ n) => draftKey(ws, n.path, n);
 const same = (/** @type {Note} */ n, /** @type {string} */ path, /** @type {Anchor} */ a) =>
   n.path === path && n.side === a.side && n.line === a.line;
 
@@ -65,7 +65,6 @@ function store(/** @type {string} */ ws, /** @type {Note[]} */ notes) {
 /** Add a note, or replace the one already on its line. */
 function put(/** @type {string} */ ws, /** @type {Note} */ note) {
   const at = { side: note.side, line: note.line, text: note.text };
-  added.add(noteKey(ws, note));
   store(ws, [...list(ws).filter((n) => !same(n, note.path, at)), note]);
 }
 
@@ -90,7 +89,7 @@ export function prompt(/** @type {Note[]} */ notes) {
 /** Type `text` into the session as a user turn. The daemon decides whether a
  *  keystroke would land in a prompt, a permission dialog or the middle of a turn
  *  (`api::tell_session`), so a refusal is its sentence. True once it is told. */
-async function tell(/** @type {string} */ text, /** @type {string} */ kept = '') {
+async function tell(/** @type {string} */ text, /** @type {string} */ kept = '', /** @type {number} */ count = 0) {
   const s = currentSession();
   if (!s) {
     toast('no session in this workspace to send to', true);
@@ -104,26 +103,10 @@ async function tell(/** @type {string} */ text, /** @type {string} */ kept = '')
     return false;
   }
   Split.open();
-  toast(told(s, r));
+  /* A batch says how many it carried: "sent to the session" alone did not read
+     as the notes going, and they leave the list when it shows. */
+  toast(count ? `${count} note${count === 1 ? '' : 's'}: ${told(s, r)}` : told(s, r));
   return true;
-}
-
-/** A read starts: the diff or a file opened over the session. */
-export function begin() {
-  added.clear();
-}
-
-/** **A read ends, and what it noted goes.** Closing the diff is the moment the
- *  review is done, so the notes added while it was open are sent as one batch.
- *  Only the selected session's workspace: that is who `tell` types into. A
- *  refusal keeps them for the Notes list, like a send from there. */
-export async function sendAdded() {
-  const ws = currentSession()?.workspace;
-  const fresh = ws ? list(ws).filter((n) => added.has(noteKey(ws, n))) : [];
-  added.clear();
-  if (!ws || !fresh.length) return;
-  const kept = `, ${fresh.length === 1 ? 'the note is' : 'the notes are'} kept under Notes`;
-  if (await tell(prompt(fresh), kept)) drop(ws, fresh);
 }
 
 // ---------------------------------------------------------------------------
@@ -296,13 +279,31 @@ export function repaint() {
   for (const v of views) paint(v);
 }
 
+/** @type {(() => void) | null} */
+let closeList = null;
+
+/** **Escape closes the topmost notes popover, wherever the focus is.** The
+ *  keymap only knew a key typed *inside* one; a click on a row's text, or a
+ *  WebKit click on a checkbox, leaves the focus outside, and the Escape then
+ *  closed the diff under it. True if there was one to close. */
+export function dismiss() {
+  if (closeList) {
+    closeList();
+    return true;
+  }
+  if (box) {
+    closeBox();
+    return true;
+  }
+  return false;
+}
+
 /** The header button's list: a checkbox per note, and one send for the checked. */
 function openList(/** @type {View} */ v) {
   const ws = v.ws();
   if (!ws) return;
-  const old = document.querySelector('.notelist');
-  if (old) {
-    old.remove();
+  if (closeList) {
+    closeList();
     return;
   }
   const notes = list(ws);
@@ -314,11 +315,15 @@ function openList(/** @type {View} */ v) {
   head.appendChild(el('span', null, `${notes.length} note${notes.length === 1 ? '' : 's'} in ${ws}`));
   const clear = el('button', 'notelist-clear', 'Clear all');
   clear.onclick = async () => {
-    panel.remove();
+    close();
     if (await confirmBox(`Delete all ${notes.length} notes in ${ws}?`, { ok: 'Delete' })) drop(ws, notes);
   };
   head.appendChild(clear);
   panel.appendChild(head);
+  /* **The rows scroll, the head and the send stay.** A review of a few hundred
+     files is a few hundred notes, and a list that grew past the window put its
+     send button below the bottom edge with no way to reach it. */
+  const rows = el('div', 'notelist-rows');
   /** @type {[Note, HTMLInputElement][]} */
   const picks = [];
   for (const n of notes) {
@@ -329,10 +334,11 @@ function openList(/** @type {View} */ v) {
     const text = el('span');
     text.append(el('span', 'notelist-ref', n.side === 'old' ? `${n.path}:${n.line} · removed` : refOf(n)), el('span', null, n.body));
     row.append(check, text);
-    panel.appendChild(row);
+    rows.appendChild(row);
     picks.push([n, check]);
   }
   const foot = el('div', 'notelist-foot');
+  panel.appendChild(rows);
   foot.appendChild(el('span', 'notebox-hint', 'One prompt, by file and line'));
   const send = el('button', 'head-btn notebox-add');
   const label = () => {
@@ -344,8 +350,8 @@ function openList(/** @type {View} */ v) {
   label();
   send.onclick = async () => {
     const chosen = picks.filter(([, c]) => c.checked).map(([n]) => n);
-    if (!chosen.length || !await tell(prompt(chosen))) return;
-    panel.remove();
+    if (!chosen.length || !await tell(prompt(chosen), '', chosen.length)) return;
+    close();
     drop(ws, chosen);
   };
   foot.appendChild(send);
@@ -353,20 +359,21 @@ function openList(/** @type {View} */ v) {
   v.host.appendChild(panel);
   const r = v.button.getBoundingClientRect();
   panel.style.top = `${r.bottom + 4}px`;
+  panel.style.maxHeight = `${window.innerHeight - r.bottom - 12}px`;
   panel.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - panel.offsetWidth - 8))}px`;
   /** @type {HTMLElement | null} */ (panel.querySelector('input'))?.focus();
   const away = (/** @type {MouseEvent} */ e) => {
     if (panel.contains(/** @type {Node} */ (e.target)) || v.button.contains(/** @type {Node} */ (e.target))) return;
+    close();
+  };
+  function close() {
     panel.remove();
     window.removeEventListener('mousedown', away, true);
-  };
-  window.addEventListener('mousedown', away, true);
-  panel.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    panel.remove();
+    closeList = null;
     v.button.focus();
-  });
+  }
+  closeList = close;
+  window.addEventListener('mousedown', away, true);
 }
 
 /** Make a pane hold notes. Called once per pane, at boot. */
