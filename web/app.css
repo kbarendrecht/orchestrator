@@ -2146,7 +2146,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
   color:var(--faint-solid);cursor:pointer;text-align:center;
 }
 .gutter .revert:hover{color:var(--text);background:var(--hover)}
-.ln{display:grid;grid-template-columns:44px 1fr;white-space:pre-wrap;word-break:break-word}
+.ln{display:grid;grid-template-columns:max(44px, calc(var(--ln-digits, 1) * 1ch + 12px)) 1fr;white-space:pre-wrap;word-break:break-word}
 /* The number is generated content, which no engine puts in a selection. The
    `user-select` stays for the box itself, so a drag starting in the gutter does
    not begin a selection there. */

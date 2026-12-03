@@ -951,6 +951,14 @@ function renderDiff(stay = false) {
       }));
   }
 
+  /* **The number column fits the file's longest number** (#70). It was a fixed
+     44px, which holds four digits at the default size and not a fifth or a larger
+     font, and a row wraps, so the last digit went under the rest. A loop, not a
+     spread: a large file is more rows than a call takes arguments. */
+  let most = 0;
+  for (const h of f.hunks) for (const r of h.rows) most = Math.max(most, r.old ?? 0, r.new ?? 0);
+  body.style.setProperty('--ln-digits', String(String(most).length));
+
   const anchors = [];
   let block = -1;
 

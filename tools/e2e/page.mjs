@@ -2639,6 +2639,26 @@ try {
   check(commented.del && commented.add,
     `a changed line inside a block comment is comment on both sides, got ${JSON.stringify(commented)}`)
 
+  /* **A line number keeps to one line, however many digits it has** (#70). The
+     column was a fixed 44px and a row wraps, so a five-digit number put its last
+     digit on a line of its own, under the rest. */
+  const big = Array.from({ length: 12_000 }, (_, i) => `row ${i + 1}`)
+  fs.writeFileSync(path.join(tree, 'big.txt'), big.join('\n') + '\n')
+  git(tree, ['add', 'big.txt'])
+  git(tree, ['commit', '-qm', 'a big file'])
+  git(tree, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+  big[11_499] = 'row 11500, changed'
+  fs.writeFileSync(path.join(tree, 'big.txt'), big.join('\n') + '\n')
+  await page.evaluate(async () => (await import('/js/diff.js')).loadFile('big.txt'))
+  await page.waitForSelector('#diffbody .ln.add', { timeout: 10_000 })
+  const numbers = await page.$eval('#diffbody .ln.add', (row) => {
+    const num = /** @type {HTMLElement} */ (row.querySelector('i'))
+    const line = parseFloat(getComputedStyle(num).lineHeight)
+    return { n: num.dataset.n, high: num.getBoundingClientRect().height, line }
+  })
+  check(numbers.n === '11500' && numbers.high <= numbers.line * 1.5,
+    `a five-digit line number keeps to one line, got ${JSON.stringify(numbers)}`)
+
   /* **A fold step keeps the view, and the heading labels the fold** (#58). The
      step redrew the body, which dropped its scroll to the top and then centred
      the first change, so the fold you clicked left the screen. And the heading
