@@ -201,6 +201,13 @@ pub struct AppState {
     /// inherit is a whole cut — about 4.7 seconds on the monorepo — and that is
     /// the price of the pool being allowed to work in the background at all.
     pub cutting: tokio::sync::Mutex<()>,
+    /// Held for the whole of a spare's cut, from the name to the pool entry.
+    ///
+    /// **What a claim waits on when the pool is empty** (#73). [`Self::cutting`]
+    /// is not that: the spare enters the pool after the cut lets go of it, so a
+    /// claim that waited there could still find the pool empty and cut a second
+    /// tree, queued behind the first, while the first sat unused.
+    pub spare_cut: tokio::sync::Mutex<()>,
     /// Set the moment shutdown begins.
     ///
     /// A session's exit watcher cannot otherwise tell "you closed this pane" from
@@ -333,6 +340,16 @@ pub struct Inner {
     /// overlaps, ordered by id ([`crate::overlap::stack_of`]). Their overlap is a
     /// restack, not a conflict to settle. Memory only, like the overlaps.
     pub stacks: HashMap<(String, String), crate::overlap::Stack>,
+    /// Pairs that share files and are **not** a stack, with both heads and the
+    /// upstream they were asked at: `[a, b, upstream]`, keyed like [`Self::stacks`].
+    ///
+    /// **The no is kept as well as the yes** (#74). Only a stack was remembered, so
+    /// every reconcile of either side asked `stack_of` again of each pair that
+    /// shared a file and was not one, `git cherry` and all. On a checkout with
+    /// twenty worktrees that was a thousand slow git calls a minute, the same pair
+    /// asked from both sides in the same second, and a cut that took ten times as
+    /// long. Asked again only when one of the three moves. Memory only.
+    pub not_stacked: HashMap<(String, String), [String; 3]>,
     /// The files git cannot merge between a workspace and the upstream ref, with
     /// what its tree measured when that was asked ([`UpstreamStamp`]). Only for a
     /// workspace somebody works in that is behind. Memory only, like the overlaps.
@@ -1595,6 +1612,7 @@ impl AppState {
                 pending_outcome: Vec::new(),
                 overlaps: Vec::new(),
                 stacks: HashMap::new(),
+                not_stacked: HashMap::new(),
                 upstream_conflicts: HashMap::new(),
                 restack_tried: HashMap::new(),
                 stack_rebasing: HashSet::new(),
@@ -1632,6 +1650,7 @@ impl AppState {
             starting_in_main: std::sync::Mutex::new(HashSet::new()),
             sweeping: tokio::sync::Mutex::new(()),
             cutting: tokio::sync::Mutex::new(()),
+            spare_cut: tokio::sync::Mutex::new(()),
             shutting_down: std::sync::atomic::AtomicBool::new(false),
             restored: std::sync::atomic::AtomicBool::new(false),
             pending_resume: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -3452,7 +3471,7 @@ impl AppState {
         }
         type Tree = (String, PathBuf, Option<String>, Vec<crate::model::DiffFile>);
         let upstream = self.cfg.upstream_ref.clone();
-        let (me, others, known, known_stacks, upstream_ask) = {
+        let (me, others, known, known_stacks, upstream_ask, not_stacked) = {
             let inner = self.inner.read().await;
             let Some(w) = inner.workspaces.get(workspace) else {
                 return;
@@ -3539,7 +3558,20 @@ impl AppState {
                     );
                 }
             }
-            (tree(w), others, known, known_stacks, upstream_ask)
+            let not_stacked: HashMap<(String, String), [String; 3]> = inner
+                .not_stacked
+                .iter()
+                .filter(|((a, b), _)| a == workspace || b == workspace)
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            (
+                tree(w),
+                others,
+                known,
+                known_stacks,
+                upstream_ask,
+                not_stacked,
+            )
         };
         let upstream_unchanged = matches!(upstream_ask, Some(Err(_)));
         let upstream_skipped = upstream_ask.is_none();
@@ -3555,13 +3587,23 @@ impl AppState {
             .flatten()
             .map(|files| (stamp, files)),
         };
-        let (fresh, stacks) = if me.3.is_empty() {
-            (Vec::new(), Vec::new())
+        let (fresh, stacks, asked) = if me.3.is_empty() {
+            (Vec::new(), Vec::new(), Vec::new())
         } else {
             orchd_base::proc::run_blocking("comparing changed files", move || {
                 let mut budget = crate::overlap::LINE_BUDGET;
                 let mut pairs = Vec::new();
                 let mut stacks = Vec::new();
+                // The pairs asked this time and found not to be a stack, with what
+                // they were asked at: see `Inner::not_stacked`.
+                let mut asked: Vec<((String, String), [String; 3])> = Vec::new();
+                let head = |p: &Path| {
+                    orchd_base::git::git(p, &["rev-parse", "HEAD"])
+                        .map(|h| h.trim().to_string())
+                        .unwrap_or_default()
+                };
+                // Read once per refresh, and only if a pair shares a file.
+                let mut upstream_sha: Option<String> = None;
                 for other in &others {
                     let (a, b) = if me.0 < other.0 {
                         (&me, other)
@@ -3598,13 +3640,29 @@ impl AppState {
                         let (stack, proved) = match known_stacks.get(&key) {
                             Some(s) if found == before && !moved(s) => (Some(s.clone()), false),
                             prev => {
-                                let s = crate::overlap::stack_of(&a.1, &b.1, &upstream, prev);
-                                let head = |p: &Path| {
-                                    orchd_base::git::git(p, &["rev-parse", "HEAD"])
-                                        .map(|h| h.trim().to_string())
-                                        .unwrap_or_default()
-                                };
                                 let (ha, hb) = (head(&a.1), head(&b.1));
+                                let up = upstream_sha
+                                    .get_or_insert_with(|| {
+                                        orchd_base::git::git(&a.1, &["rev-parse", &upstream])
+                                            .map(|h| h.trim().to_string())
+                                            .unwrap_or_default()
+                                    })
+                                    .clone();
+                                let at = [ha.clone(), hb.clone(), up];
+                                /* Not a stack at these three heads, so not one now:
+                                nothing `stack_of` reads has moved. A head git could
+                                not read is never a match, so it asks. */
+                                let unchanged = prev.is_none()
+                                    && at.iter().all(|h| !h.is_empty())
+                                    && not_stacked.get(&key) == Some(&at);
+                                let s = if unchanged {
+                                    None
+                                } else {
+                                    crate::overlap::stack_of(&a.1, &b.1, &upstream, prev)
+                                };
+                                if s.is_none() {
+                                    asked.push((key.clone(), at));
+                                }
                                 let within = |x: &str, y: &str| {
                                     orchd_base::git::git(
                                         &a.1,
@@ -3634,7 +3692,7 @@ impl AppState {
                         });
                     }
                 }
-                (pairs, stacks)
+                (pairs, stacks, asked)
             })
             .await
             .unwrap_or_default()
@@ -3645,6 +3703,11 @@ impl AppState {
         inner
             .stacks
             .retain(|(a, b), _| a != workspace && b != workspace);
+        // Like the stacks: this refresh's answer for its own pairs replaces the last.
+        inner
+            .not_stacked
+            .retain(|(a, b), _| a != workspace && b != workspace);
+        inner.not_stacked.extend(asked);
         // Remember each proved direction by its branches, for after a restart.
         let mut learned = false;
         for ((a, b), st, _) in stacks.iter().filter(|(_, _, proved)| *proved) {
@@ -5916,6 +5979,75 @@ mod tests {
         assert!(
             app.message_session(me, them, "still there?").await.is_err(),
             "closed, not asleep"
+        );
+    }
+
+    /// A pair found not to be a stack is not asked again until a head or the
+    /// upstream moves (#74). Proved by a no planted at the current heads over a
+    /// pair that *is* a stack: the refresh believes it, and the commit that moves
+    /// the upper head is what makes it look again and find the stack.
+    #[tokio::test]
+    async fn a_pair_found_not_stacked_is_asked_again_only_when_a_head_moves() {
+        let main = crate::testutil::scratch_repo("not-stacked");
+        let app = crate::testutil::app_at(
+            &main,
+            r#""upstream_ref":"main","upstream_remote":"origin","spare_worktrees":0"#,
+        );
+        let run = |p: &Path, args: &[&str]| {
+            crate::git::git(p, args).unwrap_or_else(|e| panic!("git {args:?}: {e:#}"))
+        };
+        let commit = |p: &Path, text: &str, msg: &str| {
+            std::fs::write(p.join("f.txt"), text).expect("write");
+            run(p, &["add", "f.txt"]);
+            run(p, &["commit", "-qm", msg]);
+        };
+        let (lower, upper) = (
+            app.cfg.worktree_path("lower"),
+            app.cfg.worktree_path("upper"),
+        );
+        let lower_s = lower.to_string_lossy().into_owned();
+        let upper_s = upper.to_string_lossy().into_owned();
+        run(
+            &main,
+            &["worktree", "add", "-q", "-b", "story-1", &lower_s, "main"],
+        );
+        commit(&lower, "one\n", "story one");
+        run(
+            &main,
+            &[
+                "worktree", "add", "-q", "-b", "story-2", &upper_s, "story-1",
+            ],
+        );
+        commit(&upper, "one\ntwo\n", "story two");
+        app.register_worktree("lower", lower.clone(), Some("story-1".into()))
+            .await;
+        app.register_worktree("upper", upper.clone(), Some("story-2".into()))
+            .await;
+        app.reconcile("lower").await.expect("lower reconciles");
+
+        let head = |p: &Path| run(p, &["rev-parse", "HEAD"]).trim().to_string();
+        let key = ("lower".to_string(), "upper".to_string());
+        let at = [head(&lower), head(&upper), head(&main)];
+        app.inner.write().await.not_stacked.insert(key.clone(), at);
+        app.reconcile("upper").await.expect("upper reconciles");
+        assert!(
+            !app.inner.read().await.stacks.contains_key(&key),
+            "a no at these heads was asked again"
+        );
+
+        commit(&upper, "one\ntwo\nthree\n", "story two, more");
+        app.reconcile("upper")
+            .await
+            .expect("upper reconciles again");
+        let inner = app.inner.read().await;
+        assert!(
+            inner.stacks.contains_key(&key),
+            "a moved head was not asked again: {:?}",
+            inner.not_stacked
+        );
+        assert!(
+            !inner.not_stacked.contains_key(&key),
+            "and the old no is gone"
         );
     }
 

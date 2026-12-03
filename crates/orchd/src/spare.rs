@@ -115,6 +115,15 @@ pub async fn claim(app: &Arc<AppState>) -> Option<(String, PathBuf)> {
         return None;
     }
     let began = std::time::Instant::now();
+    /* **A spare being cut is a spare to wait for** (#73). A create that found the
+    pool empty while the refill was cutting used to cut its own tree, and that cut
+    queued on `cutting` behind the refill's: two whole cuts waited out, and the
+    first left unused. Waiting here costs at most the rest of the one cut the
+    create would have queued behind anyway. */
+    if app.inner.read().await.spare.ids.is_empty() && app.spare_cut.try_lock().is_err() {
+        tracing::info!("waiting for the spare being cut, rather than cutting a second");
+        drop(app.spare_cut.lock().await);
+    }
     let taken = {
         let mut inner = app.inner.write().await;
         let id = inner.spare.ids.first().cloned()?;
@@ -184,6 +193,8 @@ pub async fn refill(app: &Arc<AppState>) {
 
 /// Cut one spare and record it. `false` if anything refused.
 async fn cut_one(app: &Arc<AppState>) -> bool {
+    // Until the pool holds it, or the cut has failed: what a claim waits on.
+    let _cutting_a_spare = app.spare_cut.lock().await;
     // What a create would have paid had the pool been empty, which is the other
     // half of the comparison `spawn`'s `worktree ready` line makes.
     let began = std::time::Instant::now();
@@ -680,6 +691,39 @@ mod tests {
         create.expect("the named create survives a spare being cut beside it");
         assert!(named.exists(), "the named tree is there");
         assert_eq!(worktrees(&main), 3, "main, the spare, and the named tree");
+    }
+
+    /// A create that arrives while the refill is cutting takes that spare when it
+    /// lands, rather than cutting a second tree behind it (#73). The worktree count
+    /// is the assertion: the bug cut one more.
+    #[tokio::test]
+    async fn a_claim_during_a_spare_cut_waits_for_it_and_cuts_nothing() {
+        let (main, app) = repo("spare-inflight");
+        let refilling = {
+            let app = app.clone();
+            tokio::spawn(async move { refill(&app).await })
+        };
+        // Into the cut before the claim asks, or this is the empty-pool case.
+        for _ in 0..500 {
+            if app.spare_cut.try_lock().is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        assert!(
+            app.spare_cut.try_lock().is_err() && app.inner.read().await.spare.ids.is_empty(),
+            "the claim did not land inside the cut"
+        );
+        let (id, path) = claim(&app)
+            .await
+            .expect("the spare in flight is handed over");
+        refilling.await.expect("the refill finishes");
+        assert!(path.exists(), "the claimed tree {id} is there");
+        assert_eq!(
+            worktrees(&main),
+            2,
+            "main plus the one spare, and no second cut"
+        );
     }
 
     /// Two unnamed creates racing. The write lock is the only thing between them —
