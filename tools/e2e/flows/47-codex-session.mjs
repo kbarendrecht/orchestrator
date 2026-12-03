@@ -46,6 +46,8 @@ export async function run(t) {
   await t.settled(plain)
   assert.equal((await t.session(plain)).agent, 'codex')
   await t.api('POST', `/api/session/${plain}/kill`)
+  // The kill answers before the agent exits; main is free only once it has.
+  await until('main to come free', async () => (await t.workspace('main')).occupant == null)
 
   // Unless the settings name one, which beats the last pick until unset.
   const settings = await t.api('GET', '/api/config')
@@ -55,6 +57,7 @@ export async function run(t) {
   await t.settled(fixed)
   assert.equal((await t.session(fixed)).agent, 'claude')
   await t.api('POST', `/api/session/${fixed}/kill`)
+  await until('main to come free', async () => (await t.workspace('main')).occupant == null)
   await t.api('POST', '/api/config', { ...settings, default_agent: null })
   assert.equal((await t.state()).default_agent, 'codex', 'unset is the last pick again')
 
