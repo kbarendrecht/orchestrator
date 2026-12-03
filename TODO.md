@@ -258,6 +258,12 @@ this file, which churned it from every build; that feature is gone.
   machine staying up, and whether WSL keeps a distro alive with no window open is
   unmeasured.
 
+- **Grill and Preview: two bundled skills over one queue.** Questions in rounds and
+  comments on a page, staged on two tabs and delivered by one Send to an agent
+  waiting in `orch wait`. The design, the two corrections planning found, and the
+  phases (measure, queue, grill, capture, comments) are in
+  [docs/grill-preview.md](docs/grill-preview.md). Phase 0 comes first.
+
 - **Make it run somewhere other than this machine.** The hardcoded assumptions are
   gone: the six stack-specific settings are `#[serde(default)]` values editable in
   the settings panel, `worktrees_subdir` makes the layout configurable, `docker` and

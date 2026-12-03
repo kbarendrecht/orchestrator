@@ -1,0 +1,140 @@
+# Grill and Preview
+
+Two bundled skills, Grill and Preview, share one queue of things you want to tell
+the agent. You stage answers and comments on two tabs in the context bar, one Send
+delivers them, and the agent receives them from `orch wait`. Nothing is built yet;
+this is the design and the order to build it in.
+
+The ideas come from two projects. [grill-with-ui](https://github.com/jasonku09/grill-with-ui)
+gives the protocol: questions in rounds, each with a recommendation, answered as a
+batch. [lavish-axi](https://github.com/kunchenguid/lavish-axi) gives the review of
+a page: point at an element or select text, queue the comment, and see what the
+next revision changed. orchd's own transport replaces their servers.
+
+## Decided
+
+| Area | Decision |
+|---|---|
+| Layout | Tabs in the context bar: Agent · Grill · Preview, drawn with the segmented control of Changes \| Files. |
+| Start | Both are bundled skills. A tab shows "+" until its skill runs. The first click opens a start box, and Start types `/orchd:grill <topic>` into the session. While the agent waits, the start goes through the queue instead, because `tell_session` refuses to type mid-turn. |
+| Queue | One store per session. An item is `{source, ref, text}`. Grill answers and preview comments are two sources, and one Send delivers everything that is staged. |
+| Wait | The agent calls `orch wait`. Nothing reaches the agent before Send. |
+| Documents | Agent memory only: Markdown in the repo's plan directory, never opened for the user. Finish writes one plan. |
+| Phases | orchd knows nothing of research, plan or implement. Those are a repo's own convention; a repo's planning commands may send their decision tables through `orch grill`. |
+| Preview | Capture a real screen first, with a screenshot check. Fallback: a page that links the project's built CSS. Else no preview. The dev server's address is a per-repo setting with no default. |
+
+## Two corrections found while planning
+
+**The wait is mostly a solved problem.** `orch ask` already waits for 60 seconds
+and lets the agent call again (`WAIT_SECS` in `crates/orchd/src/api.rs`), and its
+comment records a session held for 150 seconds that resumed. `orch wait` copies
+that pattern, so phase 0 measures only what the loop costs.
+
+**The daemon cannot capture a page.** A capture needs a headless browser, and a
+default may depend only on what the daemon already needs (CLAUDE.md, "One repo is
+the test"). So the capture is a step of the preview skill, done with the agent's
+own browser tool, and not an `orch` command.
+
+## Phases
+
+### 0. Measure before building
+
+Three facts decide shapes in phases 1 and 3.
+
+- The cost of a long wait: hold a real Claude session in the 60-second loop for 20
+  minutes and count the tool calls and tokens. If it costs too much, the CLI loops
+  inside one call for up to about 100 seconds, under the Bash tool's 2-minute
+  default.
+- Whether a Codex session survives the same loop.
+- Which browser a session has for a capture: a Playwright MCP, `playwright-core`
+  with the system Chrome, or none. Measured on two real projects.
+
+Done when the three numbers are written down with the command that produced each.
+
+### 1. The queue and `orch wait`
+
+The daemon holds staged items per session and releases them to a waiting agent. No UI.
+
+- A new queue.rs in crates/orchd/src: the store, in the checkout's config dir.
+  Every change writes the file itself, per the trap on mutating a durable store.
+- An agent route ending in `/inbox` for `orch wait`, listed in `is_ask_route`.
+  `/wait` is taken by the ask box.
+- Routes for the page: read the queue, add an item, remove an item, send.
+- The snapshot carries counts, not items. Then `mise run types`.
+- `orch wait` in `crates/orchd-serve/src/bin/orch.rs`, with its help text. The help
+  is the instruction the skills point to.
+
+Tests: the store survives a restart; Send releases a waiter; a wait with nothing
+staged answers "not yet" at its deadline; the agent route refuses the page's
+origin and the page's routes refuse the ask token; a start queued while the agent
+waits is released without Send.
+
+### 2. Grill: the skill and the tab
+
+- A new grill.rs in crates/orchd/src: rounds, questions, options, the
+  recommendation, evidence, source and answers. A patch is checked whole before
+  the first write, as grill-with-ui's `validate` does.
+- `orch grill new | patch | finish`. A staged answer is a queue item with source
+  `grill`.
+- A new skills/grill/SKILL.md: a short stub that points to `orch grill --help`, as
+  Lavish does, plus one line in `skills::VENDORED`.
+- The tabs in the context bar, and a new web/js/grill.js for the board and its
+  keys. The module needs its line in `module()` in `host.rs` and a place in the
+  dependency graph.
+- The start box, and the rail's "grill · N open" in the colour that already means
+  "needs you".
+
+Tests: patch validation (an unknown question, a duplicate id, an answer for a
+closed round); an e2e flow with the fake agent from start to finish; a page-check
+that an unstarted tab shows "+" and the Send count matches what is staged. Done
+when that flow passes and a real session completes three rounds from a phone.
+
+### 3. Preview: the skill and the capture
+
+- A new skills/preview/SKILL.md. Capture the screen with the session's browser
+  tool: the DOM after scripts, and the stylesheets and fonts as local files. Take a
+  screenshot of the capture and of the live page, and stop if they differ. Then
+  edit the capture, reusing the classes and components already on the page.
+- The dev server's address as a repo setting, written the one way config fields
+  are written. When it is unset, the skill asks once.
+- `orch preview open <file>` sets the session's preview file, through an agent
+  route listed in `is_ask_route`.
+
+Done when an unchanged capture passes the screenshot check in a Vite app and in one
+other stack, and a capture with a missing stylesheet fails it and names the file.
+
+### 4. Preview: the tab with comments
+
+- `preview.rs` serves the session's preview file and, for this tab only, adds one
+  script tag. The saved file stays unchanged; that is Lavish's rule.
+- The frame keeps `sandbox="allow-scripts"` without same-origin, so the added
+  script cannot call the API. It sends the target to the page with `postMessage`:
+  a selector, a label and any quoted text. The page checks `event.source` against
+  its own frame.
+- A new web/js/annotate.js: Comment and Use modes, pins, the comment list, and queue
+  items with source `preview`.
+- The revision legend: the agent marks what it changed with a `data-orch-rev`
+  attribute, and "Show" flashes those elements.
+
+Tests: a message from any window other than the frame is ignored; an e2e flow with
+a comment and an answer in one Send. `mise run renderer-check` before a tag,
+because the frame and the selection run in WebKitGTK and WKWebView.
+
+## Later, each only with a reason
+
+- The live dev server through `preview.rs`, so a comment lands on the running app.
+  Hot reload and its websockets are the hard half.
+- The ask box as a grill with one question. Decided as the direction; the merge
+  waits until the duplicate code costs something.
+- A picture as an option on a card.
+- Notes on the diff as a third source for the queue.
+
+## Risks
+
+| Risk | What happens | Answer |
+|---|---|---|
+| Wait cost | A grill that waits an hour spends 60 tool calls. | Phase 0 measures it; the CLI can wait longer inside one call. |
+| No browser | A session without a browser tool cannot capture. | The fallback page with the project's CSS, and the skill says why. |
+| Skill reach | A session started before the skills existed lacks them until it resumes. | `orch grill --help` works in every session; the start box says when a resume is needed. |
+| Selection in WebKit | Selecting text in a sandboxed frame can differ on WebKitGTK. | `mise run renderer-check`, and a real machine before the tag. |
+| One repo as the test | The capture works where it was tried and nowhere else. | Phase 3 requires two stacks, and the address has no default. |
