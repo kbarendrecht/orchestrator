@@ -208,6 +208,9 @@ pub struct AppState {
     /// claim that waited there could still find the pool empty and cut a second
     /// tree, queued behind the first, while the first sat unused.
     pub spare_cut: tokio::sync::Mutex<()>,
+    /// How many overlap and stack comparisons run at once, daemon-wide (#74).
+    /// See `refresh_overlaps`.
+    pub comparing: tokio::sync::Semaphore,
     /// Set the moment shutdown begins.
     ///
     /// A session's exit watcher cannot otherwise tell "you closed this pane" from
@@ -340,16 +343,23 @@ pub struct Inner {
     /// overlaps, ordered by id ([`crate::overlap::stack_of`]). Their overlap is a
     /// restack, not a conflict to settle. Memory only, like the overlaps.
     pub stacks: HashMap<(String, String), crate::overlap::Stack>,
-    /// Pairs that share files and are **not** a stack, with both heads and the
-    /// upstream they were asked at: `[a, b, upstream]`, keyed like [`Self::stacks`].
+    /// Pairs that share files and are **not** a stack, with both heads they were
+    /// asked at: `[a, b]`, keyed like [`Self::stacks`].
     ///
     /// **The no is kept as well as the yes** (#74). Only a stack was remembered, so
     /// every reconcile of either side asked `stack_of` again of each pair that
     /// shared a file and was not one, `git cherry` and all. On a checkout with
     /// twenty worktrees that was a thousand slow git calls a minute, the same pair
     /// asked from both sides in the same second, and a cut that took ten times as
-    /// long. Asked again only when one of the three moves. Memory only.
-    pub not_stacked: HashMap<(String, String), [String; 3]>,
+    /// long. Asked again only when a head moves. Memory only.
+    ///
+    /// **Not the upstream**, though `stack_of` reads it, because a moving upstream
+    /// does not turn a no into a yes: what it adds can only take commits *out* of
+    /// a stack (a lower branch that landed is not one to sit on). And the upstream
+    /// moves on every fetch of a busy repo, so keying on it put back the very peak
+    /// the report measured after each fetch, where a branch far behind pays 25 to 40
+    /// seconds of `git cherry` a pair.
+    pub not_stacked: HashMap<(String, String), [String; 2]>,
     /// The files git cannot merge between a workspace and the upstream ref, with
     /// what its tree measured when that was asked ([`UpstreamStamp`]). Only for a
     /// workspace somebody works in that is behind. Memory only, like the overlaps.
@@ -1651,6 +1661,7 @@ impl AppState {
             sweeping: tokio::sync::Mutex::new(()),
             cutting: tokio::sync::Mutex::new(()),
             spare_cut: tokio::sync::Mutex::new(()),
+            comparing: tokio::sync::Semaphore::new(2),
             shutting_down: std::sync::atomic::AtomicBool::new(false),
             restored: std::sync::atomic::AtomicBool::new(false),
             pending_resume: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -3558,7 +3569,7 @@ impl AppState {
                     );
                 }
             }
-            let not_stacked: HashMap<(String, String), [String; 3]> = inner
+            let not_stacked: HashMap<(String, String), [String; 2]> = inner
                 .not_stacked
                 .iter()
                 .filter(|((a, b), _)| a == workspace || b == workspace)
@@ -3590,20 +3601,24 @@ impl AppState {
         let (fresh, stacks, asked) = if me.3.is_empty() {
             (Vec::new(), Vec::new(), Vec::new())
         } else {
+            /* **Two at a time across the daemon** (#74). The poll's sweep is four
+            wide, but a reconcile also runs from every hook and every moved HEAD, and
+            each one asks git about every pair its tree shares a file with. With a
+            dozen agents committing, that was git enough to make a worktree cut ten
+            times slower. A closed semaphore is a daemon shutting down: go on. */
+            let _gate = self.comparing.acquire().await;
             orchd_base::proc::run_blocking("comparing changed files", move || {
                 let mut budget = crate::overlap::LINE_BUDGET;
                 let mut pairs = Vec::new();
                 let mut stacks = Vec::new();
                 // The pairs asked this time and found not to be a stack, with what
                 // they were asked at: see `Inner::not_stacked`.
-                let mut asked: Vec<((String, String), [String; 3])> = Vec::new();
+                let mut asked: Vec<((String, String), [String; 2])> = Vec::new();
                 let head = |p: &Path| {
                     orchd_base::git::git(p, &["rev-parse", "HEAD"])
                         .map(|h| h.trim().to_string())
                         .unwrap_or_default()
                 };
-                // Read once per refresh, and only if a pair shares a file.
-                let mut upstream_sha: Option<String> = None;
                 for other in &others {
                     let (a, b) = if me.0 < other.0 {
                         (&me, other)
@@ -3641,17 +3656,10 @@ impl AppState {
                             Some(s) if found == before && !moved(s) => (Some(s.clone()), false),
                             prev => {
                                 let (ha, hb) = (head(&a.1), head(&b.1));
-                                let up = upstream_sha
-                                    .get_or_insert_with(|| {
-                                        orchd_base::git::git(&a.1, &["rev-parse", &upstream])
-                                            .map(|h| h.trim().to_string())
-                                            .unwrap_or_default()
-                                    })
-                                    .clone();
-                                let at = [ha.clone(), hb.clone(), up];
-                                /* Not a stack at these three heads, so not one now:
-                                nothing `stack_of` reads has moved. A head git could
-                                not read is never a match, so it asks. */
+                                let at = [ha.clone(), hb.clone()];
+                                /* Not a stack at these two heads, so not one now: see
+                                `Inner::not_stacked` for why the upstream is not in
+                                it. A head git could not read never matches. */
                                 let unchanged = prev.is_none()
                                     && at.iter().all(|h| !h.is_empty())
                                     && not_stacked.get(&key) == Some(&at);
@@ -5982,10 +5990,11 @@ mod tests {
         );
     }
 
-    /// A pair found not to be a stack is not asked again until a head or the
-    /// upstream moves (#74). Proved by a no planted at the current heads over a
-    /// pair that *is* a stack: the refresh believes it, and the commit that moves
-    /// the upper head is what makes it look again and find the stack.
+    /// A pair found not to be a stack is not asked again until a head moves, and
+    /// an upstream that moves is not a reason (#74). Proved by a no planted at the
+    /// current heads over a pair that *is* a stack: the refresh believes it, a
+    /// commit on the upstream changes nothing, and the commit that moves the upper
+    /// head is what makes it look again and find the stack.
     #[tokio::test]
     async fn a_pair_found_not_stacked_is_asked_again_only_when_a_head_moves() {
         let main = crate::testutil::scratch_repo("not-stacked");
@@ -6027,12 +6036,24 @@ mod tests {
 
         let head = |p: &Path| run(p, &["rev-parse", "HEAD"]).trim().to_string();
         let key = ("lower".to_string(), "upper".to_string());
-        let at = [head(&lower), head(&upper), head(&main)];
+        let at = [head(&lower), head(&upper)];
         app.inner.write().await.not_stacked.insert(key.clone(), at);
         app.reconcile("upper").await.expect("upper reconciles");
         assert!(
             !app.inner.read().await.stacks.contains_key(&key),
             "a no at these heads was asked again"
+        );
+
+        // The upstream moves, as it does on every fetch of a busy repo.
+        std::fs::write(main.join("other.txt"), "upstream\n").expect("write");
+        run(&main, &["add", "other.txt"]);
+        run(&main, &["commit", "-qm", "upstream moves"]);
+        app.reconcile("upper")
+            .await
+            .expect("upper reconciles after upstream");
+        assert!(
+            !app.inner.read().await.stacks.contains_key(&key),
+            "a moved upstream asked the pair again"
         );
 
         commit(&upper, "one\ntwo\nthree\n", "story two, more");
