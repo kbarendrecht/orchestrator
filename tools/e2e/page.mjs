@@ -2774,12 +2774,6 @@ try {
   // its first line.
   const ws = (await t.state()).sessions.find((/** @type {any} */ x) => x.id === session).workspace
   const { process: shell } = await t.api('POST', `/api/workspace/${ws}/shell`)
-  /* A running shell shows on its session's row, so a process you forgot is
-     visible without opening the session. */
-  await page.waitForFunction((id) => [...document.querySelectorAll(`#rail .sess[data-id="${id}"] .sess-proc`)]
-    .some((m) => m.textContent === 'shell'), session, { timeout: 10_000 })
-    .then(() => check(true, 'a running shell shows on its row'),
-      () => check(false, 'a running shell shows on its row'))
   await page.waitForFunction(
     () => !!document.querySelector('#drawerbody .termhost:not([hidden]) .xterm-rows'),
     null, { timeout: 15_000 })
@@ -2797,6 +2791,21 @@ try {
     const rows = document.querySelector('#drawerbody .termhost:not([hidden]) .xterm-rows')
     return !!rows && [...rows.children].some((r) => (r.textContent ?? '').trim().length > 0)
   }, null, { timeout: 15_000 })
+  /* **A shell shows on its session's row while a command runs in it**, so a
+     command you forgot is visible without opening the session; open at its
+     prompt it does nothing, and shows nothing. The daemon asks every two
+     seconds, so the command outlasts two asks and the waits allow for both. */
+  const shellMarked = (/** @type {boolean} */ want, /** @type {number} */ timeout) => page.waitForFunction(
+    ([id, on]) => [...document.querySelectorAll(`#rail .sess[data-id="${id}"] .sess-proc`)]
+      .some((m) => m.textContent === 'shell') === on,
+    [session, want], { timeout }).then(() => true, () => false)
+  const idle = await shellMarked(false, 3000)
+  await page.keyboard.type('sleep 5')
+  await page.keyboard.press('Enter')
+  const busy = await shellMarked(true, 10_000)
+  const done = busy && await shellMarked(false, 15_000)
+  check(idle && busy && done, `a shell shows on its row only while a command runs, got ${JSON.stringify({ idle, busy, done })}`)
+  await focusTerm()
   /* The printed path differs from the typed one (`de%s.txt` becomes `deep.txt`),
      so the row this finds is the shell's output and never the command line echoed
      above it. */
