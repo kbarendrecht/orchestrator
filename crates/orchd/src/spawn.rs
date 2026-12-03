@@ -56,13 +56,28 @@ async fn spawn_session_confirmed(
         );
     };
     if let Ok(code) = tokio::time::timeout(grace, handle.wait()).await {
-        bail!(
-            "session {} exited immediately, code {code}",
-            crate::model::short_id(&id)
-        );
+        return Err(anyhow::Error::new(ExitedAtOnce)).with_context(|| {
+            format!(
+                "session {} exited immediately, code {code}",
+                crate::model::short_id(&id)
+            )
+        });
     }
     Ok(id)
 }
+
+/// The agent started and exited inside the grace window: the one failure a fork
+/// can answer, because a resume that finds no conversation does exactly this.
+#[derive(Debug)]
+struct ExitedAtOnce;
+
+impl std::fmt::Display for ExitedAtOnce {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the agent exited inside the grace window")
+    }
+}
+
+impl std::error::Error for ExitedAtOnce {}
 
 /// Where a relocated conversation ended up.
 #[derive(Debug, Clone, Copy)]
@@ -227,6 +242,15 @@ async fn relocate(
                 degraded: false,
             })
         }
+        /* **A resume that never started is not one a fork can save** (#72). A
+        spawn refused before the agent ran — no file descriptors left, no room, no
+        agent on the PATH — refuses a fork for the same reason, or worse, starts
+        one, and the conversation comes back under an id you did not ask for. */
+        Err(e) if e.downcast_ref::<ExitedAtOnce>().is_none() => Err(e.context(format!(
+            "the resume of {} into {dest_workspace} could not start; \
+             it is closed but its conversation is intact and resumable",
+            crate::model::short_id(&id)
+        ))),
         Err(e) => {
             tracing::warn!(session = %id, "the resume in {dest_workspace} did not stay up, forking instead: {e:#}");
             let forked =

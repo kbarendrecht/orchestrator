@@ -179,6 +179,7 @@ function render() {
 /** What the centre pane says about why a stopped session ended, by `killed`. */
 const KILLED_BY = {
   outside: 'Killed from outside orchd, usually for memory. Free some, then resume.',
+  restart: 'A restart stopped it and could not start it again. The log says why; resume picks the conversation up.',
 };
 
 /** The stopped session whose terminal this pane put away, so its return can

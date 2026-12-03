@@ -55,6 +55,10 @@ async fn main() -> Result<()> {
     let announce = std::env::args().any(|a| a == "--announce");
     orchd::logging::init("orchd=info", !announce);
     orchd::logging::install_panic_hook();
+    // After the logger, so the change is in the log the report will be read from.
+    if let Some((was, now)) = orchd::proc::raise_open_file_limit() {
+        tracing::info!(was, now, "raised the open-file limit");
+    }
 
     let arg = |name: &str| std::env::args().skip_while(|a| a != name).nth(1);
 

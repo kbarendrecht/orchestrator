@@ -325,6 +325,10 @@ pub enum Killed {
     /// A signal orchd did not send: `kill -9` from a terminal, the kernel's OOM
     /// killer, or systemd-oomd.
     Outside,
+    /// A restart that stopped the agent and could not start it again (#72). The
+    /// row stays where it was rather than going to the archive, where a restart
+    /// round that failed six sessions at once left each to be found by hand.
+    Restart,
 }
 
 /// Why a session is waiting on you.

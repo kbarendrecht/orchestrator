@@ -193,7 +193,17 @@ pub async fn run_due(app: &Arc<AppState>) {
             ),
             Ok(_) => {}
             Err(e) => {
-                tracing::warn!(session = %id, "restart failed, the conversation is resumable: {e:#}")
+                tracing::warn!(session = %id, "restart failed, the conversation is resumable: {e:#}");
+                /* **Stopped, not archived** (#72): a restart is orchd's doing, so a
+                row it could not bring back stays on the rail and offers Resume.
+                Only a record that is not live: a failure that left something
+                running has nothing to resume. */
+                app.with_session(id, |s| {
+                    if !s.state.is_live() {
+                        s.killed = Some(crate::model::Killed::Restart);
+                    }
+                })
+                .await;
             }
         }
         app.notify().await;

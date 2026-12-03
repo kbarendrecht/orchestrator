@@ -216,7 +216,7 @@ free: boolean, };
 /**
  * Why a session ended when orchd did not end it. See [`Session::killed`].
  */
-export type Killed = "outside";
+export type Killed = "outside" | "restart";
 
 /**
  * What the update bar may offer for this install.

@@ -5,8 +5,9 @@
 //! This enforces the deadline in Rust — no coreutils — and does it more strictly
 //! than `timeout` did.
 
-// One libc call: `killpg` to take a bounded command's whole process group when its
-// deadline fires. The workspace denies `unsafe_code`; this is one of three modules
+// Two libc calls: `killpg` to take a bounded command's whole process group when its
+// deadline fires, and `getrlimit`/`setrlimit` to lift the open-file limit every
+// spawn draws on. The workspace denies `unsafe_code`; this is one of three modules
 // that opt out.
 #![allow(unsafe_code)]
 use anyhow::{bail, Context, Result};
@@ -14,6 +15,46 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
+
+/// The soft open-file limit the daemon asks for: macOS's `OPEN_MAX`, the most a
+/// process there may set without a sysctl, and far past what a daemon with a few
+/// dozen sessions holds.
+const WANT_FILES: libc::rlim_t = 10_240;
+
+/// What to raise a soft open-file limit of `soft` to, under a hard one of `hard`,
+/// or `None` to leave it.
+fn wanted_files(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<libc::rlim_t> {
+    let want = WANT_FILES.min(hard);
+    (soft < want).then_some(want)
+}
+
+/// **Raise this process's soft open-file limit toward its hard one** (#72), and
+/// say what it was and what it is now when it moved.
+///
+/// A daemon started by a macOS app gets launchd's soft limit of 256, and the hard
+/// limit is unlimited. Every session holds three pty fds and every spawn takes a
+/// few more while it runs, so a checkout with a dozen sessions sat near 240, and a
+/// restart round respawning them at once ran out: `Too many open files` on the
+/// spawn, the review queue and the PR poll together, and six sessions closed. Only
+/// the soft limit moves, which needs no privilege, and the agents inherit it, the
+/// way an agent started from a terminal already has it.
+pub fn raise_open_file_limit() -> Option<(libc::rlim_t, libc::rlim_t)> {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: writes the one struct it is handed, which lives on this stack.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
+        return None;
+    }
+    let was = lim.rlim_cur;
+    lim.rlim_cur = wanted_files(was, lim.rlim_max)?;
+    // SAFETY: reads the struct it is handed; a refusal leaves the limit as it was.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) } != 0 {
+        return None;
+    }
+    Some((was, lim.rlim_cur))
+}
 
 /// Run blocking work off the async runtime, naming it so a panic says what died.
 ///
@@ -324,6 +365,16 @@ pub fn run_bounded_with_input(
 
 #[cfg(test)]
 mod tests {
+    /// launchd's 256 under an unlimited hard limit is raised to the cap, a hard
+    /// limit below the cap is the ceiling, and a limit already high is left alone.
+    #[test]
+    fn the_open_file_limit_rises_to_the_cap_and_never_falls() {
+        assert_eq!(super::wanted_files(256, libc::RLIM_INFINITY), Some(10_240));
+        assert_eq!(super::wanted_files(256, 4_096), Some(4_096));
+        assert_eq!(super::wanted_files(1_024, 1_024), None);
+        assert_eq!(super::wanted_files(65_536, libc::RLIM_INFINITY), None);
+    }
+
     use super::*;
 
     /// The bound holds without GNU `timeout`, and takes the command's *children*
