@@ -1070,8 +1070,10 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   content:'';position:absolute;left:8px;top:50%;width:6px;height:6px;margin-top:-3px;
   border-radius:50%;background:var(--text);
 }
+/* 95, the popover tier beside `.prsug`: they float over the board, column splitters
+   (60) included, and under the confirm dialog (200) that Clear all opens. */
 .notebox,.notelist{
-  position:fixed;z-index:30;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);
+  position:fixed;z-index:95;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);
   box-shadow:var(--shadow-2);font-family:var(--sans);
 }
 .notebox{display:flex;flex-direction:column;border-color:var(--faint-solid)}
