@@ -31,14 +31,10 @@ import * as Split from './split.js';
 
 /** @type {Map<string, Note[]>} what storage could not hold */
 const memory = new Map();
-/** @type {Map<string, string>} half-written notes, by line */
-const drafts = new Map();
 /** @type {View[]} */
 const views = [];
 
 const keyOf = (/** @type {string} */ ws) => `orch.notes:${activeCheckout().path}:${ws}`;
-const draftKey = (/** @type {string} */ ws, /** @type {string} */ path, /** @type {Anchor} */ a) =>
-  `${keyOf(ws)}\u0000${path}\u0000${a.side}\u0000${a.line}`;
 const same = (/** @type {Note} */ n, /** @type {string} */ path, /** @type {Anchor} */ a) =>
   n.path === path && n.side === a.side && n.line === a.line;
 
@@ -116,17 +112,20 @@ async function tell(/** @type {string} */ text, /** @type {string} */ kept = '',
 /** @type {{ view: View, ws: string, path: string, at: Anchor, to: number, node: HTMLElement } | null} */
 let box = null;
 
-/** Close the box. What is typed stays as a draft for that line. */
+/** Close the box, and keep what is typed as the line's note. **There are no
+ *  drafts**: text kept where no mark or count shows it reads as lost, and the
+ *  Notes list would not offer it. The box is dropped before `put`, whose
+ *  repaint places a box that is still open. */
 export function closeBox() {
   if (!box) return;
-  const text = /** @type {HTMLTextAreaElement} */ (box.node.querySelector('textarea')).value;
-  const key = draftKey(box.ws, box.path, box.at);
-  if (text.trim()) drafts.set(key, text);
-  else drafts.delete(key);
-  box.node.remove();
-  const mount = box.view.mount;
+  const { view, ws, path, at, to, node } = box;
+  const body = /** @type {HTMLTextAreaElement} */ (node.querySelector('textarea')).value.trim();
+  node.remove();
   box = null;
-  mount.focus({ preventScroll: true });
+  if (body && body !== list(ws).find((n) => same(n, path, at))?.body) {
+    put(ws, { path, side: at.side, line: at.line, to: Math.max(to, at.line), text: at.text, body });
+  }
+  view.mount.focus({ preventScroll: true });
 }
 
 function rowOf(/** @type {View} */ v, /** @type {Anchor} */ a) {
@@ -170,20 +169,19 @@ function open(/** @type {View} */ v, /** @type {Anchor} */ at, /** @type {number
   const area = /** @type {HTMLTextAreaElement} */ (el('textarea'));
   area.rows = 3;
   area.setAttribute('aria-label', `Note on ${where}`);
-  area.value = drafts.get(draftKey(ws, path, at)) ?? had?.body ?? '';
+  area.value = had?.body ?? '';
   node.appendChild(area);
   const foot = el('div', 'notebox-foot');
   if (had) {
     const del = el('button', 'head-btn', 'Delete');
     del.onclick = () => {
       drop(ws, [had]);
-      drafts.delete(draftKey(ws, path, at));
       area.value = '';
       closeBox();
     };
     foot.appendChild(del);
   }
-  foot.appendChild(el('span', 'notebox-hint', 'Esc keeps it as a draft'));
+  foot.appendChild(el('span', 'notebox-hint', 'Esc keeps it too'));
   /* **Ask now is the form's submit**, so MOD Enter reaches it through the one
      binding every form here uses (`data-form` in app.js). */
   const ask = el('button', 'head-btn', 'Ask now ');
@@ -200,13 +198,7 @@ function open(/** @type {View} */ v, /** @type {Anchor} */ at, /** @type {number
   };
   const add = el('button', 'head-btn notebox-add', had ? 'Save ' : 'Add note ');
   add.appendChild(el('kbd', null, '↵'));
-  add.onclick = () => {
-    const body = area.value.trim();
-    if (!body) return closeBox();
-    put(ws, note(body));
-    area.value = '';
-    closeBox();
-  };
+  add.onclick = () => closeBox();
   foot.append(ask, add);
   node.appendChild(foot);
   area.addEventListener('keydown', (e) => {

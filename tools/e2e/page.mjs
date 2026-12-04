@@ -3998,6 +3998,7 @@ try {
 
     /* A note kept and not sent stays when the diff closes: only Send sends.
        Closing used to send it, which spent a review made while out of tokens.
+       Kept by Escape, which keeps a note the way Enter does: there are no drafts.
        Read off the request rather than the terminal, because the stand-in agent
        draws only the first batch typed into its prompt. */
     /** @type {string[]} */
@@ -4010,7 +4011,7 @@ try {
     await page.click(`${del} > .nplus`).catch(() => {})
     await page.waitForSelector('#overlay .notebox textarea', { timeout: 3000 }).catch(() => {})
     await page.keyboard.type('kept on close')
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
     fs.writeFileSync(readme, was)
     await page.evaluate(async () => {
       const Diff = await import('/js/diff.js')
@@ -4031,6 +4032,21 @@ try {
       // An empty list, not a removed key: a missing key falls back to the page's own copy.
       for (const k of Object.keys(localStorage)) if (k.startsWith('orch.notes:')) localStorage.setItem(k, '[]')
     })
+
+    /* **A note told mid-turn waits, and the context bar says so.** A click on the
+       chip types it in now, for the turn an Escape ended without a `Stop`. */
+    await t.api('POST', '/hooks/user-prompt-submit', { session_id: selectedId, hook_event_name: 'UserPromptSubmit', prompt: 'go' })
+    const waits = await t.api('POST', `/api/session/${selectedId}/tell`, { text: 'told mid-turn' })
+    const chip = await page.waitForFunction(() => {
+      const c = document.getElementById('ctxqueued')
+      return c && !c.hidden ? c.textContent : null
+    }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
+    check(waits?.queued === true && chip === '1 queued', `a message that waits shows as a chip, got ${JSON.stringify({ waits, chip })}`)
+    await page.click('#ctxqueued').catch(() => {})
+    const sentNow = await page.waitForFunction(() => document.getElementById('ctxqueued')?.hidden, null, { timeout: 5000 })
+      .then(() => true).catch(() => false)
+    check(sentNow && (await t.session(selectedId))?.inbox === 0, 'a click on the chip types the waiting message in, and the chip goes')
+    await t.api('POST', '/hooks/stop', { session_id: selectedId, hook_event_name: 'Stop' })
   }
 
   /* --- a file opened without a line marks none, and a click marks one -------- */

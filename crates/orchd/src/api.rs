@@ -1792,6 +1792,10 @@ pub async fn tell_session(
     if is_mid_turn(&app, id).await {
         app.with_session(id, |s| s.inbox.push(text)).await;
         let told = app.deliver_inbox(id).await;
+        if !told {
+            // The context bar counts what waits, and nothing else would say it grew.
+            app.notify().await;
+        }
         return Ok(Json(json!({ "told": told, "queued": !told })));
     }
     type_user_turn(&app, id, &text).await?;
@@ -2133,6 +2137,10 @@ pub async fn message_session(
         refuse!("that is {} KB; a message is a few lines", text.len() / 1024);
     }
     let delivered = app.message_session(id, body.to, text).await?;
+    if !delivered {
+        // The context bar counts what waits, and nothing else would say it grew.
+        app.notify().await;
+    }
     let waking = wake_for_a_message(&app, body.to).await;
     Ok(Json(json!({ "delivered": delivered, "waking": waking })))
 }

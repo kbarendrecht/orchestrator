@@ -800,6 +800,8 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 /* No author `display` above, and this keeps it that way: one has beaten
    `[hidden]` three times in this file already. */
 .forked[hidden]{display:none}
+/* A state, unlike a fork: in the working colour, and a button that sends. */
+.queued{background:none;color:var(--work);border-color:var(--work);cursor:pointer}
 
 /* Past conversations collapse: the rail is for what still needs you. */
 /* **It rides the add row now, hard right.** It was a full-width row of its own

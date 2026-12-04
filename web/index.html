@@ -105,6 +105,9 @@
     <span class="ctx-name" id="ctxname">no session</span>
     <span class="forked" id="ctxforked" hidden>fork</span>
     <span class="forked" id="ctxagent" hidden></span>
+    <!-- Messages for this session that wait for its turn to end: review notes and
+         `orch tell`. A message that waits where nothing shows it reads as lost. -->
+    <button class="forked queued" id="ctxqueued" type="button" hidden></button>
     <!-- Where the session is and what that tree has checked out, side by side: the
          name above says which conversation, these say which checkout of the code. -->
     <span class="ctx-ws ctx-copy" id="ctxws" title="Worktree · click to copy"></span>

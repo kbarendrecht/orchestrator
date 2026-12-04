@@ -3,7 +3,7 @@
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
 import {
-$, AGENT_LABEL, checkoutOf, getOn, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, snapshotFor, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, sessionDot, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prSeverity, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
+$, AGENT_LABEL, callFor, checkoutOf, getOn, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, snapshotFor, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, sessionDot, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prSeverity, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
 } from './js/core.js';
 import { onThemeChange } from './js/theme.js';
 import { detailEl, symbolAt } from './js/source.js';
@@ -919,6 +919,22 @@ function renderContext() {
   const mixed = new Set(snap.sessions.filter((x) => !isArchived(x)).map((x) => x.agent)).size > 1;
   agent.hidden = !s || !mixed;
   agent.textContent = s ? AGENT_LABEL[s.agent] ?? s.agent : '';
+  /* **What waits for the turn to end.** `Stop` types it in, and a turn stopped
+     with Escape sends no `Stop`, so the click types it in now. */
+  const queued = $('ctxqueued');
+  const waiting = s?.inbox ?? 0;
+  queued.hidden = !waiting;
+  queued.textContent = `${waiting} queued`;
+  queued.title = `${waiting === 1 ? 'A message waits' : `${waiting} messages wait`} for this session's turn to end. `
+    + 'A turn stopped with Escape never says it ended: click to type them in now.';
+  queued.onclick = s ? async () => {
+    try {
+      await callFor(s.id, `/api/session/${encodeURIComponent(s.id)}/deliver-inbox`);
+      toast('sent');
+    } catch (e) {
+      toast(reason(e), true);
+    }
+  } : null;
   /* **`branch`, not `branches[0]`.** `branches` is every branch this workspace has
      ever held and never prunes, in no order at all — so the header labelled with
      one branch was naming an arbitrary member of that history, and which one it
