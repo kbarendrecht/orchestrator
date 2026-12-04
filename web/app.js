@@ -162,6 +162,7 @@ function render() {
   renderStarting();
   renderStopped();
   renderContext();
+  Grill.render();
   Drawer.renderDrawer();
   Diff.renderFiles();
   Queue.render();
@@ -1132,6 +1133,7 @@ import * as Find from './js/find.js';
 import * as Editor from './js/editor.js';
 import * as FileView from './js/fileview.js';
 import * as Split from './js/split.js';
+import * as Grill from './js/grill.js';
 import * as Notes from './js/notes.js';
 
 
@@ -2122,6 +2124,13 @@ function keymap(/** @type {KeyboardEvent} */ e) {
       if (!go.disabled) go.click();
       return;
     }
+  }
+  /* The Grill tab, over the terminal: its bare keys while it is up, and Esc back
+     to the agent. Below the overlays, which cover it, and above the ask box's
+     fold, so the pane you are reading is what Esc answers. */
+  if (Grill.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Grill.key(e)) {
+    e.preventDefault();
+    return;
   }
   /* Below the overlays and above the terminal, which is where the box itself
      sits. It folds rather than closes: `Esc` dismisses the topmost thing, and the

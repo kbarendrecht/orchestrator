@@ -68,6 +68,13 @@ pub const HANDLE_REVIEW: &str = include_str!("../../../skills/handle-review/SKIL
 /// already trusts sets `review_prompt` and this one is never typed.
 pub const REVIEW: &str = include_str!("../../../skills/review/SKILL.md");
 
+/// Questions in rounds on the Grill tab, answered through the session's queue.
+///
+/// Gated, not vendored: it teaches `orch grill` and `orch wait`, which refuse
+/// unless the checkout turned on `grill_preview`, so a session in a checkout that
+/// has not would be handed a skill whose every command fails. See [`GATED`].
+pub const GRILL: &str = include_str!("../../../skills/grill/SKILL.md");
+
 /// The four values a fix run finds in its environment.
 ///
 /// Named here because **the two halves must agree**: `spawn::spawn_fix_pr_session`
@@ -98,6 +105,15 @@ pub const VENDORED: &[(&str, &str)] = &[
     ("handle-review", HANDLE_REVIEW),
     ("review", REVIEW),
 ];
+
+/// Skills written only while the checkout has `grill_preview` turned on, and
+/// removed while it does not.
+///
+/// A list apart from [`VENDORED`] rather than a flag on its entries, so everything
+/// that reads `VENDORED` — the pair test, the slash-command lookup — keeps meaning
+/// "always there". [`codex_instructions`] names a gated skill only when its file is
+/// in the plugin dir, which is what [`write_plugin`] decided.
+pub const GATED: &[(&str, &str)] = &[("grill", GRILL)];
 
 /// The file behind a slash command an agent printed, `/research` or
 /// `/orchd:review`, when the session it was printed in could run it.
@@ -218,7 +234,12 @@ pub fn codex_instructions() -> Option<String> {
          followed by arguments, or a task matches one of the descriptions below, read \
          that skill's file and follow it, taking the arguments as its input.\n",
     );
-    for (name, body) in VENDORED {
+    // A gated skill only when [`write_plugin`] put it there: naming a file that is
+    // not on disk would send Codex to read nothing.
+    let gated = GATED
+        .iter()
+        .filter(|(name, _)| dir.join(name).join("SKILL.md").is_file());
+    for (name, body) in VENDORED.iter().chain(gated) {
         let description = body
             .split("---")
             .nth(1)
@@ -238,26 +259,34 @@ pub fn codex_instructions() -> Option<String> {
 /// Every start and always overwriting, because this is the daemon's file the way
 /// `hooks.json` is: the shipped copy is the only correct one, and an edit to it
 /// would be a skill describing a daemon that is no longer running.
-pub fn write_plugin() -> Result<PathBuf> {
+pub fn write_plugin(grill_preview: bool) -> Result<PathBuf> {
     let dir = plugin_dir()?;
-    write_plugin_at(&dir)?;
+    write_plugin_at(&dir, grill_preview)?;
     Ok(dir)
 }
 
 /// The half that takes a directory, so a test can exercise the layout without
 /// setting `ORCHD_CONFIG_DIR` — one process-wide variable would race the tests
 /// beside it (the same reasoning as `firstrun`'s `tmp`).
-fn write_plugin_at(dir: &Path) -> Result<()> {
+fn write_plugin_at(dir: &Path, grill_preview: bool) -> Result<()> {
     let meta = dir.join(".claude-plugin");
     std::fs::create_dir_all(&meta).with_context(|| format!("creating {}", meta.display()))?;
     std::fs::write(meta.join("plugin.json"), MANIFEST)
         .with_context(|| format!("writing {}", meta.join("plugin.json").display()))?;
 
-    for (name, body) in VENDORED {
+    let gated = GATED.iter().filter(|_| grill_preview);
+    for (name, body) in VENDORED.iter().chain(gated) {
         let at = dir.join("skills").join(name);
         std::fs::create_dir_all(&at).with_context(|| format!("creating {}", at.display()))?;
         std::fs::write(at.join("SKILL.md"), body)
             .with_context(|| format!("writing {}", at.join("SKILL.md").display()))?;
+    }
+    if !grill_preview {
+        // Turned off after a start that wrote them: the directory outlives the
+        // process, and Claude Code loads whatever it finds there.
+        for (name, _) in GATED {
+            remove_written(&dir.join("skills"), name);
+        }
     }
     prune(&dir.join("skills"));
     Ok(())
@@ -279,10 +308,16 @@ const RETIRED: &[&str] = &["green", "story"];
 /// empty. Best effort: a leftover is a stale skill, not a broken start.
 fn prune(skills: &Path) {
     for name in RETIRED {
-        let at = skills.join(name);
-        let _ = std::fs::remove_file(at.join("SKILL.md"));
-        let _ = std::fs::remove_dir(&at);
+        remove_written(skills, name);
     }
+}
+
+/// Remove the `SKILL.md` this writer put under `name`, and the directory once it is
+/// empty — never anything else somebody left beside it.
+fn remove_written(skills: &Path, name: &str) {
+    let at = skills.join(name);
+    let _ = std::fs::remove_file(at.join("SKILL.md"));
+    let _ = std::fs::remove_dir(&at);
 }
 
 #[cfg(test)]
@@ -321,7 +356,7 @@ mod tests {
         std::fs::write(leftover.join("SKILL.md"), "---\nname: story\n---\n").unwrap();
         std::fs::write(leftover.join("notes.txt"), "not the daemon's").unwrap();
 
-        write_plugin_at(&dir).unwrap();
+        write_plugin_at(&dir, false).unwrap();
 
         assert!(!old.exists(), "a dropped skill must not stay callable");
         assert!(
@@ -547,9 +582,41 @@ mod tests {
     fn writing_lays_out_what_claude_code_looks_for() {
         let dir = std::env::temp_dir().join(format!("orchd-skills-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        write_plugin_at(&dir).expect("write the plugin");
+        write_plugin_at(&dir, false).expect("write the plugin");
         assert!(dir.join(".claude-plugin/plugin.json").is_file());
         assert!(dir.join("skills/orch/SKILL.md").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The grill skill exists only where `orch grill` works: written with the flag
+    /// on, removed when it is turned off again, and never mistaken for a file
+    /// somebody else put beside it.
+    #[test]
+    fn a_gated_skill_follows_the_flag_both_ways() {
+        let dir = std::env::temp_dir().join(format!("orchd-gated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let grill = dir.join("skills/grill");
+
+        write_plugin_at(&dir, true).unwrap();
+        assert!(
+            grill.join("SKILL.md").is_file(),
+            "the flag on wrote no grill skill"
+        );
+
+        std::fs::write(grill.join("notes.txt"), "mine").unwrap();
+        write_plugin_at(&dir, false).unwrap();
+        assert!(
+            !grill.join("SKILL.md").exists(),
+            "turning the flag off left the skill callable"
+        );
+        assert!(
+            grill.join("notes.txt").exists(),
+            "a file that is not the writer's went"
+        );
+        assert!(
+            dir.join("skills/orch/SKILL.md").is_file(),
+            "the always-on skills went too"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

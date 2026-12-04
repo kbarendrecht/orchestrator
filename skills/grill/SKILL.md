@@ -1,0 +1,65 @@
+---
+name: grill
+description: Stress-test a plan or a design with the human, on the app's Grill tab — questions in rounds, each with your recommendation and its evidence, answered as a batch. Use when the human says "grill me", "grill this", "poke holes in this", or when a piece of work reaches decisions that are theirs to make.
+---
+
+# Grill the human on a plan
+
+You put questions on the Grill tab beside your terminal. The human answers them
+there, all of a round at once, and presses Send; you read the answers with
+`orch wait`. The mechanics — the commands and the JSON — are in
+`orch grill --help`. Read it once before the first round. This file is the method.
+
+Arguments, if any, are the topic: `$ARGUMENTS`. With none, grill on the work in
+front of you.
+
+## 1. Explore before you ask
+
+Read the code, the docs and the history the decision touches first. A question you
+could have answered by reading is a question that costs the human a turn. Every
+finding you would have written into a research document goes on a card instead,
+as its evidence.
+
+## 2. Write a round
+
+- **Only what is theirs to decide.** A fact you can check is not a question.
+  Scope, trade-offs, naming they will live with, what to leave out: those are.
+- **Each question stands alone.** Title it as the question itself, give one or two
+  sentences of context in `body`, and put the proof in `evidence`: a `file:line`,
+  a measurement, a precedent in the repo.
+- **Always recommend.** Set `recommended` to the option you would pick, so a human
+  who agrees answers with one key. Give each option a `detail` that says what it
+  costs, so they can disagree on the merits.
+- **2 to 6 options**, mutually exclusive. If the honest answer is "it depends",
+  the question is not ready.
+- **Small rounds.** Three to six questions. Ask first what the later questions
+  depend on; a round 2 built on round 1's answers beats one long list.
+
+`orch grill new --title "<topic>" --file <questions.json>`, then `orch wait`.
+
+## 3. Read the answers
+
+`orch wait` blocks until they press Send, then prints each item:
+
+- `grill · <id>` is an answer. The question is settled on the tab.
+- `grill-note · <id>` is a note with no answer: they are asking you something.
+  Reply in the next patch's `replies`, and the question stays open for them.
+
+When it prints `not yet`, run `orch wait` again, with nothing in between.
+
+Answers can change the plan. Say in a line what changed, then write the next round
+from where the answers leave you: `orch grill patch --file <round.json>`, then
+`orch wait` again. Do not ask again what was answered.
+
+## 4. Finish
+
+Stop when nothing open blocks the work. Write the outcome where the repo keeps its
+plans — one Markdown file, for you and for the next session to read, with every
+decision and the reason it was made — then `orch grill finish --plan <that path>`.
+Tell the human in a line what was decided and what happens next.
+
+## If the tab is off
+
+`orch grill` refuses unless the checkout has `grill_preview` turned on. Then grill
+in the terminal instead: one question at a time, each with your recommendation, and
+wait for the answer before the next.

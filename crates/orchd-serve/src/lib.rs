@@ -372,7 +372,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     // Non-fatal on purpose: a session without the `orch` skill still works, and
     // Claude Code ignores a `--plugin-dir` that is not there — so the flag every
     // spawn pushes costs nothing when this failed.
-    match skills::write_plugin() {
+    match skills::write_plugin(cfg.grill_preview) {
         Ok(at) => tracing::info!("session skills at {}", at.display()),
         Err(e) => tracing::warn!("could not write the session skills: {e:#}"),
     }
@@ -470,6 +470,13 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     phases.mark("records");
     adopt_existing_worktrees(&app).await?;
     app.restore_sessions(records.clone()).await;
+    // The queue and grill files of sessions that no longer exist, swept once here
+    // rather than inside `restore_sessions`, which tests call over a shared dir.
+    {
+        let known: std::collections::HashSet<_> = records.iter().map(|r| r.id).collect();
+        orchd::queue::prune(&known);
+        orchd::grill::prune(&known);
+    }
     /* **"Start empty" is written down before `ready`, not left to the first
     persist.** It is an answer for this one start, and the host's one automatic
     restart passes no such flag — a restart is not the person asking again. So a
@@ -806,6 +813,12 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         )
         .route("/api/session/:id/queue/send", post(api::queue_send))
         .route("/api/session/:id/inbox", get(api::queue_inbox))
+        // The grill: the page reads it and starts it; the agent writes it.
+        .route("/api/session/:id/grill", get(api::grill_get))
+        .route("/api/session/:id/grill/start", post(api::grill_start))
+        .route("/api/session/:id/grill-new", post(api::grill_new))
+        .route("/api/session/:id/grill-patch", post(api::grill_patch))
+        .route("/api/session/:id/grill-finish", post(api::grill_finish))
         .route("/api/session/:id/delete", post(api::delete_session))
         .route("/api/worktree", post(api::new_worktree))
         .route("/api/workspace/:id/shell", post(api::new_shell))

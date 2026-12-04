@@ -165,6 +165,82 @@ may_be_live: boolean, agent: Agent, };
  */
 export type Gate = { "gate": "dirty", files: Array<string>, } | { "gate": "rebasing" } | { "gate": "fix_pr_running" };
 
+/**
+ * A session's grill.
+ */
+export type GrillBoard = { title: string, 
+/**
+ * The latest round. Starts at 1.
+ */
+round: number, questions: Array<GrillQuestion>, finished: GrillFinished | null, };
+
+/**
+ * One answer the human may pick.
+ */
+export type GrillChoice = { label: string, 
+/**
+ * What picking it means or costs, one line under the label.
+ */
+detail: string, };
+
+/**
+ * How a grill ended.
+ */
+export type GrillFinished = { 
+/**
+ * Where the agent wrote the plan, for the closing card to name. Never opened:
+ * it is the agent's memory, not a page for you.
+ */
+plan: string | null, at_ms: number, };
+
+/**
+ * One question on the board.
+ */
+export type GrillQuestion = { 
+/**
+ * The agent's own id, `q1`. The answer comes back under it.
+ */
+id: string, 
+/**
+ * Which round asked it. Set by the daemon, never by the agent.
+ */
+round: number, title: string, 
+/**
+ * The context a reader needs to decide, in a sentence or two.
+ */
+body: string, 
+/**
+ * Why the recommendation: `file:line`, a measurement, a precedent.
+ */
+evidence: string, options: Array<GrillChoice>, 
+/**
+ * The option the agent recommends, by index. The page marks it, and Enter
+ * takes it, so a reader who agrees answers in one key.
+ */
+recommended: number | null, 
+/**
+ * Who raised it, when not the agent itself: a reviewer, say.
+ */
+from: string | null, 
+/**
+ * What was decided, once delivered. Set by the daemon on delivery.
+ */
+answer: string | null, 
+/**
+ * The agent's answers to notes sent on this question, oldest first.
+ */
+replies: Array<string>, };
+
+/**
+ * What the snapshot carries: enough for the tab's count and the rail's line, and
+ * not the questions, which only the page that shows them asks for.
+ */
+export type GrillSummary = { title: string, round: number, 
+/**
+ * Questions with no answer yet.
+ */
+open: number, finished: boolean, };
+
 export type Health = { "health": "starting" } | { "health": "ok" } | { "health": "failing", summary: string, } | { "health": "dead" };
 
 /**
@@ -504,6 +580,11 @@ interaction: Interaction | null,
  * nothing for a feature this checkout has not turned on.
  */
 queue: QueueCounts | null, 
+/**
+ * The session's grill, in summary: its title, round and how many questions are
+ * open. `None` without one, and always while `grill_preview` is off.
+ */
+grill: GrillSummary | null, 
 /**
  * The conversation this one was cut from. A fork inherits its parent's
  * title, so without this two rows read the same and neither says why.

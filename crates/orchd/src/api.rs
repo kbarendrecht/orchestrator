@@ -155,7 +155,7 @@ pub fn origin_ok(
 /// A list rather than a growing chain of `ends_with`, because it has been
 /// outgrown once already — see the note in [`guard`].
 fn is_ask_route(path: &str) -> bool {
-    const ASK_ROUTES: [&str; 11] = [
+    const ASK_ROUTES: [&str; 14] = [
         "/ask",
         "/wait",
         // The worktree grant, asked by the agent and read by the push guard —
@@ -183,6 +183,11 @@ fn is_ask_route(path: &str) -> bool {
         // `orch wait`. Not `/wait`, which is the ask box's, and not `/queue`, the
         // page's view of the same queue on the app token.
         "/inbox",
+        // `orch grill new | patch | finish`. Hyphenated so no SPA route on a
+        // session can end the same way; the page's own is `/grill`.
+        "/grill-new",
+        "/grill-patch",
+        "/grill-finish",
     ];
     path.starts_with("/api/session/") && ASK_ROUTES.iter().any(|s| path.ends_with(s))
 }
@@ -1303,11 +1308,20 @@ pub async fn queue_inbox(
             if !inner.sessions.contains_key(&id) {
                 return Err(crate::state::no_such_session(id).into());
             }
-            inner.with_queue(id, "deliver to the agent", |q| {
+            let items = inner.with_queue(id, "deliver to the agent", |q| {
                 let items = q.take_sent();
                 let changed = !items.is_empty();
                 (items, changed)
-            })
+            });
+            // Settled as it is delivered, under the same lock: the board then says
+            // what was decided at exactly the moment the agent learns it.
+            if !items.is_empty() {
+                inner.with_grill(id, "settle answers", |b| {
+                    let changed = b.as_mut().is_some_and(|b| b.settle(&items));
+                    ((), changed)
+                });
+            }
+            items
         };
         if !taken.is_empty() {
             app.notify().await;
@@ -1320,6 +1334,187 @@ pub async fn queue_inbox(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// The grill: the agent writes the board, the page answers through the queue
+// ---------------------------------------------------------------------------
+
+/// The page's view of the grill: the board, and the session's queue beside it, so
+/// one request draws the tab — which answers are staged is the queue's to say.
+pub async fn grill_get(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<serde_json::Value> {
+    queue_on(&app)?;
+    let inner = app.inner.read().await;
+    if !inner.sessions.contains_key(&id) {
+        return Err(crate::state::no_such_session(id).into());
+    }
+    let waiting = inner.queue_waiting.get(&id).is_some_and(|n| *n > 0);
+    let queue = inner.queues.get(&id).cloned().unwrap_or_default();
+    Ok(Json(json!({
+        "board": inner.grills.get(&id),
+        "items": queue.items,
+        "counts": queue.counts(waiting),
+    })))
+}
+
+/// `orch grill new`: start a grill, round 1.
+pub async fn grill_new(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<crate::grill::NewBody>,
+) -> ApiResult<serde_json::Value> {
+    ask_token_ok(&app, id, &headers).await?;
+    queue_on(&app)?;
+    let started = {
+        let mut inner = app.inner.write().await;
+        if !inner.sessions.contains_key(&id) {
+            return Err(crate::state::no_such_session(id).into());
+        }
+        inner.with_grill(id, "start a grill", |b| {
+            match crate::grill::Board::start(b.as_ref(), body) {
+                Ok(board) => {
+                    let summary = board.summary();
+                    *b = Some(board);
+                    (Ok(summary), true)
+                }
+                Err(e) => (Err(e), false),
+            }
+        })
+    };
+    let summary = started.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
+    app.notify().await;
+    Ok(Json(json!({ "grill": summary })))
+}
+
+/// `orch grill patch`: a new round, replies to notes, or both.
+pub async fn grill_patch(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<crate::grill::PatchBody>,
+) -> ApiResult<serde_json::Value> {
+    ask_token_ok(&app, id, &headers).await?;
+    queue_on(&app)?;
+    let patched = {
+        let mut inner = app.inner.write().await;
+        if !inner.sessions.contains_key(&id) {
+            return Err(crate::state::no_such_session(id).into());
+        }
+        inner.with_grill(id, "patch the grill", |b| match b.as_mut() {
+            None => (
+                Err("no grill here yet; start one with `orch grill new`".to_string()),
+                false,
+            ),
+            Some(board) => match board.patch(body) {
+                Ok(()) => (Ok(board.summary()), true),
+                Err(e) => (Err(e), false),
+            },
+        })
+    };
+    let summary = patched.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
+    app.notify().await;
+    Ok(Json(json!({ "grill": summary })))
+}
+
+#[derive(Deserialize)]
+pub struct GrillFinishBody {
+    #[serde(default)]
+    pub plan: Option<String>,
+}
+
+/// `orch grill finish`: close the grill, naming the plan the agent wrote.
+pub async fn grill_finish(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<GrillFinishBody>,
+) -> ApiResult<serde_json::Value> {
+    ask_token_ok(&app, id, &headers).await?;
+    queue_on(&app)?;
+    let finished = {
+        let mut inner = app.inner.write().await;
+        if !inner.sessions.contains_key(&id) {
+            return Err(crate::state::no_such_session(id).into());
+        }
+        inner.with_grill(id, "finish the grill", |b| match b.as_mut() {
+            None => (Err("no grill here to finish".to_string()), false),
+            Some(board) => match board.finish(body.plan.filter(|p| !p.trim().is_empty()), now_ms())
+            {
+                Ok(()) => (Ok(board.summary()), true),
+                Err(e) => (Err(e), false),
+            },
+        })
+    };
+    let summary = finished.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
+    app.notify().await;
+    Ok(Json(json!({ "grill": summary })))
+}
+
+/// The skills a tab may start. A list rather than any name, so the page cannot be
+/// made to type an arbitrary command into a session.
+const STARTABLE: &[&str] = &["grill"];
+
+#[derive(Deserialize)]
+pub struct GrillStartBody {
+    pub skill: String,
+    #[serde(default)]
+    pub topic: String,
+}
+
+/// A tab's first click: start its skill in the session.
+///
+/// **Two ways in, because a waiting agent cannot be typed at.** An agent inside
+/// `orch wait` is mid-turn, and a line typed then waits for a turn end that the
+/// wait itself is holding off. So while it waits, the start travels as a queue item
+/// sent at once, which `orch wait` returns; otherwise it is typed the way
+/// [`tell_session`] types any message, asleep and mid-turn sessions included.
+pub async fn grill_start(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<GrillStartBody>,
+) -> ApiResult<serde_json::Value> {
+    queue_on(&app)?;
+    if !STARTABLE.contains(&body.skill.as_str()) {
+        refuse!("{:?} is not a skill a tab can start", body.skill);
+    }
+    let topic = body.topic.trim();
+    if topic.len() > 400 {
+        refuse!("a topic is a line, not a page: keep it under 400 characters");
+    }
+    let (agent, waiting) = {
+        let inner = app.inner.read().await;
+        let s = inner
+            .sessions
+            .get(&id)
+            .ok_or_else(|| crate::state::no_such_session(id))?;
+        (
+            s.agent,
+            inner.queue_waiting.get(&id).is_some_and(|n| *n > 0),
+        )
+    };
+    let line = agent.skill_line(&body.skill, topic);
+    if waiting {
+        let added = {
+            let mut inner = app.inner.write().await;
+            inner.with_queue(id, "start a skill", |q| {
+                let r = q.add("start", &body.skill, &line, true, now_ms());
+                let changed = r.is_ok();
+                (r, changed)
+            })
+        };
+        added.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
+        app.queue_sent.notify_waiters();
+        app.notify().await;
+        return Ok(Json(json!({ "started": line, "via": "queue" })));
+    }
+    let told = tell_session(State(app), Path(id), Json(TellBody { text: line.clone() })).await?;
+    Ok(Json(
+        json!({ "started": line, "via": "terminal", "told": told.0 }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -4747,6 +4942,240 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn grill_question(id: &str) -> crate::grill::Question {
+        serde_json::from_value(json!({
+            "id": id,
+            "title": format!("What about {id}?"),
+            "options": [{"label": "Yes"}, {"label": "No"}],
+            "recommended": 0
+        }))
+        .unwrap()
+    }
+
+    /// The whole grill loop over the real routes: the agent starts a round, the
+    /// page stages an answer and a note, Send hands both to `orch wait`, the answer
+    /// settles its question and the note does not, and a reply and a second round
+    /// follow.
+    #[tokio::test]
+    async fn a_grill_round_trips_and_settles_what_was_answered() {
+        let (app, dir) = crate::testutil::app_with("grill-loop", r#""grill_preview":true"#);
+        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+
+        let started = grill_new(
+            State(app.clone()),
+            Path(id),
+            agent.clone(),
+            Json(crate::grill::NewBody {
+                title: "placement".into(),
+                questions: vec![grill_question("q1"), grill_question("q2")],
+                replace: false,
+            }),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        assert_eq!(started.0["grill"]["open"], 2);
+        let seen = app.snapshot().await;
+        let summary = seen
+            .sessions
+            .iter()
+            .find(|s| s.id == id)
+            .unwrap()
+            .grill
+            .clone()
+            .unwrap();
+        assert_eq!((summary.round, summary.open), (1, 2));
+
+        let _ = queue_add(
+            State(app.clone()),
+            Path(id),
+            item(crate::grill::ANSWER, "q1", "Yes", false),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let _ = queue_add(
+            State(app.clone()),
+            Path(id),
+            item(crate::grill::NOTE, "q2", "why not both?", false),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let _ = queue_send(State(app.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        let got = queue_inbox(State(app.clone()), Path(id), agent.clone())
+            .await
+            .map_err(err)
+            .unwrap();
+        assert_eq!(got.0["items"].as_array().unwrap().len(), 2);
+
+        let page = grill_get(State(app.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        assert_eq!(page.0["board"]["questions"][0]["answer"], "Yes");
+        assert!(
+            page.0["board"]["questions"][1]["answer"].is_null(),
+            "a note settled q2"
+        );
+
+        let patched = grill_patch(
+            State(app.clone()),
+            Path(id),
+            agent.clone(),
+            Json(
+                serde_json::from_value(json!({
+                    "questions": [grill_question("q3")],
+                    "replies": [{"id": "q2", "text": "both costs two routes"}]
+                }))
+                .unwrap(),
+            ),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        assert_eq!(
+            (
+                patched.0["grill"]["round"].as_u64(),
+                patched.0["grill"]["open"].as_u64()
+            ),
+            (Some(2), Some(2))
+        );
+        let page = grill_get(State(app.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        assert_eq!(
+            page.0["board"]["questions"][1]["replies"][0],
+            "both costs two routes"
+        );
+
+        let done = grill_finish(
+            State(app.clone()),
+            Path(id),
+            agent.clone(),
+            Json(GrillFinishBody {
+                plan: Some(".plan/placement.md".into()),
+            }),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        assert_eq!(done.0["grill"]["finished"], true);
+        let page = grill_get(State(app.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        assert_eq!(page.0["board"]["finished"]["plan"], ".plan/placement.md");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The agent's grill routes take only this session's own token, and refuse
+    /// with the flag off; a refused round leaves the board as it was.
+    #[tokio::test]
+    async fn the_grill_routes_refuse_what_they_should() {
+        let (off, dir_off) = crate::testutil::app("grill-off");
+        let (id, agent) = queue_session(&off, &dir_off, crate::agent::Agent::Claude).await;
+        let body = || {
+            Json(crate::grill::NewBody {
+                title: "t".into(),
+                questions: vec![grill_question("q1")],
+                replace: false,
+            })
+        };
+        let e = grill_new(State(off.clone()), Path(id), agent, body())
+            .await
+            .map_err(err)
+            .unwrap_err();
+        assert!(e.contains("grill_preview"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir_off);
+
+        let (app, dir) = crate::testutil::app_with("grill-refuse", r#""grill_preview":true"#);
+        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+        let mut wrong = axum::http::HeaderMap::new();
+        wrong.insert("x-orch-ask", "not-the-token".parse().unwrap());
+        assert!(grill_new(State(app.clone()), Path(id), wrong, body())
+            .await
+            .is_err());
+        assert!(
+            grill_patch(
+                State(app.clone()),
+                Path(id),
+                agent.clone(),
+                Json(serde_json::from_value(json!({"replies":[{"id":"q1","text":"x"}]})).unwrap())
+            )
+            .await
+            .is_err(),
+            "a patch with no grill was taken"
+        );
+        let _ = grill_new(State(app.clone()), Path(id), agent.clone(), body())
+            .await
+            .map_err(err)
+            .unwrap();
+        let before = app.inner.read().await.grills.get(&id).cloned();
+        let bad = grill_patch(
+            State(app.clone()),
+            Path(id),
+            agent.clone(),
+            Json(serde_json::from_value(json!({"questions":[grill_question("q1")]})).unwrap()),
+        )
+        .await
+        .map_err(err)
+        .unwrap_err();
+        assert!(bad.contains("used twice"), "{bad}");
+        assert_eq!(app.inner.read().await.grills.get(&id).cloned(), before);
+        assert!(
+            grill_new(State(app.clone()), Path(id), agent, body())
+                .await
+                .is_err(),
+            "an open grill was replaced"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tab's start while the agent waits goes through the queue at once, as the
+    /// skill line for that agent; a skill that is not on the list is refused.
+    #[tokio::test]
+    async fn a_start_while_the_agent_waits_travels_through_the_queue() {
+        let (app, dir) = crate::testutil::app_with("grill-start", r#""grill_preview":true"#);
+        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Codex).await;
+        let start = |skill: &str| {
+            Json(GrillStartBody {
+                skill: skill.into(),
+                topic: "the placement".into(),
+            })
+        };
+        assert!(grill_start(State(app.clone()), Path(id), start("rm -rf"))
+            .await
+            .is_err());
+
+        let waiter = tokio::spawn({
+            let app = app.clone();
+            async move { queue_inbox(State(app), Path(id), agent).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let started = grill_start(State(app.clone()), Path(id), start("grill"))
+            .await
+            .map_err(err)
+            .unwrap();
+        assert_eq!(started.0["via"], "queue");
+        let got = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+            .await
+            .expect("the start did not wake the wait")
+            .unwrap()
+            .map_err(err)
+            .unwrap();
+        assert_eq!(got.0["items"][0]["source"], "start");
+        assert_eq!(
+            got.0["items"][0]["text"], "orchd:grill the placement",
+            "Codex's skill line"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn an_answer_releases_the_poll_the_agent_is_sitting_in() {
         use crate::model::{Interaction, InteractionOption, Session, MAIN};
@@ -5289,6 +5718,9 @@ mod tests {
             "/api/session/<id>/outside",
             // `orch wait`, the agent's side of the Grill and Preview queue.
             "/api/session/<id>/inbox",
+            "/api/session/<id>/grill-new",
+            "/api/session/<id>/grill-patch",
+            "/api/session/<id>/grill-finish",
         ] {
             assert!(is_ask_route(p), "{p} must not need the app token");
         }

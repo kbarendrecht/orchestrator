@@ -50,6 +50,12 @@ orch — talk to the orchestrator you are running inside
   orch ask --question <text> --option <value>:<label> ...
       Ask the human something and block until they answer.
 
+  orch grill new --title <text> --file <questions.json> [--replace]
+  orch grill patch --file <round.json>
+  orch grill finish [--plan <path>]
+      Ask the human questions in rounds, on the app's Grill tab. Answers come
+      back through `orch wait`. Refused unless the checkout turned it on.
+
   orch wait
       Block until the human sends what they staged for you, and print it.
       Grill and Preview's channel; refused unless the checkout turned it on.
@@ -233,6 +239,49 @@ their words on a second line when they wrote any.
 Each poll blocks up to a minute and loops, so a human taking ten minutes is safe.
 ";
 
+const HELP_GRILL: &str = r#"orch grill new --title <text> --file <questions.json> [--replace]
+orch grill patch --file <round.json>
+orch grill finish [--plan <path>]
+
+Put questions on the app's Grill tab, where the human answers them in a batch, then
+read the answers with `orch wait`. The method is in the `grill` skill; this is the
+mechanics. Refused unless the checkout has `grill_preview` turned on.
+
+  new      Start a grill: round 1. Refused while another grill here has open
+           questions, unless --replace.
+  patch    Add the next round, reply to the human's notes, or both.
+  finish   Close the grill. --plan names the plan file you wrote, so the tab's
+           closing card can point at it. Nothing opens it.
+
+  --title <text>     What the grill is about, one line. Required by new.
+  --file <path>      The JSON, read from that file; `-` reads stdin.
+  --replace          With new: drop the open grill rather than refuse.
+  --plan <path>      With finish: where you wrote the plan.
+
+A question, in `new`'s `questions` and `patch`'s `questions`:
+
+  {"id": "q1",                              short, unique in this grill
+   "title": "Where does a staged answer live?",
+   "body": "One or two sentences of context.",
+   "evidence": "web/js/core.js:234 keeps pane state per browser",
+   "options": [{"label": "In the daemon", "detail": "survives a reload"},
+               {"label": "In the browser", "detail": "no route"}],
+   "recommended": 0,                        index into options, from 0
+   "from": "review · architecture"}         optional: who raised it
+
+new's file:    {"questions": [ ... ]}       (a bare [ ... ] works too)
+patch's file:  {"questions": [ ... ], "replies": [{"id": "q2", "text": "..."}]}
+
+2 to 6 options per question. Every rule is checked before anything is written, so
+a refused file changes nothing; the error says which question and why.
+
+What `orch wait` returns for a grill:
+  grill · q1        an answer; the question is settled on the tab
+    In the daemon
+  grill-note · q2   a note with no answer: a question back to you. Reply in the
+    why not both?   next patch's "replies"; the question stays open.
+"#;
+
 const HELP_WAIT: &str = "\
 orch wait
 
@@ -345,6 +394,7 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "ls" => HELP_LS,
         "ask" => HELP_ASK,
         "wait" => HELP_WAIT,
+        "grill" => HELP_GRILL,
         "tell" => HELP_TELL,
         "run" => HELP_RUN,
         "outside" => HELP_OUTSIDE,
@@ -405,6 +455,12 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
         ],
         "tell" => &[("--text", Arity::Value)],
         "wait" => &[],
+        "grill" => &[
+            ("--title", Arity::Value),
+            ("--file", Arity::Value),
+            ("--replace", Arity::Flag),
+            ("--plan", Arity::Value),
+        ],
         "run" => &[],
         "outside" => &[],
         "guard" => &[
@@ -440,6 +496,7 @@ fn words_wanted(cmd: &str) -> (usize, &'static str) {
         // `guard push`: the sub-verb is a word, and `guard` checks which one.
         "guard" => (1, "the only guard is `orch guard push`"),
         "hook" => (1, "hook needs the route it posts to"),
+        "grill" => (1, "grill needs new, patch or finish"),
         _ => (0, ""),
     }
 }
@@ -1434,6 +1491,62 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 "refused — keep git inside this worktree".into()
             })
         }
+        "grill" => {
+            // Read from a file rather than an argument: a round of questions is a few
+            // kilobytes of JSON with quotes in it, which no shell quotes reliably.
+            let read = |a: &Parsed| -> Result<Value, Failure> {
+                let path = a.value("--file").ok_or("this needs --file <path>")?;
+                let raw = if path == "-" {
+                    let mut s = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
+                        .map_err(|e| format!("reading stdin: {e}"))?;
+                    s
+                } else {
+                    std::fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?
+                };
+                serde_json::from_str(&raw).map_err(|e| format!("{path} is not JSON: {e}").into())
+            };
+            let (route, body) = match a.words[0].as_str() {
+                "new" => {
+                    let title = a.value("--title").ok_or("grill new needs --title")?;
+                    let questions = match read(a)? {
+                        Value::Array(q) => Value::Array(q),
+                        mut v => v
+                            .get_mut("questions")
+                            .map(Value::take)
+                            .unwrap_or(Value::Null),
+                    };
+                    (
+                        "grill-new",
+                        json!({ "title": title, "questions": questions, "replace": a.has("--replace") }),
+                    )
+                }
+                "patch" => ("grill-patch", read(a)?),
+                "finish" => ("grill-finish", json!({ "plan": a.value("--plan") })),
+                other => {
+                    return Err(format!("grill {other}: use new, patch or finish").into());
+                }
+            };
+            let out = http(
+                "POST",
+                &format!("{base}/api/session/{me}/{route}"),
+                &token,
+                Some(&body.to_string()),
+            )?;
+            let g = reply(&out)?;
+            let g = g.get("grill").cloned().unwrap_or(Value::Null);
+            Ok(format!(
+                "grill {:?}: round {}, {} open{}",
+                g.get("title").and_then(Value::as_str).unwrap_or(""),
+                g.get("round").and_then(Value::as_u64).unwrap_or(0),
+                g.get("open").and_then(Value::as_u64).unwrap_or(0),
+                if g.get("finished").and_then(Value::as_bool) == Some(true) {
+                    ", finished"
+                } else {
+                    ". Now run `orch wait`."
+                }
+            ))
+        }
         "wait" => loop {
             // Polls, each held by the daemon until something is sent or its own
             // deadline. Whether to poll again inside this call or hand it back is
@@ -1522,7 +1635,7 @@ mod tests {
         // And on every command, not just the one that bit: a tolerated flag on
         // `ask` sends a question nobody meant to ask.
         for cmd in [
-            "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait",
+            "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait", "grill",
         ] {
             assert!(
                 parse(cmd, &argv(&["--nonsense"])).is_err(),
@@ -1619,6 +1732,7 @@ mod tests {
     fn every_command_documents_its_own_flags() {
         for cmd in [
             "new", "kill", "rename", "teardown", "ls", "ask", "run", "outside", "guard", "wait",
+            "grill",
         ] {
             let h = help_for(cmd).unwrap_or_else(|| panic!("{cmd} has no help"));
             let flags = spec(cmd).unwrap_or_else(|| panic!("{cmd} has no flag spec"));

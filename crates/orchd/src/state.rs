@@ -484,6 +484,9 @@ pub struct Inner {
     /// How many `orch wait` calls each session has open right now. Memory only: a
     /// wait is a live connection, and a restart has ended every one.
     pub queue_waiting: HashMap<SessionId, u32>,
+    /// Each session's grill ([`crate::grill`]), keyed like [`Self::queues`] and for
+    /// the same reason. Changed only through [`Inner::with_grill`].
+    pub grills: Durable<HashMap<SessionId, crate::grill::Board>>,
     /// Conversations in this checkout's directories that the daemon did not start.
     /// See [`crate::store::ExternalConversation`].
     ///
@@ -1387,6 +1390,30 @@ impl Inner {
         out
     }
 
+    /// One session's grill, and the write that keeps its file agreeing with it.
+    ///
+    /// `f` gets the board, or `None` when the session has none, and may put one
+    /// there; it answers whether it changed anything. A failed write is logged, as
+    /// in [`Self::with_queue`].
+    pub fn with_grill<R>(
+        &mut self,
+        id: SessionId,
+        why: &str,
+        f: impl FnOnce(&mut Option<crate::grill::Board>) -> (R, bool),
+    ) -> R {
+        let mut board = self.grills.0.remove(&id);
+        let (out, changed) = f(&mut board);
+        if let Some(b) = board {
+            if changed {
+                if let Err(e) = crate::grill::save(id, &b) {
+                    tracing::error!("could not persist the grill of {id} ({why}): {e:#}");
+                }
+            }
+            self.grills.0.insert(id, b);
+        }
+        out
+    }
+
     /// The spare pool's ids, and the write that keeps `spare.json` agreeing with
     /// them. A pool that failed to persist costs one abandoned tree after the next
     /// restart, never a session.
@@ -1672,6 +1699,7 @@ impl AppState {
                 spare: Default::default(),
                 queues: Default::default(),
                 queue_waiting: HashMap::new(),
+                grills: Default::default(),
                 viewer: None,
                 pr_error: None,
                 agent_error: None,
@@ -2118,10 +2146,12 @@ impl AppState {
             }
             inner.sessions.entry(s.id).or_insert(s);
         }
-        // After the records, so the sweep inside knows every session that exists
-        // and clears only the files of the ones that do not.
+        // After the records, so each store is read for every session that exists.
+        // Reads only: the sweep of gone sessions' files is the boot's, in
+        // `orchd-serve`, because tests share one config dir.
         let known: HashSet<SessionId> = inner.sessions.keys().copied().collect();
         inner.queues = Durable::new(crate::queue::load_all(&known));
+        inner.grills = Durable::new(crate::grill::load_all(&known));
         self.restored
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
@@ -2176,7 +2206,12 @@ impl AppState {
                             ..Default::default()
                         })
                 });
-                SessionView::of(s, now, queue)
+                let grill = self
+                    .cfg
+                    .grill_preview
+                    .then(|| inner.grills.get(&s.id).map(|b| b.summary()))
+                    .flatten();
+                SessionView::of(s, now, queue, grill)
             })
             .collect();
         // BuildFailing → YourTurn (longest wait first) → Working → Automation →
@@ -4466,6 +4501,9 @@ pub struct SessionView {
     /// in `orch wait`. `None` while `grill_preview` is off, so the page draws
     /// nothing for a feature this checkout has not turned on.
     pub queue: Option<crate::queue::Counts>,
+    /// The session's grill, in summary: its title, round and how many questions are
+    /// open. `None` without one, and always while `grill_preview` is off.
+    pub grill: Option<crate::grill::Summary>,
     /// The conversation this one was cut from. A fork inherits its parent's
     /// title, so without this two rows read the same and neither says why.
     pub forked_from: Option<crate::model::SessionId>,
@@ -4532,7 +4570,12 @@ impl Inner {
 }
 
 impl SessionView {
-    fn of(s: &Session, now: SystemTime, queue: Option<crate::queue::Counts>) -> Self {
+    fn of(
+        s: &Session,
+        now: SystemTime,
+        queue: Option<crate::queue::Counts>,
+        grill: Option<crate::grill::Summary>,
+    ) -> Self {
         let waiting_ms = s.state.waiting_since().map(|since| {
             now.duration_since(since)
                 .map(|d| d.as_millis() as u64)
@@ -4566,6 +4609,7 @@ impl SessionView {
             resumable: s.resumable(),
             interaction: s.interaction.clone(),
             queue,
+            grill,
             forked_from: s.forked_from,
             pr: s.pr,
             prs: s.prs.clone(),

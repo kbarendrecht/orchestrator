@@ -100,6 +100,9 @@ const t = await sandbox({
   turns: 1,
   reviewsCommand: ['/nonexistent-orchd-probe'],
   log: 'warn,orchd_serve::ws=info',
+  // On, so the Grill tab is checked below and every other check runs with the
+  // context bar carrying its tabs, which is the bar a user with the flag sees.
+  grillPreview: true,
 })
 let browser
 try {
@@ -4185,6 +4188,35 @@ try {
   check(await page.$eval('#rail', (r) => !r.classList.contains('ov-spot')), 'and the spotlight with it')
   for (const at of [tree, leftTree]) fs.rmSync(path.join(at, 'both-made.txt'))
   for (const ws of [pageWs, leftWs]) await t.api('POST', `/api/workspace/${ws}/reconcile`)
+
+  /* **The Grill tab** (`grill.js`): a tab whose skill has not started says so, its
+     count follows the board, Enter stages the recommendation, the Send label is
+     the count the daemon holds — two copies of one number is the drift a label
+     like that invites — and Esc hands the pane back to the agent. */
+  {
+    await page.click(`#rail .sess[data-id="${session}"]`)
+    await page.waitForSelector('#ctxtabs:not([hidden])', { timeout: 5000 })
+    const unstarted = await page.$eval('#ctxtabs button:nth-child(2)', (b) => b.className)
+    check(/\boff\b/.test(unstarted), `a grill not yet started shows as one (${unstarted})`)
+    await t.api('POST', `/api/session/${session}/grill-new`, {
+      title: 'page check',
+      questions: ['q1', 'q2'].map((id) => ({ id, title: `Pick for ${id}?`, options: [{ label: 'Yes' }, { label: 'No' }], recommended: 0 })),
+    })
+    await until('the tab to count the open questions', async () =>
+      (await page.textContent('#ctxtabs button:nth-child(2)'))?.trim() === 'Grill2', { timeout: 5000 })
+    await page.click('#ctxtabs button:nth-child(2)')
+    await page.waitForSelector('#grillpane:not([hidden]) .gr-q', { timeout: 5000 })
+    check(await page.$eval('#ctxtabs button:nth-child(2)', (b) => b.getAttribute('aria-pressed')) === 'true',
+      'the open grill is the pressed tab')
+    await page.keyboard.press('Enter')
+    await until('Enter to stage the recommendation', async () =>
+      (await t.api('GET', `/api/session/${session}/queue`)).counts.staged === 1, { timeout: 5000 })
+    await until('the Send label to catch up', async () =>
+      (await page.textContent('#grillpane .oqsend'))?.trim() === 'Send 1', { timeout: 5000 })
+    check((await page.textContent('#grillpane .oqsend'))?.trim() === 'Send 1', 'the Send label is the staged count')
+    await page.keyboard.press('Escape')
+    check(await page.isHidden('#grillpane'), 'Esc hands the pane back to the agent')
+  }
 
   /* **Restart from a row's menu selects that row.** You restart a session to
      watch it come back, and a menu opened on another row left the old one on

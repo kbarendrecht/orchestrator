@@ -240,20 +240,55 @@ pub fn save(id: SessionId, queue: &Queue) -> Result<()> {
     orchd_base::atomic::write(&path, &bytes)
 }
 
-/// Read the queues of the sessions that exist, and delete the files of those that
-/// do not.
+/// Read the queues of the sessions that exist. A file that will not parse is set
+/// aside rather than read as empty, so a fix can still recover what was typed.
 ///
-/// Called once at boot, beside the session records. A queue outlives nothing but
-/// its session, and the session's removal does not reach in here — there are
-/// several ways a session goes — so a file whose session is gone is cleared at
-/// the next start instead. A file that will not parse is set aside rather than
-/// read as empty, so a fix can still recover what was typed.
+/// **Reads only.** The sweep of gone sessions' files is [`prune`], called once at
+/// the daemon's boot: `restore_sessions` also runs in tests, where every app shares
+/// one config dir, and a sweep there deleted the queues of the tests beside it.
 pub fn load_all(known: &HashSet<SessionId>) -> HashMap<SessionId, Queue> {
     match dir() {
         Ok(d) => load_from(&d, known),
         Err(e) => {
             tracing::warn!("no config dir for the queues: {e:#}");
             HashMap::new()
+        }
+    }
+}
+
+/// Delete the queue files of sessions that are gone.
+///
+/// A queue outlives nothing but its session, and a session's removal does not
+/// reach in here — there are several ways a session goes — so a file whose session
+/// is gone is cleared at the next start instead. Only `<uuid>.json` names are
+/// touched; anything else in the directory is not this writer's.
+pub fn prune(known: &HashSet<SessionId>) {
+    if let Ok(d) = dir() {
+        prune_in(&d, known, "queue");
+    }
+}
+
+/// The sweep both stores share: remove each `<session id>.json` in `dir` whose
+/// session is not in `known`, and nothing else.
+pub(crate) fn prune_in(dir: &Path, known: &HashSet<SessionId>, what: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let gone = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.parse::<SessionId>().ok())
+            .filter(|_| path.extension().is_some_and(|e| e == "json"))
+            .is_some_and(|id| !known.contains(&id));
+        if gone {
+            if let Err(e) = std::fs::remove_file(&path) {
+                tracing::warn!(
+                    "could not remove the {what} of a gone session ({}): {e}",
+                    path.display()
+                );
+            }
         }
     }
 }
@@ -274,9 +309,6 @@ fn load_from(dir: &Path, known: &HashSet<SessionId>) -> HashMap<SessionId, Queue
             continue;
         };
         if !known.contains(&id) {
-            if let Err(e) = std::fs::remove_file(&path) {
-                tracing::warn!("could not remove the queue of a gone session {id}: {e}");
-            }
             continue;
         }
         match std::fs::read(&path)
@@ -392,8 +424,17 @@ mod tests {
         assert_eq!(loaded.get(&kept), Some(&queue));
         assert!(!loaded.contains_key(&gone));
         assert!(
+            path_in(&dir, gone).exists(),
+            "a load deleted a file: only the boot sweep may"
+        );
+        prune_in(&dir, &HashSet::from([kept]), "queue");
+        assert!(
             !path_in(&dir, gone).exists(),
             "a gone session's queue was kept"
+        );
+        assert!(
+            path_in(&dir, kept).exists(),
+            "the sweep took a live session's queue"
         );
         assert!(
             dir.join("notes.txt").exists(),

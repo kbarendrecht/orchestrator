@@ -100,7 +100,14 @@ staged answers "not yet" at its deadline; the agent route refuses the page's
 origin and the page's routes refuse the ask token; a start queued while the agent
 waits is released without Send.
 
-### 2. Grill: the skill and the tab
+### 2. Grill: the skill and the tab — built 2026-12-04
+
+Two differences from the mock-up, both on purpose. The start box is the app's
+own `promptBox` dialog rather than a popover under the tab, because that dialog
+already owns focus, Enter and Escape. And the tabs are Agent and Grill until
+phase 4 adds Preview. Not done yet: a real session through three rounds from a
+phone, and `mise run paint-check`, which needs the running app.
+
 
 - A new grill.rs in crates/orchd/src: rounds, questions, options, the
   recommendation, evidence, source and answers. A patch is checked whole before

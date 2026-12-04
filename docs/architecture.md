@@ -145,6 +145,8 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   spare.rs        the pool of one: a worktree cut before anybody asks for one
   triage.rs       the handle-review spawn, and the gates a worktree must pass
   fix_pr.rs       automation state, the fix-pr guard table, a run's verdict
+  grill.rs        a session's grill: rounds of questions the agent writes and the
+                  page answers through the queue (behind grill_preview)
   update.rs       both upgrade bars: is the agent behind, and what this
                   install's own upgrade command is, so the app can run it
   health.rs       a managed process's output → health
