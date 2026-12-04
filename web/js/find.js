@@ -67,6 +67,7 @@ const LEADIN = 40;
  *    seq: number, timer: ReturnType<typeof setTimeout> | null,
  *    inflight: AbortController | null,
  *    picked: string | null, error: string | null,
+ *    pick: ((path: string | null) => void) | null,
  *  }} */
 const state = {
   open: false,
@@ -88,6 +89,9 @@ const state = {
   /** What the last search failed with, so the foot can say it. `renderHits` owns
    *  that element, and a write from anywhere else is erased by the next render. */
   error: null,
+  /** Who asked for a file rather than to open one (`pick`): Enter hands it the
+   *  path, and a close hands it null. */
+  pick: null,
 };
 
 export const isOpen = () => state.open;
@@ -114,6 +118,7 @@ const TRAIL = 20;
  *
  *  @param {'text' | 'names'} mode */
 export async function open(mode) {
+  settlePick(null);
   const ws = activeWorkspaceId();
   if (!ws) return toast('no session open');
   /* Re-pointing at another workspace is a close and a reopen, and the close can
@@ -153,6 +158,7 @@ export async function close() {
   // The buffer answers first: closing over a half-written edit would discard it
   // without asking, which is the one thing the editor exists to refuse.
   if (Editor.isOpen() && !await Editor.close()) return false;
+  settlePick(null);
   state.open = false;
   // The trail is a walk through one open overlay. Closing ends the walk, or the
   // next open would hand the button somewhere nobody has been.
@@ -617,7 +623,27 @@ export async function back() {
 export function openCurrent() {
   const hit = state.hits[state.cursor];
   if (!hit || !state.ws) return;
+  if (state.pick) {
+    settlePick(hit.path);
+    void close();
+    return;
+  }
   void FileView.open(state.ws, [hit.path], hit.line, hit.last);
+}
+
+/** A file of the active workspace, chosen in the name search, or null when the
+ *  finder closes without one. What "compare with…" asks for its other side. */
+export async function pick(/** @type {string} */ placeholder) {
+  await open('names');
+  if (!state.open) return null;
+  /** @type {HTMLInputElement} */ ($('fnq')).placeholder = placeholder;
+  return new Promise((resolve) => { state.pick = resolve; });
+}
+
+function settlePick(/** @type {string | null} */ path) {
+  const done = state.pick;
+  state.pick = null;
+  done?.(path);
 }
 
 /** Open what the cursor is on for editing, in the file pane.

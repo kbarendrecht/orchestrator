@@ -4061,6 +4061,53 @@ try {
     await t.api('POST', '/hooks/stop', { session_id: selectedId, hook_event_name: 'Stop' })
   }
 
+  /* --- two files side by side, and an arrow brings a block across ------------- */
+
+  /* **A file and its example are offered as a pair**, the example on the left so
+     the arrows write the real file: the `.env` a template is for. */
+  {
+    const tree = t.worktreePath('page')
+    fs.writeFileSync(path.join(tree, '.env.template'), 'A=\nB=default\nC=\n')
+    fs.writeFileSync(path.join(tree, '.env'), 'A=1\nB=default\n')
+    await t.api('POST', '/api/host/open', {
+      url: `orchestrator://open?file=${encodeURIComponent(path.join(tree, '.env'))}&line=1`,
+    })
+    const row = await page.waitForFunction(() => {
+      const r = [...document.querySelectorAll('#fvsrc .fnrow')]
+        .find((x) => x.textContent === 'A=1')?.getBoundingClientRect()
+      return r && r.width > 0 && r.height > 0 ? { x: r.left + 40, y: r.top + r.height / 2 } : null
+    }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
+    await page.$$eval('#toaststack .toast', (ts) => ts.forEach((x) => x.remove()))
+    await clearBars()
+    if (row) await page.mouse.click(row.x, row.y, { button: 'right' })
+    await page.click('#ctxmenu .ctxmenu-item:has-text("compare with")', { timeout: 3000 }).catch(() => {})
+    const pairs = await page.waitForFunction(() => {
+      const m = document.getElementById('ctxmenu')
+      const items = m && !m.hidden ? [...m.querySelectorAll('.ctxmenu-item')].map((b) => b.textContent) : []
+      return items.includes('.env.template') ? items : null
+    }, null, { timeout: 3000 }).then((h) => h.jsonValue()).catch(() => null)
+    check(!!pairs && pairs.includes('another file…'), `compare with… offers the template and any other file, got ${JSON.stringify(pairs)}`)
+    await page.click('#ctxmenu .ctxmenu-item:has-text(".env.template")').catch(() => {})
+    const shown = await page.waitForFunction(() => {
+      const head = document.getElementById('ovpath')?.textContent ?? ''
+      const arrows = document.querySelectorAll('#diffbody .revert').length
+      return document.querySelector('#overlay.on') && !document.querySelector('#fvoverlay.on') && head.includes('⇄') && arrows === 2
+        ? { head, arrows } : null
+    }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
+    check(shown?.head === '.env.template ⇄.env ', `the pair opens split, the template left, with an arrow per block, got ${JSON.stringify(shown)}`)
+    // The second block is the line only the template has.
+    await page.click('#diffbody .revert >> nth=1').catch(() => {})
+    let written = ''
+    for (let i = 0; i < 25 && written !== 'A=1\nB=default\nC=\n'; i++) {
+      await page.waitForTimeout(200)
+      written = fs.readFileSync(path.join(tree, '.env'), 'utf8')
+    }
+    check(written === 'A=1\nB=default\nC=\n', `the arrow brings the template's line into .env, got ${JSON.stringify(written)}`)
+    await page.evaluate(async () => (await import('/js/diff.js')).close())
+    fs.rmSync(path.join(tree, '.env'))
+    fs.rmSync(path.join(tree, '.env.template'))
+  }
+
   /* --- a file opened without a line marks none, and a click marks one -------- */
 
   /* Line 1 used to be marked on every file opened without a line, which reads

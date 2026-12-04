@@ -2311,6 +2311,9 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .fold-step:hover{color:var(--text);border-color:var(--faint-solid)}
 /* A rename's old path, in the colour of the list's `R`. */
 .ov-path .ov-from{color:var(--work)}
+/* The compare's swap, between its two names: it reads as the arrow it is. */
+.ov-path .ov-swap{background:none;border:0;padding:0 6px 0 0;color:var(--work);font:inherit;cursor:pointer}
+.ov-path .ov-swap:hover{color:var(--text)}
 .diffnote{padding:24px 16px;font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--faint-solid);grid-column:1/-1}
 /* A hunk's section heading, pinned while you scroll a long hunk so "which
    function is this" never leaves the screen. Spans the full width in split mode,

@@ -8,6 +8,8 @@
 
 import { $, FORGE_LABEL, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
 import * as Editor from './editor.js';
+import * as Find from './find.js';
+import * as FileView from './fileview.js';
 import { changeBlocks, revertedText } from './revert.js';
 import { STATE_MAX, charRanges, langFor, lineSegments, lineTokens } from './source.js';
 import * as Notes from './notes.js';
@@ -402,6 +404,7 @@ function renderFiles() {
     if (sum) {
       diffState.cursor = 0;
       diffState.context = 3;
+      diffState.compare = null;
       void loadFile(path);
     } else {
       void openDiff(path);
@@ -587,7 +590,8 @@ function commitsOf(/** @type {import('../snapshot').WorkspaceView} */ w) {
  *           anchors?: HTMLElement[], loading?: boolean, lines: string[] | null,
  *           reveal: Map<number, { top: number, bottom: number }>, gone?: string | null,
  *           imports: import('../repo').Fold[], openImports: Set<number>,
- *           symbols: import('../repo').Symbol[], openGenerated: boolean, ignoreWs: boolean }}
+ *           symbols: import('../repo').Symbol[], openGenerated: boolean, ignoreWs: boolean,
+ *           compare: { left: CompareSide, right: CompareSide } | null }}
  */
 const diffState = {
   open: false,
@@ -633,6 +637,9 @@ const diffState = {
   /* `-w`, remembered per browser like the mode. A re-indented block is all red
      and green with it off, and the line that really changed is lost in it. */
   ignoreWs: false,
+  /* Two files side by side instead of one file against git (`compare`). The
+     right one is `ws` and `path`, the file the arrows write into. */
+  compare: null,
 };
 
 /* **Three questions, and the header is a menu between them** (#47). `Changes` is
@@ -752,6 +759,7 @@ async function setBase(/** @type {string} */ mode) {
   await loadSummary();
   const files = diffState.summary?.files || [];
   const keep = files.find((f) => f.path === diffState.path)?.path ?? files[0]?.path;
+  diffState.compare = null;
   if (keep) {
     diffState.cursor = 0;
     await loadFile(keep);
@@ -903,7 +911,15 @@ function renderDiff(stay = false) {
 
   $('ovpath').replaceChildren();
   const from = renamedFrom(diffState.path);
-  if (diffState.path) {
+  const pair = diffState.compare;
+  if (pair) {
+    /* Both names, the left one first as the sides are, and the swap between
+       them: which file the arrows write into is the one choice a compare has. */
+    const swap = el('button', 'ov-swap', '\u21c4');
+    swap.title = 'Swap the sides: the arrows write into the file on the right';
+    swap.onclick = () => void compare(pair.right, pair.left);
+    $('ovpath').append(el('span', null, sideName(pair.left)), swap, document.createTextNode(sideName(pair.right)));
+  } else if (diffState.path) {
     /* A rename is named in the bar, not in the diff: a header row in the scrolling
        body scrolled away, and scrolled part way it read as a stray border. */
     if (from) $('ovpath').appendChild(el('span', 'ov-from', `${from} \u2192 `));
@@ -931,6 +947,7 @@ function renderDiff(stay = false) {
     // A new file with nothing in it has no lines to show, which is not the same
     // as having no changes: it is the change.
     const listed = diffState.summary?.files.find((x) => x.path === diffState.path);
+    if (pair) return note('The two files are the same.');
     return note(listed?.status === '?' ? 'A new, empty file.'
       : from ? `Renamed from ${from}, no content changes.`
       : diffState.ignoreWs ? 'Only whitespace changes here, and whitespace is hidden.'
@@ -1138,7 +1155,9 @@ function renderDiff(stay = false) {
 function revertArrow(/** @type {import('./revert.js').Block} */ b) {
   const n = Math.max(b.dels.length, b.adds.length);
   const btn = el('button', 'revert', '→');
-  btn.title = b.adds.length
+  btn.title = diffState.compare
+    ? `Make these ${n} line${n === 1 ? '' : 's'} on the right what the left has`
+    : b.adds.length
     ? `Put these ${n} line${n === 1 ? '' : 's'} back as they were on the left`
     : `Put the ${n} removed line${n === 1 ? '' : 's'} back`;
   btn.onclick = (e) => { e.stopPropagation(); void revertBlock(b); };
@@ -1245,9 +1264,10 @@ async function stepChange(/** @type {number} */ delta) {
     return;
   }
 
-  const files = diffState.summary?.files || [];
+  const files = diffState.compare ? [] : diffState.summary?.files || [];
   if (files.length < 2) {
-    // Nowhere else to go: keep the old wrap so a single file still cycles.
+    // Nowhere else to go: keep the old wrap so a single file still cycles. A
+    // compare is one pair, whatever the changes list holds.
     if (n) { diffState.cursor = (next + n) % n; markCursor(); }
     return;
   }
@@ -1294,9 +1314,19 @@ function linesOf(/** @type {string | undefined} */ content) {
   return (content.endsWith('\n') ? content.slice(0, -1) : content).split('\n');
 }
 
-/** The `/api/diff/file` query for `path`: one place, because the editor's save
- *  asks again and a flag added to one copy was a flag the other dropped. */
-function fileQuery(/** @type {string} */ ws, /** @type {string} */ path) {
+/** Where `path`'s hunks come from: one place, because the editor's save asks
+ *  again and a flag added to one copy was a flag the other dropped. A compare
+ *  asks for its pair instead of git's diff of the file. */
+function fileUrl(/** @type {string} */ ws, /** @type {string} */ path) {
+  const pair = diffState.compare;
+  if (pair) {
+    const c = new URLSearchParams({
+      workspace: pair.right.ws, path: pair.right.path,
+      left_workspace: pair.left.ws, left_path: pair.left.path, context: String(diffState.context),
+    });
+    if (diffState.ignoreWs) c.set('ignore_ws', 'true');
+    return `/api/compare?${c}`;
+  }
   const q = new URLSearchParams({
     workspace: ws, base: diffState.base, path, context: String(diffState.context),
   });
@@ -1305,7 +1335,7 @@ function fileQuery(/** @type {string} */ ws, /** @type {string} */ path) {
   if (from) q.set('old_path', from);
   const pr = prForWorkspace(ws);
   if (pr && pr.base_ref) q.set('pr_base', pr.base_ref);
-  return q;
+  return `/api/diff/file?${q}`;
 }
 
 async function loadFile(/** @type {string} */ path) {
@@ -1313,7 +1343,7 @@ async function loadFile(/** @type {string} */ path) {
   if (!ws) return;
   if (Editor.isOpen() && path !== Editor.state.path && !await Editor.close()) return;
   diffState.path = path;
-  const q = fileQuery(ws, path);
+  const url = fileUrl(ws, path);
   // Show "reading the diff…" only if the fetch outlasts a couple of frames, so a
   // fast local diff never flashes it and a slow one stops reading as "did nothing"
   // by leaving the previous file's hunks on screen.
@@ -1326,7 +1356,7 @@ async function loadFile(/** @type {string} */ path) {
   try {
     let live;
     [diffState.file, live] = await Promise.all([
-      get(`/api/diff/file?${q}`),
+      get(url),
       get(`/api/file?${new URLSearchParams({ workspace: ws, path })}`).catch(() => null),
     ]);
     diffState.lines = linesOf(live?.content);
@@ -1515,7 +1545,7 @@ async function toggleWs() {
   const path = diffState.path;
   if (!ws || !path) return renderDiff();
   try {
-    const file = await get(`/api/diff/file?${fileQuery(ws, path)}`);
+    const file = await get(fileUrl(ws, path));
     if (diffState.path !== path) return;
     diffState.file = file;
   } catch (e) {
@@ -1571,9 +1601,27 @@ async function openDiff(/** @type {string} */ path) {
     toast('no session open');
     return;
   }
+  await showPane(ws);
+  const files = diffState.summary?.files ?? [];
+  /* A collapsed untracked folder (`newdir/`) is a row in the pane but not a file
+     git can diff, so it opens its first file, which the summary now lists. */
+  const first = (path?.endsWith('/') ? files.find((f) => f.path.startsWith(path))?.path : path)
+    || files[0]?.path;
+  if (first) {
+    diffState.cursor = 0;
+    await loadFile(first);
+  } else {
+    renderDiff();
+  }
+}
+
+/** The pane up and empty over `ws`, with its changes list loaded: what a diff
+ *  and a compare both start from. */
+async function showPane(/** @type {string} */ ws) {
   diffState.open = true;
   diffState.ws = ws;
   diffState.context = 3;
+  diffState.compare = null;
   borrowFocus('diff');
   /* **Emptied before it is shown.** The overlay keeps its last diff in the DOM
      when it closes, and nothing renders until the list and the file have both
@@ -1590,17 +1638,63 @@ async function openDiff(/** @type {string} */ path) {
   Split.start('diff');
   notes();
   await loadSummary();
-  const files = diffState.summary?.files ?? [];
-  /* A collapsed untracked folder (`newdir/`) is a row in the pane but not a file
-     git can diff, so it opens its first file, which the summary now lists. */
-  const first = (path?.endsWith('/') ? files.find((f) => f.path.startsWith(path))?.path : path)
-    || files[0]?.path;
-  if (first) {
-    diffState.cursor = 0;
-    await loadFile(first);
-  } else {
-    renderDiff();
+}
+
+/** @typedef {{ ws: string, path: string }} CompareSide */
+
+/** A side as the header names it: the path, and its workspace when the two
+ *  sides are in different ones. */
+function sideName(/** @type {CompareSide} */ side) {
+  const pair = diffState.compare;
+  return pair && pair.left.ws !== pair.right.ws ? `${side.path} (${side.ws}) ` : `${side.path} `;
+}
+
+/** **Two files side by side, the arrows writing the right one.** The split view
+ *  and its arrows are the diff's own: the left is rebuilt from the right file and
+ *  the hunks, as it is against git. */
+async function compare(/** @type {CompareSide} */ left, /** @type {CompareSide} */ right) {
+  if (Editor.isOpen() && !await Editor.close()) return;
+  // The file pane is drawn over the diff, so the file it was asked from goes.
+  if (FileView.isOpen() && !await FileView.close()) return;
+  if (!diffState.open || diffState.ws !== right.ws) await showPane(right.ws);
+  diffState.compare = { left, right };
+  // The arrows are drawn in the split view only.
+  diffState.split = true;
+  diffState.cursor = 0;
+  diffState.context = 3;
+  await loadFile(right.path);
+}
+
+/** The usual pairs of a file and its committed example. A habit rather than a
+ *  rule, so a pair is only offered when both files are there. */
+const EXAMPLES = ['.template', '.example', '.dist', '.sample'];
+
+/** "Compare with…" on `path`: the file's example or the file the example is
+ *  for, in this workspace or in main, then any file the finder picks. The
+ *  example goes on the left, so the arrows bring its lines into the real file. */
+async function compareWith(/** @type {string} */ ws, /** @type {string} */ path, /** @type {MouseEvent} */ ev) {
+  const main = snap.workspaces.find((w) => w.is_main)?.id ?? null;
+  const places = [...new Set([ws, main].filter((w) => w !== null))];
+  const suffix = EXAMPLES.find((x) => path.endsWith(x));
+  /** @type {[CompareSide, CompareSide][]} */
+  const wanted = suffix
+    ? places.map((w) => [{ ws, path }, { ws: w, path: path.slice(0, -suffix.length) }])
+    : places.flatMap((w) => EXAMPLES.map((x) => /** @type {[CompareSide, CompareSide]} */ ([{ ws: w, path: path + x }, { ws, path }])));
+  const found = [];
+  for (const [left, right] of wanted) {
+    const other = suffix ? right : left;
+    if (await fileExists(other.ws, other.path)) found.push([left, right, other]);
   }
+  const pickOne = async () => {
+    const picked = await Find.pick(`compare ${path} with…`);
+    if (picked) await compare({ ws: activeWorkspaceId() ?? ws, path: picked }, { ws, path });
+  };
+  if (!found.length) return pickOne();
+  openMenu(ev, [
+    ...found.map(([left, right, other]) => /** @type {import('./core.js').MenuItem} */ (
+      [other.ws === ws ? other.path : `${other.path} in ${other.ws}`, null, () => void compare(left, right)])),
+    ['another file…', null, () => void pickOne()],
+  ]);
 }
 
 async function closeDiff() {
@@ -1609,6 +1703,7 @@ async function closeDiff() {
   diffState.ws = null;
   diffState.file = null;
   diffState.path = null;
+  diffState.compare = null;
   Notes.closeBox();
   $('overlay').classList.remove('on');
   Split.end('diff');
@@ -1632,6 +1727,8 @@ function openEditor() {
   if (!diffState.path || !diffState.file || diffState.file.binary) {
     return toast('nothing editable here', true);
   }
+  // The editor's left pane is the base revision, which a compare does not have.
+  if (diffState.compare) return toast('a compare is edited with its arrows, or open the file itself', true);
   const ws = diffState.ws || activeWorkspaceId() || '';
   return Editor.open({
     mount: $('diffbody'),
@@ -1647,11 +1744,11 @@ function openEditor() {
     onSaved: async () => {
       // Re-diff so the changeset reflects the write.
       await loadSummary();
-      const q = fileQuery(ws, diffState.path ?? '');
+      const url = fileUrl(ws, diffState.path ?? '');
       try {
         let live;
         [diffState.file, live] = await Promise.all([
-          get(`/api/diff/file?${q}`),
+          get(url),
           get(`/api/file?${new URLSearchParams({ workspace: ws, path: diffState.path ?? '' })}`)
             .catch(() => null),
         ]);
@@ -1680,4 +1777,4 @@ new ResizeObserver(() => {
   mapFrame = requestAnimationFrame(() => { mapFrame = 0; drawMap(); });
 }).observe($('diffbody'));
 
-export { toggleWs, goTo, baseMenu, setView, diffState as state, openDiff as open, closeDiff as close, renderDiff as render, stepChange as step, loadFile, renderFiles, openEditor };
+export { toggleWs, goTo, baseMenu, setView, diffState as state, openDiff as open, closeDiff as close, renderDiff as render, stepChange as step, loadFile, renderFiles, openEditor, compareWith };

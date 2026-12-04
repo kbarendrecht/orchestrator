@@ -93,9 +93,13 @@ function age(/** @type {number} */ secs) {
  *  `note` puts "note on line N" at the top of the line menu (#52), and `at` is
  *  handed the lines. A pane without one has no such item.
  *
+ *  `compare` puts "compare with…" in the line menu, handed the file's path and
+ *  the click. A pane without one has no such item.
+ *
  *  @param {{ mount: HTMLElement, path?: HTMLElement | null, where?: HTMLElement | null,
  *            crumbs?: HTMLElement | null, onFile?: (rel: string, line: number) => void,
- *            note?: { at: (from: number, to: number) => void } }} on
+ *            note?: { at: (from: number, to: number) => void },
+ *            compare?: (path: string, ev: MouseEvent) => void }} on
  */
 export function create(on) {
   /** `mode` is which of the two pictures is mounted. It exists because the band
@@ -484,6 +488,9 @@ export function create(on) {
     if (picked) items.push(['copy selection', null, copy(picked)]);
     items.push(['copy path', null, copy(path)]);
     if (n) items.push(['copy path:line', null, copy(`${path}:${n}`)]);
+    // Not a file reached through a link out of the checkout: it is never written.
+    const compare = on.compare;
+    if (compare && view.mode === 'source' && !view.readOnly) items.push(['compare with…', null, () => compare(path, ev)]);
     if (view.mode === 'source') items.push([blameOn ? 'hide blame' : 'show blame', null, toggleBlame]);
     if (view.mode === 'source' && foldAt.size) {
       items.push(closed.size ? ['unfold all', null, () => foldAll(false)] : ['fold all', null, () => foldAll(true)]);

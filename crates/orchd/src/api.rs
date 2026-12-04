@@ -3544,6 +3544,50 @@ pub async fn diff_file(
     ))
 }
 
+#[derive(Deserialize)]
+pub struct CompareQuery {
+    /// The right file, the one the pane writes into.
+    pub workspace: String,
+    pub path: String,
+    /// The left file. Its own workspace, so a worktree's template can be held
+    /// against main's `.env`, which a worktree never has: git ignores it.
+    pub left_workspace: String,
+    pub left_path: String,
+    #[serde(default = "default_context")]
+    pub context: u32,
+    #[serde(default)]
+    pub ignore_ws: bool,
+}
+
+/// Two files of the checkout side by side, for the compare view. Each side is
+/// held to the editor's bound for its own workspace, the same check a write of
+/// the right side then gets.
+pub async fn compare_files(
+    State(app): State<Arc<AppState>>,
+    Query(q): Query<CompareQuery>,
+) -> ApiResult<crate::diff::FileDiff> {
+    let root_of = |ws: String| {
+        let app = app.clone();
+        async move {
+            app.workspace_path(&ws)
+                .await
+                .ok_or_else(|| anyhow::anyhow!("unknown workspace {ws}"))
+        }
+    };
+    let right_root = root_of(q.workspace.clone()).await?;
+    let left_root = root_of(q.left_workspace.clone()).await?;
+    let checkout = app.cfg.main_checkout.clone();
+    let context = q.context.min(10_000);
+    Ok(Json(
+        crate::proc::run_blocking("a compare", move || {
+            let left = crate::edit::resolve_in_workspace(&left_root, &q.left_path, &checkout)?;
+            let right = crate::edit::resolve_in_workspace(&right_root, &q.path, &checkout)?;
+            crate::diff::compare_files(&right_root, &left, &right, &q.path, context, q.ignore_ws)
+        })
+        .await??,
+    ))
+}
+
 // ---------------------------------------------------------------------------
 // Review queue
 // ---------------------------------------------------------------------------

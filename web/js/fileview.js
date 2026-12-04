@@ -59,9 +59,18 @@ const viewer = () => {
     mount: $('fvsrc'), path: $('fvpath'), where: $('fvwhere'), crumbs: $('fvcrumbs'),
     onFile: (rel, line) => void follow(rel, line),
     note: { at: (from, to) => noteOn(from, to) },
+    compare: (path, ev) => { if (state.ws && comparer) comparer(state.ws, path, ev); },
   });
   return view;
 };
+
+/** @type {((ws: string, path: string, ev: MouseEvent) => void) | null} */
+let comparer = null;
+/** Who "compare with…" hands the file to. The diff pane, which `app.js` passes
+ *  in: this module cannot import it, since the finder it picks with imports this. */
+export function onCompare(/** @type {(ws: string, path: string, ev: MouseEvent) => void} */ fn) {
+  comparer = fn;
+}
 
 /* ---------- notes on the file (#52) ----------
 

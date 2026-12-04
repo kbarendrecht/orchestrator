@@ -64,8 +64,24 @@ impl Unpushed {
 /// `/dev/null` is POSIX, so it holds on both targets — see CLAUDE.md on shelling
 /// out to anything that is not.
 pub fn diff_untracked(cwd: &Path, path: &str, context: u32) -> Result<String> {
+    diff_no_index(cwd, "/dev/null", path, context, false)
+}
+
+/// Two files that need not be in git, as one unified diff: what the compare view
+/// draws. `ignore_ws` is `-w`. The exit code is read as [`diff_untracked`] says.
+pub fn diff_no_index(
+    cwd: &Path,
+    left: &str,
+    right: &str,
+    context: u32,
+    ignore_ws: bool,
+) -> Result<String> {
     let ctx = format!("-U{context}");
-    let args = ["diff", "--no-index", &ctx, "--", "/dev/null", path];
+    let mut args = vec!["diff", "--no-index", &ctx];
+    if ignore_ws {
+        args.push("-w");
+    }
+    args.extend(["--", left, right]);
     let out = run(cwd, &args).with_context(|| format!("running git {}", args.join(" ")))?;
     match out.status.code() {
         Some(0 | 1) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),

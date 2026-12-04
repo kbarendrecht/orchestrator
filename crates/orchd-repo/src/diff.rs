@@ -464,6 +464,28 @@ pub fn file_diff(
     Ok(diff)
 }
 
+/// Hunks between two files on disk, `left` as the old side and `right` as the
+/// new: the compare view, for a pair git does not relate (`.env` and its
+/// template). `label` names the right file, the one the pane writes into. Both
+/// paths are already resolved and bounded by the caller.
+pub fn compare_files(
+    cwd: &Path,
+    left: &Path,
+    right: &Path,
+    label: &str,
+    context: u32,
+    ignore_ws: bool,
+) -> Result<FileDiff> {
+    let out = orchd_base::git::diff_no_index(
+        cwd,
+        &left.to_string_lossy(),
+        &right.to_string_lossy(),
+        context,
+        ignore_ws,
+    )?;
+    Ok(parse_unified(label, &out))
+}
+
 /// Lockfiles by name, because every package manager writes one and no repo
 /// reads it in a review. A repo can still say otherwise with
 /// `linguist-generated=false`.
@@ -954,6 +976,47 @@ mod tests {
         assert_eq!(subjects(Base::Pushed), ["add two.txt"]);
         assert!(subjects(Base::Head).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two files git does not relate, an ignored one among them: the compare view's
+    /// case. The left file is the old side, the right file is named, and a pair
+    /// with nothing between them is no hunks rather than an error (exit 0).
+    #[test]
+    fn two_files_compare_whether_git_tracks_them_or_not() {
+        let dir = crate::testutil::scratch_repo("diff-compare");
+        std::fs::write(dir.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(dir.join(".env.template"), "A=\nB=default\nC=\n").unwrap();
+        std::fs::write(dir.join(".env"), "A=1\nB=default\n").unwrap();
+        let diff = compare_files(
+            &dir,
+            &dir.join(".env.template"),
+            &dir.join(".env"),
+            ".env",
+            3,
+            false,
+        )
+        .unwrap();
+        assert_eq!(diff.path, ".env");
+        let rows: Vec<_> = diff.hunks.iter().flat_map(|h| &h.rows).collect();
+        let said = |kind: RowKind| -> Vec<&str> {
+            rows.iter()
+                .filter(|r| r.kind == kind)
+                .map(|r| r.text.as_str())
+                .collect()
+        };
+        assert_eq!(
+            said(RowKind::Del),
+            ["A=", "C="],
+            "the template's lines are the left"
+        );
+        assert_eq!(said(RowKind::Add), ["A=1"], "the env's are the right");
+
+        let same =
+            compare_files(&dir, &dir.join(".env"), &dir.join(".env"), ".env", 3, false).unwrap();
+        assert!(
+            same.hunks.is_empty(),
+            "one file against itself has nothing between"
+        );
     }
 
     /// A rename and a non-ASCII path, which the plain `--numstat` got wrong in the

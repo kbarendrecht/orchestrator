@@ -1160,6 +1160,7 @@ import * as Grill from './js/grill.js';
 import * as Annotate from './js/annotate.js';
 import * as Notes from './js/notes.js';
 Notes.onChange(renderContext);
+FileView.onCompare((ws, path, ev) => void Diff.compareWith(ws, path, ev));
 
 
 
