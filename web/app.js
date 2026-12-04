@@ -3,7 +3,7 @@
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
 import {
-$, AGENT_LABEL, callFor, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, sessionDot, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
+$, AGENT_LABEL, callFor, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
 } from './js/core.js';
 import { onThemeChange } from './js/theme.js';
 import { detailEl, symbolAt } from './js/source.js';
@@ -777,12 +777,8 @@ function renderContext() {
   $('brand').title = CHECKOUTS.length === 1
     ? `orchd ${snap.version || ''}\n\n${repoSummary(activeCheckout())}`.trim()
     : `orchd ${snap.version || ''}`.trim();
-  // The same class list the rail row draws, so the two cannot disagree about what
-  // this session is — see `sessionDot`.
-  $('ctxdot').className = s ? sessionDot(s) : 'dot sdot idle';
   $('ctxname').textContent = s ? Rail.rowName(s, { id: wsId }) : (wsId || 'no session');
-  // The split under a diff or a file (#52) is this same session, so it wears the same two.
-  $('agentdot').className = $('ctxdot').className;
+  // The split under a diff or a file (#52) is this same session, so it wears the same name.
   $('agentname').textContent = $('ctxname').textContent;
   $('ctxforked').hidden = !(s && s.forked_from);
   /* The agent, when it is a question at all: only when this checkout's open

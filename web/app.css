@@ -663,10 +663,8 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    **`.sdot` rather than a `.sess` ancestor, which is the fix for a dot that went
    grey.** These were scoped to the rail row so the PR pane's own dots (`prDot`)
    and the review queue's — same class names, different vocabulary — kept the fills
-   they have. But `#ctxdot` in the context bar is painted by the *same*
-   `dotClass`, outside any row, so every colour here missed it: a session parked on
-   a failing PR went grey in the bar above the pane you were looking at. A class on
-   the element says which vocabulary a dot speaks, and the bar can ask for it too.
+   they have, and every dot painted by `dotClass` outside a row then went grey. A
+   class on the element says which vocabulary a dot speaks, wherever it sits.
    Doubled with `.dot` so each rule outranks the review queue's `.dot.ok`. */
 .dot.sdot{--d:#6B6B6B;background:var(--d);border:0}
 .dot.sdot.blocked{--d:var(--attn)}

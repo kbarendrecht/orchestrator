@@ -101,7 +101,6 @@
   </div>
 
   <div class="top top-c">
-    <span class="dot" id="ctxdot"></span>
     <span class="ctx-name" id="ctxname">no session</span>
     <span class="forked" id="ctxforked" hidden>fork</span>
     <span class="forked" id="ctxagent" hidden></span>
@@ -323,12 +322,11 @@
       <div class="grillpane prtabpane" id="prtabpane" tabindex="-1" hidden></div>
       <!-- The split's header, drawn only while the pane sits under a diff or a
            file (`body.agentsplit`, see split.js). Its name and dot are the
-           context bar's, painted beside them in app.js. -->
+           context bar's, painted beside it in app.js. -->
       <div class="agenthead" id="agenthead" data-mod title="Drag to resize · double-click for the default height · MOD ;">
         <!-- The title is the toggle, the way the drawer's word is: no button
              beside it to aim at. -->
         <button class="dcollapse" id="agentfold" type="button" aria-expanded="false"><span class="eyebrow">Agent</span></button>
-        <span class="dot sdot" id="agentdot"></span>
         <span class="ctx-name" id="agentname"></span>
       </div>
       <!-- An empty pane is the one moment someone is looking for what to do, so it
