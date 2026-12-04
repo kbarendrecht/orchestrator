@@ -695,6 +695,19 @@ try {
   check(!badgeBefore && badgeShown && badgeHidden,
     `always show badges draws the rail's project header with one project, got ${JSON.stringify({ badgeBefore, badgeShown, badgeHidden })}`)
 
+  /* **A feature is the app's, saved at once**, and each daemon reads it when it
+     next starts: the box writes `host.json`, and a second click turns it off. */
+  await page.click('.settings-tab[data-tab="other"]')
+  await page.waitForSelector('#setgrill:not([disabled])', { timeout: 5000 }).catch(() => {})
+  const feature = async () => (await t.api('GET', '/api/host/features'))?.grill_preview
+  await page.click('#setgrill')
+  await page.waitForSelector('#setgrill:not([disabled])', { timeout: 5000 }).catch(() => {})
+  const turnedOn = await feature()
+  await page.click('#setgrill')
+  await page.waitForSelector('#setgrill:not([disabled])', { timeout: 5000 }).catch(() => {})
+  check(turnedOn === true && await feature() === false,
+    `the Grill and Preview box saves the app's feature both ways, got ${JSON.stringify({ turnedOn })}`)
+
   /* **A project's colour, on its own page.** The project's heading opens it: eight
      swatches, a picker and auto. A pick goes to the host and comes back as the new
      project list, which redraws the row with that swatch pressed. Put back to auto

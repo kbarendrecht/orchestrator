@@ -149,8 +149,9 @@ pub struct Config {
     /// routes refuse and name this field, and the snapshot says so, so the page
     /// draws nothing for it.
     ///
-    /// Config file only: it is not in `Settings`, so a save from the settings page
-    /// merges around it and never turns it off.
+    /// Not in `Settings`, so a save from the settings page merges around it and
+    /// never turns it off. The app-wide switch is the host's (`host.json`), handed
+    /// to the daemon as `--feature grill_preview`, and either one turns it on.
     #[serde(default)]
     pub grill_preview: bool,
     /// Where the project's dev server runs, `http://localhost:5173`: the page

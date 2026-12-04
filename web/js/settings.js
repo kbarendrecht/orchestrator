@@ -257,6 +257,7 @@ function openSettings() {
   // The panel edits the daemon's config, not the snapshot, so read it fresh.
   void loadConfigInto();
   void loadUsagePing();
+  void loadFeatures();
 }
 
 /** The usage ping's last write, so a read waits for it rather than racing it. */
@@ -305,6 +306,47 @@ function saveUsagePing() {
     }
   })();
   return pingSaving;
+}
+
+/** The features' last write and whether a read is in flight: the usage ping's
+ *  two guards, for the same two races. */
+let featuresSaving = Promise.resolve();
+let featuresLoading = false;
+
+/** Read the app's features into their checkboxes, disabled until the host
+ *  answers, as the usage ping's box is. */
+async function loadFeatures() {
+  const box = ctl('setgrill');
+  box.disabled = true;
+  featuresLoading = true;
+  try {
+    await featuresSaving;
+    box.checked = !!(await getHost('/api/host/features')).grill_preview;
+    box.disabled = false;
+  } catch (e) {
+    $('setnote').textContent = `could not read the features: ${reason(e)}`;
+  } finally {
+    featuresLoading = false;
+  }
+}
+
+/** Write the features to `host.json` at once. They reach each daemon when it
+ *  next starts, which the help under them says. */
+function saveFeatures() {
+  const box = ctl('setgrill');
+  const on = !!box.checked;
+  box.disabled = true;
+  featuresSaving = (async () => {
+    try {
+      await callHost('/api/host/features', { grill_preview: on });
+    } catch (e) {
+      box.checked = !on;
+      $('setnote').textContent = `could not save the features: ${reason(e)}`;
+    } finally {
+      if (!featuresLoading) box.disabled = false;
+    }
+  })();
+  return featuresSaving;
 }
 
 async function loadConfigInto(force = false) {
@@ -766,7 +808,7 @@ const TABS = {
   reviews: 'This checkout\'s config. A draft until Save.',
   agent: 'This checkout\'s config. A draft until Save.',
   processes: 'This checkout\'s config. A draft until Save, and a save restarts the daemon.',
-  other: 'For the whole app. Wheel speed applies at once and is kept in this browser; the usage ping applies at once.',
+  other: 'For the whole app. Wheel speed applies at once and is kept in this browser; the usage ping applies at once; a feature applies when the app next starts.',
 };
 const TAB_KEY = 'orch.settings.tab';
 
@@ -969,6 +1011,7 @@ function setupSettings() {
   $('wsup').onclick = () => saveWheel(setWheel(stepped(wheelSpeed + WHEEL.step)));
   $('wsreset').onclick = () => saveWheel(setWheel(WHEEL.def));
   ctl('setping').onchange = () => void saveUsagePing();
+  ctl('setgrill').onchange = () => void saveFeatures();
   ctl('thbadges').checked = badgesAlways();
   ctl('thbadges').onchange = () => {
     setBadgesAlways(!!ctl('thbadges').checked);

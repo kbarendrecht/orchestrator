@@ -164,6 +164,7 @@ async fn a_host_serves_the_page_for_a_checkout_its_child_manages() {
         &base,
         &orchd_serve::host::checkout_dir(&repo).unwrap(),
         false,
+        &[],
         |_, _, _| {},
     );
     let refusal = format!(

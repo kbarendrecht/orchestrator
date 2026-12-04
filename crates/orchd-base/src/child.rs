@@ -220,6 +220,7 @@ pub fn launch(
     host_origin: &str,
     state: &Path,
     no_resume: bool,
+    features: &[String],
     on_exit: impl FnOnce(&Path, bool, Option<i32>) + Send + 'static,
 ) -> Result<Child> {
     launch_at(
@@ -228,6 +229,7 @@ pub fn launch(
         host_origin,
         state,
         no_resume,
+        features,
         on_exit,
     )
 }
@@ -243,6 +245,7 @@ pub fn launch_at(
     host_origin: &str,
     state: &Path,
     no_resume: bool,
+    features: &[String],
     on_exit: impl FnOnce(&Path, bool, Option<i32>) + Send + 'static,
 ) -> Result<Child> {
     let mut command = std::process::Command::new(exe);
@@ -275,6 +278,12 @@ pub fn launch_at(
     // process that knows what a session is. Only ever set by an `add`.
     if no_resume {
         command.arg("--no-resume");
+    }
+    // The features turned on for the whole app (`host.json`). On the argv rather
+    // than in the environment, which every session and shell the daemon starts
+    // would inherit.
+    for feature in features {
+        command.arg("--feature").arg(feature);
     }
     #[cfg(unix)]
     {
@@ -652,6 +661,7 @@ mod tests {
                 "http://127.0.0.1:1234",
                 checkout,
                 false,
+                &[],
                 on_exit.clone(),
             ) {
                 Err(e) if format!("{e:#}").contains("Text file busy") => {
@@ -666,6 +676,7 @@ mod tests {
             "http://127.0.0.1:1234",
             checkout,
             false,
+            &[],
             on_exit,
         )
     }

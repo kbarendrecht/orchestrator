@@ -103,6 +103,7 @@ async fn main() -> Result<()> {
         // The host says so when a person chose "start empty" while adding this
         // checkout back. Nothing else passes it; an ordinary restart resumes.
         no_resume: std::env::args().any(|a| a == "--no-resume"),
+        features: orchd_serve::features(std::env::args()),
     })
     .await?;
 

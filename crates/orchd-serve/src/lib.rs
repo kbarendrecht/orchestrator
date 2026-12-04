@@ -68,6 +68,24 @@ pub struct StartOptions {
     /// The host stays out of the store: it says what the person chose, and the
     /// daemon is the only thing that knows what a session is.
     pub no_resume: bool,
+    /// The features the host turned on for the whole app, by name (`--feature`).
+    /// Each one turns on what the checkout's own config could; neither turns the
+    /// other off.
+    pub features: Vec<String>,
+}
+
+/// Every name after a `--feature` on a command line, in order.
+pub fn features(args: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut args = args;
+    while let Some(a) = args.next() {
+        if a == "--feature" {
+            if let Some(name) = args.next() {
+                out.push(name);
+            }
+        }
+    }
+    out
 }
 
 impl Default for StartOptions {
@@ -78,6 +96,7 @@ impl Default for StartOptions {
             chrome: window::Chrome::None,
             host_origin: None,
             no_resume: false,
+            features: Vec::new(),
         }
     }
 }
@@ -282,6 +301,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     let mut cfg = Config::load_or_init(opts.main_checkout)?;
     // From the argv of whoever spawned us, never from the file this just read.
     cfg.host_origin = opts.host_origin.clone();
+    cfg.grill_preview |= opts.features.iter().any(|f| f == "grill_preview");
     let cfg_host_origin = cfg.host_origin.clone();
     check_config(&cfg)?;
     // Read before `cfg` is moved into the state, and used by the phase line at the
@@ -2167,6 +2187,25 @@ fn start_restart_watcher(app: Arc<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each `--feature` names one, wherever it sits among the other flags, and a
+    /// trailing one with no name is dropped rather than eating nothing.
+    #[test]
+    fn every_feature_on_the_command_line_is_read() {
+        let argv = |s: &str| {
+            s.split(' ')
+                .map(String::from)
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert_eq!(
+            features(argv(
+                "orchd --main /x --feature grill_preview --announce --feature other"
+            )),
+            ["grill_preview", "other"]
+        );
+        assert!(features(argv("orchd --main /x --feature")).is_empty());
+    }
 
     /// The order the boot sweep walks, which is now the perceived start time.
     ///

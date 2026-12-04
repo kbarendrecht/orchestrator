@@ -553,6 +553,7 @@ impl Host {
             &origin,
             &state,
             no_resume,
+            &features().names(),
             move |path, asked, code| {
                 host.mark_down(path);
                 if asked {
@@ -1019,6 +1020,11 @@ pub struct HostFile {
     /// ping, so turning it off takes effect without a restart.
     #[serde(default = "default_usage_ping")]
     pub usage_ping: bool,
+    /// Features that are built but not on by default, turned on for every
+    /// checkout from Settings → Other → Features. Handed to each daemon as
+    /// `--feature` when it starts, so a change applies on the next start.
+    #[serde(default)]
+    pub features: Features,
     /// What you renamed a checkout to and which colour you gave it, by path.
     /// Kept for a closed checkout too, so reopening it brings its name back.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -1042,6 +1048,7 @@ impl Default for HostFile {
             checkout_retention_days: default_checkout_retention_days(),
             see_through_window: false,
             usage_ping: default_usage_ping(),
+            features: Features::default(),
             labels: std::collections::BTreeMap::new(),
         }
     }
@@ -1053,6 +1060,26 @@ fn default_checkout_retention_days() -> u32 {
 
 fn default_usage_ping() -> bool {
     true
+}
+
+/// The switches in Settings → Other → Features. One field per feature, named
+/// as the daemon's `--feature` takes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Features {
+    /// Grill and Preview (`docs/grill-preview.md`).
+    #[serde(default)]
+    pub grill_preview: bool,
+}
+
+impl Features {
+    /// The `--feature` names that are on.
+    fn names(&self) -> Vec<String> {
+        let mut on = Vec::new();
+        if self.grill_preview {
+            on.push("grill_preview".to_string());
+        }
+        on
+    }
 }
 
 /// What a checkout's state directory holds that the daemon can rebuild.
@@ -1260,6 +1287,17 @@ pub fn usage_ping() -> bool {
 /// opposite of what the file holds.
 pub fn set_usage_ping(on: bool) -> anyhow::Result<()> {
     update_host_file(|file| file.usage_ping = on)
+}
+
+/// The app's features, for the checkboxes and for each daemon's start.
+pub fn features() -> Features {
+    read_host_file().map(|f| f.features).unwrap_or_default()
+}
+
+/// Turn the app's features on or off. An error rather than a log line, for the
+/// reason [`set_usage_ping`] gives.
+pub fn set_features(features: Features) -> anyhow::Result<()> {
+    update_host_file(|file| file.features = features)
 }
 
 fn checkout_retention_days() -> u32 {
@@ -1686,6 +1724,7 @@ pub fn router(host: Arc<Host>) -> Router {
             "/api/host/usage-ping",
             get(get_usage_ping).post(post_usage_ping),
         )
+        .route("/api/host/features", get(get_features).post(post_features))
         .route("/api/host/pick", post(pick))
         .route("/api/host/validate", post(validate))
         .route("/api/host/git-init", post(git_init))
@@ -2094,6 +2133,23 @@ async fn post_usage_ping(Json(body): Json<UsagePing>) -> Response {
     match orchd::proc::run_blocking("writing the host file", move || set_usage_ping(body.on)).await
     {
         Ok(Ok(())) => Json(json!({ "ok": true, "on": body.on })).into_response(),
+        Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// The app's features, for the checkboxes in Settings.
+async fn get_features() -> Response {
+    match orchd::proc::run_blocking("reading the host file", features).await {
+        Ok(on) => Json(on).into_response(),
+        Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// The checkboxes' answer, every feature at once.
+async fn post_features(Json(body): Json<Features>) -> Response {
+    let saved = body.clone();
+    match orchd::proc::run_blocking("writing the host file", move || set_features(body)).await {
+        Ok(Ok(())) => Json(saved).into_response(),
         Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
     }
 }
