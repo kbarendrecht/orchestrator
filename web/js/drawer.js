@@ -323,7 +323,7 @@ export function renderDrawer() {
     tab.appendChild(x);
 
     if (p.kind.kind === 'managed') {
-      const r = el('span', 'x', '⟳');
+      const r = icon('x', 1.5, 'M13.4 8A5.4 5.4 0 1 1 11.7 4', 'M12 1.6V4.3H9.3');
       r.title = 'Restart';
       r.onclick = (ev) => {
         ev.stopPropagation();
@@ -352,7 +352,7 @@ export function renderDrawer() {
        misplaced click costs you a `docker compose up` — and the running tabs put
        their restart behind the same glyph, so this is one gesture rather than two.
        The tab itself stays clickable for the drag and does nothing else. */
-    const go = el('span', 'x', '⟳');
+    const go = icon('x', 1.5, 'M13.4 8A5.4 5.4 0 1 1 11.7 4', 'M12 1.6V4.3H9.3');
     go.title = `Start ${name}`;
     go.onclick = (ev) => {
       ev.stopPropagation();

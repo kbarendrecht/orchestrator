@@ -863,7 +863,9 @@ export function toast(
   if (bad) {
     // Errors persist and are copyable; the ✕ is the only thing that closes one.
     row.tabIndex = -1;
-    const x = el('span', 'toast-x', '✕');
+    const x = el('span', 'toast-x');
+    x.append(icon('', 1.6, 'M4.5 4.5l7 7M11.5 4.5l-7 7'));
+    x.setAttribute('aria-label', 'Close');
     x.setAttribute('role', 'button');
     x.title = 'Dismiss';
     x.onclick = () => dismissToast(row);

@@ -19,7 +19,7 @@
 //
 // A pane over the terminal, inside `#termwrap`, for the reason `grill.js` gives.
 
-import { $, MOD_LABEL, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, reason, snap, toast } from './core.js';
+import { $, MOD_LABEL, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, icon, reason, snap, toast } from './core.js';
 
 /** @typedef {import('../snapshot').QueueItem} QueueItem */
 /** @typedef {import('../snapshot').SessionView} SessionView */
@@ -310,7 +310,9 @@ function paint() {
     row.appendChild(el('span', 'pv-pin', String(n + 1)));
     row.appendChild(el('span', 'pv-label', labelOf(i)));
     if (i.state === 'staged') {
-      const x = /** @type {HTMLButtonElement} */ (row.appendChild(el('button', 'pv-x', '×')));
+      const x = /** @type {HTMLButtonElement} */ (row.appendChild(el('button', 'pv-x')));
+      x.append(icon('', 1.6, 'M4.5 4.5l7 7M11.5 4.5l-7 7'));
+      x.setAttribute('aria-label', 'Take it out of the queue');
       x.type = 'button';
       x.title = 'Take it out of the queue';
       x.onclick = () => { void change(`/queue/item/${i.id}/remove`, {}); };

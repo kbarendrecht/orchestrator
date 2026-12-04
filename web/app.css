@@ -1056,7 +1056,8 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   border:0;border-radius:4px;background:var(--text);color:var(--bg);cursor:pointer;
   place-items:center;font:600 13px/1 var(--sans);z-index:1;
 }
-.nplus::before{content:'+'}
+.nplus::before{content:'';width:12px;height:12px;background:currentColor;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M8 3.5v9M3.5 8h9'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M8 3.5v9M3.5 8h9'/%3E%3C/svg%3E") center/contain no-repeat}
 .ln:hover>.nplus,.fnrow:hover>.nplus{display:grid}
 .noted>i::after{
   content:'';position:absolute;left:8px;top:50%;width:6px;height:6px;margin-top:-3px;
@@ -1259,7 +1260,8 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
    waits on it, which is what amber means everywhere else here. */
 .ctxtab{display:inline-flex;align-items:center;gap:5px}
 .ctxtab.off{color:var(--ghost)}
-.ctxtab.off::before{content:'+';font-family:var(--mono)}
+.ctxtab.off::before{content:'';display:inline-block;width:.9em;height:.9em;margin-right:3px;vertical-align:-0.1em;background:currentColor;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M8 3.5v9M3.5 8h9'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M8 3.5v9M3.5 8h9'/%3E%3C/svg%3E") center/contain no-repeat}
 .ctxn{font-family:var(--sans);font-variant-numeric:tabular-nums;font-size:var(--t-sm);color:var(--faint-solid)}
 .ctxn.attn{color:var(--attn)}
 /* Over the terminal, inside `#termwrap`, so xterm keeps its size underneath. */
@@ -1764,7 +1766,7 @@ body.sheet-resizing{cursor:var(--sheetcur);user-select:none}
 }
 .settings-step{justify-self:end;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px 4px;min-width:0;max-width:100%}
 .stepbtn{
-  width:28px;height:28px;border-radius:var(--r);border:1px solid var(--line);
+  display:inline-grid;place-items:center;width:28px;height:28px;border-radius:var(--r);border:1px solid var(--line);
   font-family:var(--sans);font-size:var(--t-lg);line-height:1;color:var(--dim);
 }
 .stepbtn:hover:not(:disabled){color:var(--text);background:var(--bg)}
