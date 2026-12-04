@@ -735,7 +735,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .sess-name.pending::after{content:'…'}
 .sess-sub{
   display:flex;align-items:center;gap:13px;padding-left:14px;margin-top:2px;
-  font-family:var(--mono);font-size:var(--t-sm);color:var(--faint-solid);
+  font-family:var(--sans);font-size:var(--t-sm);color:var(--faint-solid);
   white-space:nowrap;min-width:0;overflow:hidden;
 }
 /* **One line, always.** A long state ("#36751 checks failing") wrapped inside its
