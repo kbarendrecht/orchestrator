@@ -4053,7 +4053,8 @@ try {
     check(cleared && !(await page.$('.notelist')), 'and the chip goes with the last note')
 
     /* **A note told mid-turn waits, and the context bar says so.** A click on the
-       chip types it in now, for the turn an Escape ended without a `Stop`. */
+       chip shows what waits and sends nothing; its Send now types it in, for the
+       turn an Escape ended without a `Stop`. */
     await t.api('POST', '/hooks/user-prompt-submit', { session_id: selectedId, hook_event_name: 'UserPromptSubmit', prompt: 'go' })
     const waits = await t.api('POST', `/api/session/${selectedId}/tell`, { text: 'told mid-turn' })
     const chip = await page.waitForFunction(() => {
@@ -4062,9 +4063,15 @@ try {
     }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
     check(waits?.queued === true && chip === '1 prompt queued', `a message that waits shows as a chip, got ${JSON.stringify({ waits, chip })}`)
     await page.click('#ctxqueued').catch(() => {})
+    const shown = await page.waitForSelector('.notelist .queued-row', { timeout: 3000 })
+      .then(() => page.$$eval('.notelist .queued-row', (rows) => rows.map((r) => r.textContent))).catch(() => null)
+    check(JSON.stringify(shown) === '["told mid-turn"]' && (await t.session(selectedId))?.inbox === 1,
+      `a click on the chip lists what waits and sends nothing, got ${JSON.stringify(shown)}`)
+    await page.click('.notelist .notebox-add').catch(() => {})
     const sentNow = await page.waitForFunction(() => document.getElementById('ctxqueued')?.hidden, null, { timeout: 5000 })
       .then(() => true).catch(() => false)
-    check(sentNow && (await t.session(selectedId))?.inbox === 0, 'a click on the chip types the waiting message in, and the chip goes')
+    check(sentNow && (await t.session(selectedId))?.inbox === 0 && !(await page.$('.notelist')),
+      'Send now types the waiting message in, and the chip and the list go')
     await t.api('POST', '/hooks/stop', { session_id: selectedId, hook_event_name: 'Stop' })
   }
 

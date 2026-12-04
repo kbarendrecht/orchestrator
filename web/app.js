@@ -3,7 +3,7 @@
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
 import {
-$, AGENT_LABEL, callFor, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
+$, AGENT_LABEL, callFor, checkoutOf, getOn, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
 } from './js/core.js';
 import { onThemeChange } from './js/theme.js';
 import { detailEl, symbolAt } from './js/source.js';
@@ -757,6 +757,72 @@ import * as Rail from './js/rail.js';
 
 
 
+/** Closes the queued-prompts popover while it is open. */
+let closeQueued = /** @type {(() => void) | null} */ (null);
+
+/** The header's "N prompts queued": the texts under the button, and Send now as a
+ *  press of its own. The click used to type them in outright, so a look at what
+ *  waited was also the send. Drawn as the notes list is, its nearest neighbour. */
+async function showQueued(/** @type {import('./snapshot').SessionView} */ s, /** @type {HTMLElement} */ anchor) {
+  if (closeQueued) {
+    closeQueued();
+    return;
+  }
+  const id = encodeURIComponent(s.id);
+  /** @type {string[]} */
+  let prompts;
+  try {
+    prompts = (await getOn(checkoutOf(s.id) ?? activeCheckout(), `/api/session/${id}/queued`)).prompts ?? [];
+  } catch (e) {
+    toast(reason(e), true);
+    return;
+  }
+  if (!prompts.length) return;
+  const panel = el('div', 'notelist');
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Queued prompts');
+  const head = panel.appendChild(el('div', 'notelist-head'));
+  head.appendChild(el('span', null, `${prompts.length} prompt${prompts.length === 1 ? '' : 's'} wait for the turn to end`));
+  const rows = panel.appendChild(el('div', 'notelist-rows'));
+  for (const text of prompts) rows.appendChild(el('div', 'queued-row', text));
+  const foot = panel.appendChild(el('div', 'notelist-foot'));
+  foot.appendChild(el('span', 'notebox-hint', 'A turn stopped with Escape never says it ended'));
+  const send = /** @type {HTMLButtonElement} */ (foot.appendChild(el('button', 'head-btn notebox-add', 'Send now')));
+  send.type = 'button';
+  send.onclick = async () => {
+    close();
+    try {
+      await callFor(s.id, `/api/session/${id}/deliver-inbox`);
+      toast('sent');
+    } catch (e) {
+      toast(reason(e), true);
+    }
+  };
+  document.body.appendChild(panel);
+  const r = anchor.getBoundingClientRect();
+  panel.style.top = `${r.bottom + 4}px`;
+  panel.style.maxHeight = `${window.innerHeight - r.bottom - 12}px`;
+  panel.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - panel.offsetWidth - 8))}px`;
+  send.focus();
+  const away = (/** @type {MouseEvent} */ e) => {
+    if (panel.contains(/** @type {Node} */ (e.target)) || anchor.contains(/** @type {Node} */ (e.target))) return;
+    close();
+  };
+  panel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    close();
+  });
+  function close() {
+    panel.remove();
+    window.removeEventListener('mousedown', away, true);
+    closeQueued = null;
+    anchor.focus();
+  }
+  closeQueued = close;
+  window.addEventListener('mousedown', away, true);
+}
+
 function renderContext() {
   const s = currentSession();
   const wsId = currentWorkspaceId();
@@ -789,21 +855,14 @@ function renderContext() {
   agent.hidden = !s || !mixed;
   agent.textContent = s ? AGENT_LABEL[s.agent] ?? s.agent : '';
   /* **What waits for the turn to end.** `Stop` types it in, and a turn stopped
-     with Escape sends no `Stop`, so the click types it in now. */
+     with Escape sends no `Stop`, so the popover's Send now types it in early. */
   const queued = $('ctxqueued');
   const waiting = s?.inbox ?? 0;
   queued.hidden = !waiting;
   queued.textContent = `${waiting} prompt${waiting === 1 ? '' : 's'} queued`;
   queued.title = `${waiting === 1 ? 'A prompt waits' : `${waiting} prompts wait`} for this session's turn to end. `
-    + 'A turn stopped with Escape never says it ended: click to type them in now.';
-  queued.onclick = s ? async () => {
-    try {
-      await callFor(s.id, `/api/session/${encodeURIComponent(s.id)}/deliver-inbox`);
-      toast('sent');
-    } catch (e) {
-      toast(reason(e), true);
-    }
-  } : null;
+    + 'Click to read them, and send them now from there.';
+  queued.onclick = s ? () => { void showQueued(s, queued); } : null;
   const notes = $('ctxnotes');
   const kept = wsId ? Notes.list(wsId).length : 0;
   notes.hidden = !kept;

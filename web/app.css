@@ -1079,6 +1079,8 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   border-radius:var(--r);cursor:pointer;font-size:calc(13px * var(--fs));
 }
 .notelist-row:hover{background:var(--hover)}
+.queued-row{padding:8px 12px;border-radius:var(--r);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+.queued-row+.queued-row{border-top:1px solid var(--line-soft)}
 .notelist-row input{accent-color:var(--text);margin:3px 0 0}
 .notelist-ref{display:block;font-family:var(--mono);font-size:calc(11px * var(--fs));color:var(--faint-solid)}
 .notelist-foot{border-top:1px solid var(--line);margin-top:4px}

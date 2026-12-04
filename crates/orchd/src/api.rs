@@ -2181,6 +2181,21 @@ pub async fn message_session(
     Ok(Json(json!({ "delivered": delivered, "waking": waking })))
 }
 
+/// What waits for a session's turn to end, for the header's "N prompts queued" to
+/// show before anything is typed in. Read-only: sending them is
+/// [`deliver_inbox`], a press of its own.
+pub async fn queued_prompts(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<serde_json::Value> {
+    let inner = app.inner.read().await;
+    let s = inner
+        .sessions
+        .get(&id)
+        .ok_or_else(|| crate::state::no_such_session(id))?;
+    Ok(Json(json!({ "prompts": s.inbox })))
+}
+
 /// The overlap card's "Send now": type a session's waiting messages in, past the
 /// state check. See [`AppState::deliver_inbox_now`].
 pub async fn deliver_inbox(

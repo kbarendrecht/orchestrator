@@ -787,6 +787,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/spawn", post(api::spawn_from_session))
         .route("/api/session/:id/message", post(api::message_session))
         .route("/api/session/:id/deliver-inbox", post(api::deliver_inbox))
+        .route("/api/session/:id/queued", get(api::queued_prompts))
         .route(
             "/api/session/:id/tell-overlaps",
             post(api::tell_overlaps_now),
