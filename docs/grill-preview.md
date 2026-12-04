@@ -19,7 +19,7 @@ next revision changed. orchd's own transport replaces their servers.
 | Start | Both are bundled skills. A tab shows "+" until its skill runs. The first click opens a start box, and Start types `/orchd:grill <topic>` into the session. While the agent waits, the start goes through the queue instead, because `tell_session` refuses to type mid-turn. |
 | Queue | One store per session. An item is `{source, ref, text}`. Grill answers and preview comments are two sources, and one Send delivers everything that is staged. |
 | Wait | The agent calls `orch wait`. Nothing reaches the agent before Send. On Claude Code the call blocks until Send; on Codex it answers "not yet" within 25 seconds and the agent calls again (phase 0). |
-| Flag | One checkout config field, `grill_preview`, off by default and read from the file only, like `allow_several_in_main`. The work lands on `main` in small steps behind it rather than on a long branch. |
+| Flag | One checkout config field, `grill_preview`, off by default and read from the config file only; the settings panel does not carry it. The work lands on `main` in small steps behind it rather than on a long branch. |
 | Documents | Agent memory only: Markdown in the repo's plan directory, never opened for the user. Finish writes one plan. |
 | Phases | orchd knows nothing of research, plan or implement. Those are a repo's own convention; a repo's planning commands may send their decision tables through `orch grill`. |
 | Preview | Capture a real screen first, with a screenshot check. Fallback: a page that links the project's built CSS. Else no preview. The dev server's address is a per-repo setting with no default. |
@@ -77,7 +77,7 @@ machine also has a Playwright MCP, configured at user level (orchd does not pass
 Not measured yet: a capture of a real project's screen. That stays the exit
 condition of phase 3.
 
-### 1. The queue and `orch wait`
+### 1. The queue and `orch wait` — built 2026-12-04
 
 The daemon holds staged items per session and releases them to a waiting agent. No UI.
 

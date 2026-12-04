@@ -271,6 +271,10 @@ pub struct AppState {
     /// and re-checks its own question; there are only ever a handful of waiters,
     /// and one notify beats a channel per question.
     pub answered: Arc<Notify>,
+    /// Pulsed whenever a Send, or an item sent at once, makes something waiting for
+    /// an agent. Every open `orch wait` wakes and looks at its own queue, the same
+    /// shape as [`Self::answered`].
+    pub queue_sent: Arc<Notify>,
     /// Pulsed by the refresh button to make the review poller fetch now rather
     /// than wait out the rest of its period.
     pub review_refresh: Arc<Notify>,
@@ -469,6 +473,17 @@ pub struct Inner {
     /// section, because the thing that used to refuse a second claimant was `git
     /// worktree add` failing on an existing path — and a claim does no git at all.
     pub spare: Durable<crate::store::SpareStore>,
+    /// What each session has staged and sent ([`crate::queue`]), keyed by session id.
+    ///
+    /// **Here rather than on the session**, because a resume rebuilds the session
+    /// record from `spawn::Carried` and would drop it; a map keyed by the id a
+    /// resume keeps survives that with nothing to carry. Changed only through
+    /// [`Inner::with_queue`], which writes the session's file. A session with
+    /// nothing queued has no entry.
+    pub queues: Durable<HashMap<SessionId, crate::queue::Queue>>,
+    /// How many `orch wait` calls each session has open right now. Memory only: a
+    /// wait is a live connection, and a restart has ended every one.
+    pub queue_waiting: HashMap<SessionId, u32>,
     /// Conversations in this checkout's directories that the daemon did not start.
     /// See [`crate::store::ExternalConversation`].
     ///
@@ -1347,6 +1362,31 @@ impl Inner {
         changed
     }
 
+    /// One session's queue, and the write that keeps its file agreeing with it.
+    ///
+    /// `f` answers whether it changed anything; only then is the file written.
+    /// A queue left empty loses its entry and its file. A failed write is logged,
+    /// not returned: the change stands in memory, and the next change writes the
+    /// whole queue again.
+    pub fn with_queue<R>(
+        &mut self,
+        id: SessionId,
+        why: &str,
+        f: impl FnOnce(&mut crate::queue::Queue) -> (R, bool),
+    ) -> R {
+        let queue = self.queues.0.entry(id).or_default();
+        let (out, changed) = f(queue);
+        if changed {
+            if let Err(e) = crate::queue::save(id, queue) {
+                tracing::error!("could not persist the queue of {id} ({why}): {e:#}");
+            }
+        }
+        if queue.items.is_empty() {
+            self.queues.0.remove(&id);
+        }
+        out
+    }
+
     /// The spare pool's ids, and the write that keeps `spare.json` agreeing with
     /// them. A pool that failed to persist costs one abandoned tree after the next
     /// restart, never a session.
@@ -1630,6 +1670,8 @@ impl AppState {
                 merged_under: Vec::new(),
                 foreign_heads: HashMap::new(),
                 spare: Default::default(),
+                queues: Default::default(),
+                queue_waiting: HashMap::new(),
                 viewer: None,
                 pr_error: None,
                 agent_error: None,
@@ -1670,6 +1712,7 @@ impl AppState {
             events,
             chrome,
             answered: Arc::new(Notify::new()),
+            queue_sent: Arc::new(Notify::new()),
             review_refresh: Arc::new(Notify::new()),
             pr_refresh: Arc::new(Notify::new()),
         })
@@ -2075,6 +2118,10 @@ impl AppState {
             }
             inner.sessions.entry(s.id).or_insert(s);
         }
+        // After the records, so the sweep inside knows every session that exists
+        // and clears only the files of the ones that do not.
+        let known: HashSet<SessionId> = inner.sessions.keys().copied().collect();
+        inner.queues = Durable::new(crate::queue::load_all(&known));
         self.restored
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
@@ -2117,7 +2164,20 @@ impl AppState {
         let mut sessions: Vec<SessionView> = inner
             .sessions
             .values()
-            .map(|s| SessionView::of(s, now))
+            .map(|s| {
+                let queue = self.cfg.grill_preview.then(|| {
+                    let waiting = inner.queue_waiting.get(&s.id).is_some_and(|n| *n > 0);
+                    inner
+                        .queues
+                        .get(&s.id)
+                        .map(|q| q.counts(waiting))
+                        .unwrap_or(crate::queue::Counts {
+                            waiting,
+                            ..Default::default()
+                        })
+                });
+                SessionView::of(s, now, queue)
+            })
             .collect();
         // BuildFailing → YourTurn (longest wait first) → Working → Automation →
         // Archived (§9). The waiting duration is the number to optimise down.
@@ -2368,6 +2428,7 @@ impl AppState {
 
         Snapshot {
             tracker_server: self.cfg.tracker.as_ref().map(|t| t.mcp_server.clone()),
+            grill_preview: self.cfg.grill_preview,
             story_prefix: self.story_link().map(|s| s.prefix.trim().to_string()),
             spare: inner.spare.ids.clone(),
             workspaces,
@@ -3805,6 +3866,9 @@ pub struct Snapshot {
     /// the settings pane shows it and does not offer it — and `Settings` leaves it
     /// out so a write of the whole struct cannot replace a hand-edited one.
     pub tracker_server: Option<String>,
+    /// Whether this checkout has Grill and Preview turned on (`grill_preview` in the
+    /// config). The page draws their tabs only when it is set.
+    pub grill_preview: bool,
     /// The story ref prefix the page underlines, `sc-`, when a usable
     /// `story_link` is set; `None` leaves story refs as plain text. The URL stays
     /// in the daemon, which builds it on the click (`/api/open/ref`).
@@ -4398,6 +4462,10 @@ pub struct SessionView {
     /// What this session is blocked on, waiting for you. The ask box over the
     /// terminal renders it; everything else ignores it.
     pub interaction: Option<Interaction>,
+    /// What is staged and sent for this session's agent, and whether it is waiting
+    /// in `orch wait`. `None` while `grill_preview` is off, so the page draws
+    /// nothing for a feature this checkout has not turned on.
+    pub queue: Option<crate::queue::Counts>,
     /// The conversation this one was cut from. A fork inherits its parent's
     /// title, so without this two rows read the same and neither says why.
     pub forked_from: Option<crate::model::SessionId>,
@@ -4464,7 +4532,7 @@ impl Inner {
 }
 
 impl SessionView {
-    fn of(s: &Session, now: SystemTime) -> Self {
+    fn of(s: &Session, now: SystemTime, queue: Option<crate::queue::Counts>) -> Self {
         let waiting_ms = s.state.waiting_since().map(|since| {
             now.duration_since(since)
                 .map(|d| d.as_millis() as u64)
@@ -4497,6 +4565,7 @@ impl SessionView {
             has_transcript: s.has_conversation(),
             resumable: s.resumable(),
             interaction: s.interaction.clone(),
+            queue,
             forked_from: s.forked_from,
             pr: s.pr,
             prs: s.prs.clone(),

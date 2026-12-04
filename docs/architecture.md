@@ -130,6 +130,8 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
                   main, a switch onto a PR — and the steps all moves share
   locate.rs       where a PR's branch is: someone else's, a worktree, main, nowhere
   push.rs         what an agent is told when it pushes: restack, order, upstream, base
+  queue.rs        what the page stages for a session's agent and one Send hands it
+                  (Grill and Preview, behind grill_preview); a file per session
   restack.rs      the upper branch of a stack follows the one under it, and leaves it on a merge
   restart.rs      respawn sessions in place on the installed agent, each when idle
   sleep.rs        quit agents idle at their prompt to give memory back; resume them later

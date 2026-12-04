@@ -155,7 +155,7 @@ pub fn origin_ok(
 /// A list rather than a growing chain of `ends_with`, because it has been
 /// outgrown once already — see the note in [`guard`].
 fn is_ask_route(path: &str) -> bool {
-    const ASK_ROUTES: [&str; 10] = [
+    const ASK_ROUTES: [&str; 11] = [
         "/ask",
         "/wait",
         // The worktree grant, asked by the agent and read by the push guard —
@@ -180,6 +180,9 @@ fn is_ask_route(path: &str) -> bool {
         // `orch pr`, on the asking session's own PRs. Not `/prs`, the SPA's route
         // on any session, which this suffix does not match.
         "/link-prs",
+        // `orch wait`. Not `/wait`, which is the ask box's, and not `/queue`, the
+        // page's view of the same queue on the app token.
+        "/inbox",
     ];
     path.starts_with("/api/session/") && ASK_ROUTES.iter().any(|s| path.ends_with(s))
 }
@@ -1073,6 +1076,250 @@ pub(crate) async fn ask_token_ok(
         refuse!("bad ask token for session {id}");
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The queue: what the page stages and one Send hands the agent
+// ---------------------------------------------------------------------------
+
+/// How long one `orch wait` poll holds on Codex before answering "not yet".
+///
+/// **Measured, and the reason this differs by agent** (`docs/grill-preview.md`,
+/// phase 0). Codex 0.166 hands a shell call back to the model after about thirty
+/// seconds while it is still running, and whether the model then keeps polling is
+/// its own choice — one run did, one ended the turn. So on Codex the call has to
+/// finish first, and the agent runs `orch wait` again. Claude Code moves a long call
+/// to the background and wakes the agent when it finishes, so there the CLI loops
+/// inside one call on [`WAIT_SECS`] polls and the wait costs no turns at all.
+const CODEX_WAIT_SECS: u64 = 20;
+
+/// How long one inbox poll holds for this agent, and whether the CLI must then end
+/// its call ([`CODEX_WAIT_SECS`] says why the two differ).
+fn inbox_wait(agent: crate::agent::Agent) -> (u64, bool) {
+    match agent {
+        crate::agent::Agent::Codex => (CODEX_WAIT_SECS, true),
+        crate::agent::Agent::Claude => (WAIT_SECS, false),
+    }
+}
+
+/// The refusal every queue route gives while the checkout has not turned it on.
+fn queue_on(app: &AppState) -> Result<(), ApiError> {
+    if !app.cfg.grill_preview {
+        refuse!(
+            "grill and preview are off in this checkout: set \"grill_preview\": true in its \
+             config.json and restart the app"
+        );
+    }
+    Ok(())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// The session's queue as the page draws it: every item, and the counts.
+pub async fn queue_get(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<serde_json::Value> {
+    queue_on(&app)?;
+    let inner = app.inner.read().await;
+    if !inner.sessions.contains_key(&id) {
+        return Err(crate::state::no_such_session(id).into());
+    }
+    let waiting = inner.queue_waiting.get(&id).is_some_and(|n| *n > 0);
+    let queue = inner.queues.get(&id).cloned().unwrap_or_default();
+    Ok(Json(json!({
+        "items": queue.items,
+        "counts": queue.counts(waiting),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct QueueItemBody {
+    pub source: String,
+    #[serde(default, rename = "ref")]
+    pub reference: String,
+    pub text: String,
+    /// Send this one at once rather than staging it: a skill started while the
+    /// agent sits in `orch wait`, where typing into its terminal is refused.
+    #[serde(default)]
+    pub now: bool,
+}
+
+/// Stage an item for the session's agent, or send it at once.
+pub async fn queue_add(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<QueueItemBody>,
+) -> ApiResult<serde_json::Value> {
+    queue_on(&app)?;
+    let added = {
+        let mut inner = app.inner.write().await;
+        if !inner.sessions.contains_key(&id) {
+            return Err(crate::state::no_such_session(id).into());
+        }
+        inner.with_queue(id, "stage an item", |q| {
+            let r = q.add(
+                &body.source,
+                &body.reference,
+                &body.text,
+                body.now,
+                now_ms(),
+            );
+            let changed = r.is_ok();
+            (r, changed)
+        })
+    };
+    let item = added.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
+    if body.now {
+        app.queue_sent.notify_waiters();
+    }
+    app.notify().await;
+    Ok(Json(json!({ "item": item })))
+}
+
+/// Take a staged item back. A sent one is refused: it is the agent's now.
+pub async fn queue_remove(
+    State(app): State<Arc<AppState>>,
+    Path((id, item)): Path<(Uuid, Uuid)>,
+) -> ApiResult<serde_json::Value> {
+    queue_on(&app)?;
+    let removed = {
+        let mut inner = app.inner.write().await;
+        if !inner.sessions.contains_key(&id) {
+            return Err(crate::state::no_such_session(id).into());
+        }
+        inner.with_queue(id, "remove an item", |q| {
+            let r = q.remove(item);
+            let changed = r.is_ok();
+            (r, changed)
+        })
+    };
+    removed.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
+    app.notify().await;
+    Ok(Json(json!({ "removed": item })))
+}
+
+/// Send everything staged. An agent already in `orch wait` gets it now; one that
+/// is not gets it from its next call, so a Send is never lost to bad timing.
+pub async fn queue_send(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<serde_json::Value> {
+    queue_on(&app)?;
+    let sent = {
+        let mut inner = app.inner.write().await;
+        if !inner.sessions.contains_key(&id) {
+            return Err(crate::state::no_such_session(id).into());
+        }
+        inner.with_queue(id, "send", |q| {
+            let n = q.send();
+            (n, n > 0)
+        })
+    };
+    if sent == 0 {
+        refuse!("nothing is staged to send");
+    }
+    app.queue_sent.notify_waiters();
+    app.notify().await;
+    Ok(Json(json!({ "sent": sent })))
+}
+
+/// Counts an open `orch wait` for the snapshot, and stops counting it however the
+/// call ends — answered, timed out, or dropped because the agent's connection went.
+///
+/// A `Drop` rather than a line after the loop, because axum drops the handler's
+/// future when the client disconnects and no line after an `.await` runs then. The
+/// drop cannot take the async lock itself, so it hands the decrement to a task.
+struct Waiting {
+    app: Arc<AppState>,
+    id: Uuid,
+}
+
+impl Waiting {
+    async fn begin(app: &Arc<AppState>, id: Uuid) -> Self {
+        *app.inner.write().await.queue_waiting.entry(id).or_default() += 1;
+        app.notify().await;
+        Self {
+            app: app.clone(),
+            id,
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let (app, id) = (self.app.clone(), self.id);
+        tokio::spawn(async move {
+            {
+                let mut inner = app.inner.write().await;
+                if let Some(n) = inner.queue_waiting.get_mut(&id) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0 {
+                        inner.queue_waiting.remove(&id);
+                    }
+                }
+            }
+            app.notify().await;
+        });
+    }
+}
+
+/// `orch wait`: block until something is sent, or say "not yet".
+///
+/// `released: false` is a normal outcome. `hand_back` tells the CLI whether to end
+/// its call now and let the agent run it again (Codex), or to poll again inside the
+/// same call (Claude Code) — see [`CODEX_WAIT_SECS`].
+pub async fn queue_inbox(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    ask_token_ok(&app, id, &headers).await?;
+    queue_on(&app)?;
+    let agent = {
+        let inner = app.inner.read().await;
+        inner
+            .sessions
+            .get(&id)
+            .ok_or_else(|| crate::state::no_such_session(id))?
+            .agent
+    };
+    let (secs, hand_back) = inbox_wait(agent);
+    let _waiting = Waiting::begin(&app, id).await;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        // Registered before the look, for the reason `ask_wait` gives: a Send that
+        // lands between the look and the wait must still wake this one.
+        let wake = app.queue_sent.notified();
+        tokio::pin!(wake);
+        wake.as_mut().enable();
+        let taken = {
+            let mut inner = app.inner.write().await;
+            if !inner.sessions.contains_key(&id) {
+                return Err(crate::state::no_such_session(id).into());
+            }
+            inner.with_queue(id, "deliver to the agent", |q| {
+                let items = q.take_sent();
+                let changed = !items.is_empty();
+                (items, changed)
+            })
+        };
+        if !taken.is_empty() {
+            app.notify().await;
+            return Ok(Json(json!({ "released": true, "items": taken })));
+        }
+        tokio::select! {
+            _ = wake => {}
+            _ = tokio::time::sleep_until(deadline) => {
+                return Ok(Json(json!({ "released": false, "hand_back": hand_back })));
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -4185,6 +4432,321 @@ mod tests {
         );
     }
 
+    /// A session in a queue test's app: its id and the headers its agent sends.
+    async fn queue_session(
+        app: &Arc<AppState>,
+        dir: &std::path::Path,
+        agent: crate::agent::Agent,
+    ) -> (Uuid, axum::http::HeaderMap) {
+        let id = Uuid::new_v4();
+        let mut sess =
+            crate::model::Session::new(id, crate::model::MAIN.to_string(), dir.to_path_buf(), None);
+        sess.agent = agent;
+        let token = sess.ask_token.clone();
+        app.inner.write().await.sessions.insert(id, sess);
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-orch-ask", token.parse().unwrap());
+        (id, headers)
+    }
+
+    fn item(source: &str, reference: &str, text: &str, now: bool) -> Json<QueueItemBody> {
+        Json(QueueItemBody {
+            source: source.into(),
+            reference: reference.into(),
+            text: text.into(),
+            now,
+        })
+    }
+
+    fn err(e: ApiError) -> String {
+        format!("{:#}", e.0)
+    }
+
+    /// Off by default, and off means every route refuses and says how to turn it
+    /// on, rather than a silent empty queue the page would then draw.
+    #[tokio::test]
+    async fn the_queue_is_refused_while_the_flag_is_off() {
+        let (app, dir) = crate::testutil::app("queue-off");
+        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+        let e = queue_add(
+            State(app.clone()),
+            Path(id),
+            item("grill", "q1", "yes", false),
+        )
+        .await
+        .map(|_| ())
+        .map_err(err)
+        .expect_err("staged with the flag off");
+        assert!(
+            e.contains("grill_preview"),
+            "the refusal does not name the flag: {e}"
+        );
+        assert!(queue_get(State(app.clone()), Path(id)).await.is_err());
+        assert!(queue_send(State(app.clone()), Path(id)).await.is_err());
+        assert!(queue_inbox(State(app.clone()), Path(id), agent)
+            .await
+            .is_err());
+        assert!(app
+            .snapshot()
+            .await
+            .sessions
+            .iter()
+            .all(|s| s.queue.is_none()));
+        assert!(!app.snapshot().await.grill_preview);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The whole loop: staged items wait for Send, a poll that started first is
+    /// woken by it, the agent gets every item oldest first, and the queue and its
+    /// file are empty after.
+    #[tokio::test]
+    async fn a_send_releases_the_wait_the_agent_is_sitting_in() {
+        let (app, dir) = crate::testutil::app_with("queue-send", r#""grill_preview":true"#);
+        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+
+        let mut wrong = axum::http::HeaderMap::new();
+        wrong.insert("x-orch-ask", "not-the-token".parse().unwrap());
+        assert!(
+            queue_inbox(State(app.clone()), Path(id), wrong)
+                .await
+                .is_err(),
+            "another agent read this queue"
+        );
+
+        let _ = queue_add(
+            State(app.clone()),
+            Path(id),
+            item("grill", "q1", "In the daemon", false),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let _ = queue_add(
+            State(app.clone()),
+            Path(id),
+            item("preview", "#save", "say what it saves", false),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let file = crate::config::Config::config_dir()
+            .unwrap()
+            .join("queue")
+            .join(format!("{id}.json"));
+        assert!(file.exists(), "a staged item was not written to disk");
+
+        let waiter = tokio::spawn({
+            let (app, agent) = (app.clone(), agent.clone());
+            async move { queue_inbox(State(app), Path(id), agent).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!waiter.is_finished(), "the wait returned before Send");
+        let seen = app.snapshot().await;
+        let counts = seen
+            .sessions
+            .iter()
+            .find(|s| s.id == id)
+            .unwrap()
+            .queue
+            .unwrap();
+        assert_eq!((counts.staged, counts.sent, counts.waiting), (2, 0, true));
+
+        let sent = queue_send(State(app.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        assert_eq!(sent.0["sent"], 2);
+        let got = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+            .await
+            .expect("the wait was never released")
+            .unwrap()
+            .map_err(err)
+            .unwrap();
+        assert_eq!(got.0["released"], true);
+        let refs: Vec<&str> = got.0["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["ref"].as_str().unwrap())
+            .collect();
+        assert_eq!(refs, ["q1", "#save"]);
+        assert!(!file.exists(), "a delivered queue left its file behind");
+        assert!(app.inner.read().await.queues.get(&id).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Send while the agent is busy is not lost: the next wait returns it at once.
+    #[tokio::test]
+    async fn a_send_before_the_wait_is_returned_by_the_next_one() {
+        let (app, dir) = crate::testutil::app_with("queue-early", r#""grill_preview":true"#);
+        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Codex).await;
+        let _ = queue_add(
+            State(app.clone()),
+            Path(id),
+            item("grill", "q2", "No", false),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let _ = queue_send(State(app.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        let got = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            queue_inbox(State(app.clone()), Path(id), agent),
+        )
+        .await
+        .expect("a sent item waited for a second Send")
+        .map_err(err)
+        .unwrap();
+        assert_eq!(got.0["items"][0]["text"], "No");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Starting a skill while the agent waits cannot type into its terminal, so it
+    /// goes through the queue at once — and must not take staged answers with it.
+    #[tokio::test]
+    async fn an_item_sent_now_needs_no_send_and_leaves_the_staged_ones() {
+        let (app, dir) = crate::testutil::app_with("queue-now", r#""grill_preview":true"#);
+        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+        let _ = queue_add(
+            State(app.clone()),
+            Path(id),
+            item("grill", "q1", "staged", false),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let waiter = tokio::spawn({
+            let app = app.clone();
+            async move { queue_inbox(State(app), Path(id), agent).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let _ = queue_add(
+            State(app.clone()),
+            Path(id),
+            item("start", "preview", "/orchd:preview", true),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let got = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+            .await
+            .expect("an item sent now did not wake the wait")
+            .unwrap()
+            .map_err(err)
+            .unwrap();
+        assert_eq!(got.0["items"].as_array().unwrap().len(), 1);
+        assert_eq!(got.0["items"][0]["source"], "start");
+        let left = queue_get(State(app.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        assert_eq!(
+            left.0["counts"]["staged"], 1,
+            "the staged answer went with the start"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Send with nothing staged is a mistake to say, and a sent item is the agent's.
+    #[tokio::test]
+    async fn a_sent_item_stays_sent_and_an_empty_send_is_refused() {
+        let (app, dir) = crate::testutil::app_with("queue-rules", r#""grill_preview":true"#);
+        let (id, _) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+        assert!(queue_send(State(app.clone()), Path(id)).await.is_err());
+        let added = queue_add(
+            State(app.clone()),
+            Path(id),
+            item("grill", "q1", "yes", false),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let item_id: Uuid = serde_json::from_value(added.0["item"]["id"].clone()).unwrap();
+        let _ = queue_send(State(app.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        assert!(
+            queue_remove(State(app.clone()), Path((id, item_id)))
+                .await
+                .is_err(),
+            "a sent item was taken back from the agent"
+        );
+        assert!(queue_get(State(app.clone()), Path(Uuid::new_v4()))
+            .await
+            .is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The count of open waits goes back down when the agent's call is dropped,
+    /// which is how a closed connection ends a handler — no line after it runs.
+    #[tokio::test]
+    async fn a_dropped_wait_stops_counting_as_waiting() {
+        let (app, dir) = crate::testutil::app_with("queue-drop", r#""grill_preview":true"#);
+        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+        let waiter = tokio::spawn({
+            let app = app.clone();
+            async move { queue_inbox(State(app), Path(id), agent).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(app.inner.read().await.queue_waiting.get(&id), Some(&1));
+        waiter.abort();
+        let _ = waiter.await;
+        // The decrement runs in a task the drop spawns, so it is waited for rather
+        // than assumed. Five seconds of 20ms looks: a passing run costs a few of
+        // them, and a loaded machine (the first full run after a build) got past one.
+        for _ in 0..250 {
+            if !app.inner.read().await.queue_waiting.contains_key(&id) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(
+            !app.inner.read().await.queue_waiting.contains_key(&id),
+            "a dropped wait still reads as waiting"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Measured in phase 0: Codex hands a call back after about thirty seconds, so
+    /// its poll ends well before that and the CLI hands it back; Claude Code polls
+    /// on inside one call.
+    #[test]
+    fn codex_hands_the_wait_back_and_claude_code_keeps_it() {
+        let (codex, back) = inbox_wait(crate::agent::Agent::Codex);
+        assert!(codex < 30 && back, "{codex}s, hand back {back}");
+        assert_eq!(inbox_wait(crate::agent::Agent::Claude), (WAIT_SECS, false));
+    }
+
+    /// What was staged survives a restart: a new daemon reading the records finds
+    /// the queue on disk and puts it back under the same session.
+    #[tokio::test]
+    async fn a_staged_item_survives_a_restart() {
+        let (app, dir) = crate::testutil::app_with("queue-restart", r#""grill_preview":true"#);
+        let (id, _) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+        let _ = queue_add(
+            State(app.clone()),
+            Path(id),
+            item("grill", "q1", "In the daemon", false),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let record = crate::store::SessionRecord::of(&app.inner.read().await.sessions[&id]);
+
+        let again = crate::testutil::app_at(&dir, r#""grill_preview":true"#);
+        again.restore_sessions(vec![record]).await;
+        let back = queue_get(State(again.clone()), Path(id))
+            .await
+            .map_err(err)
+            .unwrap();
+        assert_eq!(back.0["items"][0]["text"], "In the daemon");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn an_answer_releases_the_poll_the_agent_is_sitting_in() {
         use crate::model::{Interaction, InteractionOption, Session, MAIN};
@@ -4725,6 +5287,8 @@ mod tests {
             // app token, so a missing entry here would make the grant unreadable
             // and the refusal permanent.
             "/api/session/<id>/outside",
+            // `orch wait`, the agent's side of the Grill and Preview queue.
+            "/api/session/<id>/inbox",
         ] {
             assert!(is_ask_route(p), "{p} must not need the app token");
         }

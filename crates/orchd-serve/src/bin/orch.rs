@@ -50,6 +50,10 @@ orch — talk to the orchestrator you are running inside
   orch ask --question <text> --option <value>:<label> ...
       Ask the human something and block until they answer.
 
+  orch wait
+      Block until the human sends what they staged for you, and print it.
+      Grill and Preview's channel; refused unless the checkout turned it on.
+
   orch tell <id> --text <text>
       Message a session that changes files you changed. It reads it as its
       next turn, once it is idle.
@@ -229,6 +233,23 @@ their words on a second line when they wrote any.
 Each poll blocks up to a minute and loops, so a human taking ten minutes is safe.
 ";
 
+const HELP_WAIT: &str = "\
+orch wait
+
+Block until the human sends what they staged for you on the Grill or Preview tab,
+then print each item: where it came from, what it is about, and the words.
+
+Nothing arrives before they press Send. If they sent something while you were not
+waiting, the next `orch wait` returns it at once, so a Send is never lost.
+
+When it prints `not yet`, nothing has been sent: run `orch wait` again, with
+nothing in between. On Claude Code it does not print that; it keeps waiting in one
+call, and the call moves to the background after two minutes and wakes you when
+it returns.
+
+Refused unless the checkout has `grill_preview` turned on in its config.json.
+";
+
 const HELP_TELL: &str = "\
 orch tell <id> --text <text>
 
@@ -323,6 +344,7 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "teardown" => HELP_TEARDOWN,
         "ls" => HELP_LS,
         "ask" => HELP_ASK,
+        "wait" => HELP_WAIT,
         "tell" => HELP_TELL,
         "run" => HELP_RUN,
         "outside" => HELP_OUTSIDE,
@@ -382,6 +404,7 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
             ("--free", Arity::Value),
         ],
         "tell" => &[("--text", Arity::Value)],
+        "wait" => &[],
         "run" => &[],
         "outside" => &[],
         "guard" => &[
@@ -711,6 +734,38 @@ fn await_answer(base: &str, me: &str, token: &str, ask: &str) -> Result<(String,
         ));
     }
 }
+
+/// What `orch wait` prints when something was sent: one block per item, oldest
+/// first, so the agent reads them in the order they were staged.
+fn released_items(v: &Value) -> String {
+    let items = v
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = format!("sent: {}\n", items.len());
+    for i in &items {
+        let source = i.get("source").and_then(Value::as_str).unwrap_or("?");
+        let reference = i.get("ref").and_then(Value::as_str).unwrap_or("");
+        let text = i.get("text").and_then(Value::as_str).unwrap_or("");
+        out.push('\n');
+        out.push_str(source);
+        if !reference.is_empty() {
+            out.push_str(" · ");
+            out.push_str(reference);
+        }
+        out.push('\n');
+        for line in text.lines() {
+            out.push_str("  ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// What `orch wait` prints when it hands the call back with nothing sent.
+const NOT_YET: &str = "not yet: nothing has been sent. Run `orch wait` again.";
 
 fn reply(out: &str) -> Result<Value, Failure> {
     // `http` puts the status on the first line. A caller that built this string
@@ -1379,6 +1434,24 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 "refused — keep git inside this worktree".into()
             })
         }
+        "wait" => loop {
+            // Polls, each held by the daemon until something is sent or its own
+            // deadline. Whether to poll again inside this call or hand it back is
+            // the daemon's answer, because the daemon knows which agent this is.
+            let r = http(
+                "GET",
+                &format!("{base}/api/session/{me}/inbox"),
+                &token,
+                None,
+            )?;
+            let v = reply(&r)?;
+            if v.get("released").and_then(Value::as_bool) == Some(true) {
+                return Ok(released_items(&v));
+            }
+            if v.get("hand_back").and_then(Value::as_bool) == Some(true) {
+                return Ok(NOT_YET.into());
+            }
+        },
         "ask" => {
             let question = a.value("--question").ok_or("ask needs --question")?;
             let mut opts: Vec<Value> = Vec::new();
@@ -1449,7 +1522,7 @@ mod tests {
         // And on every command, not just the one that bit: a tolerated flag on
         // `ask` sends a question nobody meant to ask.
         for cmd in [
-            "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard",
+            "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait",
         ] {
             assert!(
                 parse(cmd, &argv(&["--nonsense"])).is_err(),
@@ -1545,7 +1618,7 @@ mod tests {
     #[test]
     fn every_command_documents_its_own_flags() {
         for cmd in [
-            "new", "kill", "rename", "teardown", "ls", "ask", "run", "outside", "guard",
+            "new", "kill", "rename", "teardown", "ls", "ask", "run", "outside", "guard", "wait",
         ] {
             let h = help_for(cmd).unwrap_or_else(|| panic!("{cmd} has no help"));
             let flags = spec(cmd).unwrap_or_else(|| panic!("{cmd} has no flag spec"));
@@ -1613,6 +1686,24 @@ mod tests {
             "snake_case is what the snapshot sends"
         );
         assert!(HELP_LS.contains("your_turn"), "and what --help offers");
+    }
+
+    /// What the agent reads: every item, oldest first, with its source and ref, and
+    /// a text of several lines kept as several lines.
+    #[test]
+    fn a_released_batch_prints_every_item_in_order() {
+        let v: Value = serde_json::from_str(
+            r##"{"released":true,"items":[
+                {"source":"grill","ref":"q1","text":"In the daemon"},
+                {"source":"preview","ref":"#save","text":"say what\nit saves"},
+                {"source":"start","ref":"","text":"/orchd:preview the settings page"}]}"##,
+        )
+        .unwrap();
+        assert_eq!(
+            released_items(&v),
+            "sent: 3\n\ngrill · q1\n  In the daemon\n\npreview · #save\n  say what\n  it saves\n\n\
+             start\n  /orchd:preview the settings page"
+        );
     }
 
     /// The daemon's refusals are the error, not `curl`'s exit code.

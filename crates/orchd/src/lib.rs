@@ -35,6 +35,7 @@ pub mod model;
 pub mod names;
 pub mod preview;
 pub mod push;
+pub mod queue;
 pub mod relocate;
 pub mod restack;
 pub mod restart;

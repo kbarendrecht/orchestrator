@@ -396,6 +396,43 @@ export type ProcessView = { id: string, name: string, kind: ProcKind, health: He
  */
 busy: boolean, };
 
+/**
+ * What the snapshot says about a queue: counts, never the items, because the
+ * snapshot is built per hook and the items are only wanted on the page that
+ * shows them.
+ */
+export type QueueCounts = { staged: number, sent: number, 
+/**
+ * Whether the agent is inside `orch wait` right now. The rail needs this to
+ * tell "waiting for you" from "finished its turn", which a `Stop` alone
+ * cannot: Claude Code ends the turn while the wait runs in the background.
+ */
+waiting: boolean, };
+
+/**
+ * One thing you want the agent to read.
+ */
+export type QueueItem = { id: string, 
+/**
+ * Which part of the page made it: `grill`, `preview`, `start`. Free text the
+ * daemon only checks for shape, so a new source is a page change and no more.
+ */
+source: string, 
+/**
+ * What it is about, in the source's own terms: a question id, an element.
+ */
+ref: string, text: string, state: QueueItemState, 
+/**
+ * When it was staged, in milliseconds since the epoch.
+ */
+at_ms: number, };
+
+/**
+ * Where an item has got to. There is no "delivered": an item the agent has
+ * taken is removed, because the agent's own context is its record from then on.
+ */
+export type QueueItemState = "staged" | "sent";
+
 export type Repos = { 
 /**
  * Where PRs are opened, e.g. `acme/monorepo`.
@@ -461,6 +498,12 @@ has_transcript: boolean,
  * terminal renders it; everything else ignores it.
  */
 interaction: Interaction | null, 
+/**
+ * What is staged and sent for this session's agent, and whether it is waiting
+ * in `orch wait`. `None` while `grill_preview` is off, so the page draws
+ * nothing for a feature this checkout has not turned on.
+ */
+queue: QueueCounts | null, 
 /**
  * The conversation this one was cut from. A fork inherits its parent's
  * title, so without this two rows read the same and neither says why.
@@ -556,6 +599,11 @@ export type Snapshot = {
  * out so a write of the whole struct cannot replace a hand-edited one.
  */
 tracker_server: string | null, 
+/**
+ * Whether this checkout has Grill and Preview turned on (`grill_preview` in the
+ * config). The page draws their tabs only when it is set.
+ */
+grill_preview: boolean, 
 /**
  * The story ref prefix the page underlines, `sc-`, when a usable
  * `story_link` is set; `None` leaves story refs as plain text. The URL stays

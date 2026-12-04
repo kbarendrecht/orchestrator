@@ -795,6 +795,17 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/ask", post(api::ask))
         .route("/api/session/:id/ask/:ask/wait", get(api::ask_wait))
         .route("/api/session/:id/answer", post(api::answer))
+        // Grill and Preview's queue (`crate::queue`). The page's four on the app
+        // token; `inbox` is `orch wait`, on the session's ask token. All refuse
+        // while `grill_preview` is off.
+        .route("/api/session/:id/queue", get(api::queue_get))
+        .route("/api/session/:id/queue/item", post(api::queue_add))
+        .route(
+            "/api/session/:id/queue/item/:item/remove",
+            post(api::queue_remove),
+        )
+        .route("/api/session/:id/queue/send", post(api::queue_send))
+        .route("/api/session/:id/inbox", get(api::queue_inbox))
         .route("/api/session/:id/delete", post(api::delete_session))
         .route("/api/worktree", post(api::new_worktree))
         .route("/api/workspace/:id/shell", post(api::new_shell))

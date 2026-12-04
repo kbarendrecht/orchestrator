@@ -141,6 +141,18 @@ pub struct Config {
     /// not a thing to flick mid-session.
     #[serde(default)]
     pub allow_several_in_main: bool,
+    /// Turn on Grill and Preview, the two skills that stage answers and comments in
+    /// a session's queue for one Send (`docs/grill-preview.md`).
+    ///
+    /// Off, because the feature is being built in steps on `main` rather than on a
+    /// long branch, and a half-built tab is worse than none. Off means the queue
+    /// routes refuse and name this field, and the snapshot says so, so the page
+    /// draws nothing for it.
+    ///
+    /// Config file only: it is not in `Settings`, so a save from the settings page
+    /// merges around it and never turns it off.
+    #[serde(default)]
+    pub grill_preview: bool,
     /// Whether the push guard refuses a push to the base branch (the one
     /// `upstream_ref` names), in the agent's Bash hook and in the daemon's own push.
     ///
