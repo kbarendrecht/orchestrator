@@ -130,6 +130,30 @@ pub struct Summary {
     /// Questions with no answer yet.
     pub open: usize,
     pub finished: bool,
+    /// The topic of a grill the page started whose round 1 the agent has not
+    /// written yet. The rest describes the board before it: a finished one, or none
+    /// (`round` 0).
+    pub starting: Option<String>,
+}
+
+impl Summary {
+    /// What the snapshot says: the board, a start in flight, both or neither.
+    pub fn of(board: Option<&Board>, starting: Option<&String>) -> Option<Summary> {
+        match (board, starting) {
+            (Some(b), _) => Some(Summary {
+                starting: starting.cloned(),
+                ..b.summary()
+            }),
+            (None, Some(topic)) => Some(Summary {
+                title: topic.clone(),
+                round: 0,
+                open: 0,
+                finished: false,
+                starting: Some(topic.clone()),
+            }),
+            (None, None) => None,
+        }
+    }
 }
 
 /// What the agent hands `orch grill new`.
@@ -330,6 +354,7 @@ impl Board {
             round: self.round,
             open: self.questions.iter().filter(|q| q.answer.is_none()).count(),
             finished: self.finished.is_some(),
+            starting: None,
         }
     }
 }

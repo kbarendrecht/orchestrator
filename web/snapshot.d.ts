@@ -239,7 +239,13 @@ export type GrillSummary = { title: string, round: number,
 /**
  * Questions with no answer yet.
  */
-open: number, finished: boolean, };
+open: number, finished: boolean, 
+/**
+ * The topic of a grill the page started whose round 1 the agent has not
+ * written yet. The rest describes the board before it: a finished one, or none
+ * (`round` 0).
+ */
+starting: string | null, };
 
 export type Health = { "health": "starting" } | { "health": "ok" } | { "health": "failing", summary: string, } | { "health": "dead" };
 

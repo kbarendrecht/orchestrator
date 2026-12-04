@@ -493,6 +493,12 @@ pub struct Inner {
     /// Each session's grill ([`crate::grill`]), keyed like [`Self::queues`] and for
     /// the same reason. Changed only through [`Inner::with_grill`].
     pub grills: Durable<HashMap<SessionId, crate::grill::Board>>,
+    /// A grill the page started whose round 1 the agent has not written yet, by its
+    /// topic. Cleared by `orch grill new`. **In memory only**: a restart forgets it,
+    /// which costs the spinner and nothing else, because the skill line is already
+    /// in the agent's hands. Without it the tab had nothing to show for the minute
+    /// the agent spends reading, and a second click started a second grill.
+    pub grill_starts: HashMap<SessionId, String>,
     /// The page each session shows on its Preview tab ([`crate::shown`]), relative
     /// to its directory. Changed only through [`Inner::show_page`].
     pub shown: Durable<HashMap<SessionId, crate::shown::Shown>>,
@@ -1736,6 +1742,7 @@ impl AppState {
                 spare: Default::default(),
                 queues: Default::default(),
                 grills: Default::default(),
+                grill_starts: HashMap::new(),
                 shown: Default::default(),
                 viewer: None,
                 pr_error: None,
@@ -2248,7 +2255,16 @@ impl AppState {
                 let grill = self
                     .cfg
                     .grill_preview
-                    .then(|| inner.grills.get(&s.id).map(|b| b.summary()))
+                    .then(|| {
+                        // A start outlives nothing: a session that stopped before its
+                        // agent wrote round 1 never will.
+                        let starting = s
+                            .state
+                            .is_live()
+                            .then(|| inner.grill_starts.get(&s.id))
+                            .flatten();
+                        crate::grill::Summary::of(inner.grills.get(&s.id), starting)
+                    })
                     .flatten();
                 let preview = self
                     .cfg

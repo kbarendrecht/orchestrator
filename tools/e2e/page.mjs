@@ -4272,7 +4272,8 @@ try {
   for (const ws of [pageWs, leftWs]) await t.api('POST', `/api/workspace/${ws}/reconcile`)
 
   /* **The Grill tab** (`grill.js`): a tab whose skill has not started says so, its
-     count follows the board, Enter stages the recommendation, the Send label is
+     count follows the board, Enter stages the marked answer (the recommendation
+     until you move), the Send label is
      the count the daemon holds — two copies of one number is the drift a label
      like that invites — and Esc hands the pane back to the agent. */
   {
@@ -4287,7 +4288,7 @@ try {
     await until('the tab to count the open questions', async () =>
       (await page.textContent('#ctxtabs button:nth-child(2)'))?.trim() === 'Grill2', { timeout: 5000 })
     await page.click('#ctxtabs button:nth-child(2)')
-    await page.waitForSelector('#grillpane:not([hidden]) .gr-q', { timeout: 5000 })
+    await page.waitForSelector('#grillpane:not([hidden]) .gr-opt.marked', { timeout: 5000 })
     check(await page.$eval('#ctxtabs button:nth-child(2)', (b) => b.getAttribute('aria-pressed')) === 'true',
       'the open grill is the pressed tab')
     await page.keyboard.press('Enter')

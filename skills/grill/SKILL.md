@@ -26,7 +26,9 @@ as its evidence.
   Scope, trade-offs, naming they will live with, what to leave out: those are.
 - **Each question stands alone.** Title it as the question itself, give one or two
   sentences of context in `body`, and put the proof in `evidence`: a `file:line`,
-  a measurement, a precedent in the repo.
+  a measurement, a precedent in the repo. Quote code in a fenced block whose info
+  names the language and where it starts (` ```rust crates/x/src/a.rs:120 `); the
+  tab colours it and numbers its lines.
 - **Always recommend.** Set `recommended` to the option you would pick, so a human
   who agrees answers with one key. Give each option a `detail` that says what it
   costs, so they can disagree on the merits.

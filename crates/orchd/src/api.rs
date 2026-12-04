@@ -1394,7 +1394,7 @@ pub async fn grill_new(
         if !inner.sessions.contains_key(&id) {
             return Err(crate::state::no_such_session(id).into());
         }
-        inner.with_grill(id, "start a grill", |b| {
+        let started = inner.with_grill(id, "start a grill", |b| {
             match crate::grill::Board::start(b.as_ref(), body) {
                 Ok(board) => {
                     let summary = board.summary();
@@ -1403,7 +1403,11 @@ pub async fn grill_new(
                 }
                 Err(e) => (Err(e), false),
             }
-        })
+        });
+        if started.is_ok() {
+            inner.grill_starts.remove(&id);
+        }
+        started
     };
     let summary = started.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
     app.notify().await;
@@ -1537,30 +1541,62 @@ pub async fn grill_start(
     if topic.len() > 400 {
         refuse!("a topic is a line, not a page: keep it under 400 characters");
     }
+    let grill = body.skill == "grill";
     let (agent, waiting) = {
-        let inner = app.inner.read().await;
+        let mut inner = app.inner.write().await;
         let s = inner
             .sessions
             .get(&id)
             .ok_or_else(|| crate::state::no_such_session(id))?;
-        (s.agent, app.waiting_on_queue(id))
+        let (agent, live) = (s.agent, s.state.is_live());
+        // One grill at a time: a second line typed while the agent still reads the
+        // first starts a second grill on top of it. Taken under the same lock as the
+        // check, so two clicks cannot both pass.
+        if grill {
+            if live && inner.grill_starts.contains_key(&id) {
+                refuse!("a grill is already starting here; round 1 shows on the Grill tab once the agent writes it");
+            }
+            inner.grill_starts.insert(id, topic.to_string());
+        }
+        (agent, app.waiting_on_queue(id))
     };
-    let line = agent.skill_line(&body.skill, topic);
+    let started = start_skill(&app, id, agent, &body.skill, topic, waiting).await;
+    if grill && started.is_err() {
+        app.inner.write().await.grill_starts.remove(&id);
+    }
+    app.notify().await;
+    started
+}
+
+/// Hand the skill line to the session: queued while it waits, typed otherwise.
+async fn start_skill(
+    app: &Arc<AppState>,
+    id: Uuid,
+    agent: crate::agent::Agent,
+    skill: &str,
+    topic: &str,
+    waiting: bool,
+) -> ApiResult<serde_json::Value> {
+    let line = agent.skill_line(skill, topic);
     if waiting {
         let added = {
             let mut inner = app.inner.write().await;
             inner.with_queue(id, "start a skill", |q| {
-                let r = q.add("start", &body.skill, &line, true, now_ms());
+                let r = q.add("start", skill, &line, true, now_ms());
                 let changed = r.is_ok();
                 (r, changed)
             })
         };
         added.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
         app.queue_sent.notify_waiters();
-        app.notify().await;
         return Ok(Json(json!({ "started": line, "via": "queue" })));
     }
-    let told = tell_session(State(app), Path(id), Json(TellBody { text: line.clone() })).await?;
+    let told = tell_session(
+        State(app.clone()),
+        Path(id),
+        Json(TellBody { text: line.clone() }),
+    )
+    .await?;
     Ok(Json(
         json!({ "started": line, "via": "terminal", "told": told.0 }),
     ))
@@ -5323,9 +5359,10 @@ mod tests {
     }
 
     /// A tab's start while the agent waits goes through the queue at once, as the
-    /// skill line for that agent; a skill that is not on the list is refused.
+    /// skill line for that agent; a skill that is not on the list is refused. The
+    /// start then shows in the snapshot, refuses a second, and clears on round 1.
     #[tokio::test]
-    async fn a_start_while_the_agent_waits_travels_through_the_queue() {
+    async fn a_start_while_the_agent_waits_travels_through_the_queue_and_shows_until_round_one() {
         let (app, dir) = crate::testutil::app_with("grill-start", r#""grill_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Codex).await;
         let start = |skill: &str| {
@@ -5339,7 +5376,7 @@ mod tests {
             .is_err());
 
         let waiter = tokio::spawn({
-            let app = app.clone();
+            let (app, agent) = (app.clone(), agent.clone());
             async move { queue_inbox(State(app), Path(id), agent).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -5359,6 +5396,38 @@ mod tests {
             got.0["items"][0]["text"], "orchd:grill the placement",
             "Codex's skill line"
         );
+
+        // Until round 1 lands the snapshot says it is starting, and a second start
+        // is refused rather than typed on top of the first.
+        let grill_of = |snap: crate::state::Snapshot| {
+            snap.sessions
+                .into_iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .grill
+        };
+        let starting = grill_of(app.snapshot().await).expect("no grill while starting");
+        assert_eq!(starting.starting.as_deref(), Some("the placement"));
+        assert!(grill_start(State(app.clone()), Path(id), start("grill"))
+            .await
+            .is_err());
+
+        let _ = grill_new(
+            State(app.clone()),
+            Path(id),
+            agent.clone(),
+            Json(crate::grill::NewBody {
+                title: "placement".into(),
+                questions: vec![grill_question("q1")],
+                replace: false,
+            }),
+        )
+        .await
+        .map_err(err)
+        .unwrap();
+        let landed = grill_of(app.snapshot().await).unwrap();
+        assert_eq!(landed.starting, None, "round 1 did not clear the start");
+        assert_eq!(landed.open, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
