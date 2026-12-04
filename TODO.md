@@ -262,7 +262,8 @@ this file, which churned it from every build; that feature is gone.
   comments on a page, staged on two tabs and delivered by one Send to an agent
   waiting in `orch wait`. The design, the two corrections planning found, and the
   phases (measure, queue, grill, capture, comments) are in
-  [docs/grill-preview.md](docs/grill-preview.md). Phase 0 comes first.
+  [docs/grill-preview.md](docs/grill-preview.md). Phase 0 is measured;
+  phase 1 is next, behind the `grill_preview` flag.
 
 - **Make it run somewhere other than this machine.** The hardcoded assumptions are
   gone: the six stack-specific settings are `#[serde(default)]` values editable in

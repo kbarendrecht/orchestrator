@@ -18,7 +18,8 @@ next revision changed. orchd's own transport replaces their servers.
 | Layout | Tabs in the context bar: Agent · Grill · Preview, drawn with the segmented control of Changes \| Files. |
 | Start | Both are bundled skills. A tab shows "+" until its skill runs. The first click opens a start box, and Start types `/orchd:grill <topic>` into the session. While the agent waits, the start goes through the queue instead, because `tell_session` refuses to type mid-turn. |
 | Queue | One store per session. An item is `{source, ref, text}`. Grill answers and preview comments are two sources, and one Send delivers everything that is staged. |
-| Wait | The agent calls `orch wait`. Nothing reaches the agent before Send. |
+| Wait | The agent calls `orch wait`. Nothing reaches the agent before Send. On Claude Code the call blocks until Send; on Codex it answers "not yet" within 25 seconds and the agent calls again (phase 0). |
+| Flag | One checkout config field, `grill_preview`, off by default and read from the file only, like `allow_several_in_main`. The work lands on `main` in small steps behind it rather than on a long branch. |
 | Documents | Agent memory only: Markdown in the repo's plan directory, never opened for the user. Finish writes one plan. |
 | Phases | orchd knows nothing of research, plan or implement. Those are a repo's own convention; a repo's planning commands may send their decision tables through `orch grill`. |
 | Preview | Capture a real screen first, with a screenshot check. Fallback: a page that links the project's built CSS. Else no preview. The dev server's address is a per-repo setting with no default. |
@@ -32,28 +33,57 @@ that pattern, so phase 0 measures only what the loop costs.
 
 **The daemon cannot capture a page.** A capture needs a headless browser, and a
 default may depend only on what the daemon already needs (CLAUDE.md, "One repo is
-the test"). So the capture is a step of the preview skill, done with the agent's
-own browser tool, and not an `orch` command.
+the test"). So the capture is a step of the preview skill, not an `orch` command.
+Phase 0 found that it needs nothing but the system Chrome.
 
 ## Phases
 
-### 0. Measure before building
+### 0. Measure before building — done 2026-12-04
 
-Three facts decide shapes in phases 1 and 3.
+Measured with Claude Code 2.1.318 (Sonnet 5.5), Codex 0.166.0 and Chrome 157, in a
+scratch directory. A shell script stood in for `orch wait`: it slept inside the
+script, then printed "not yet" until its Nth call and "released" on that call.
+Each agent ran headless (`claude -p … --output-format json`, `codex exec --json`)
+with the inherited `CLAUDE*` variables removed, so the run was not a child session.
 
-- The cost of a long wait: hold a real Claude session in the 60-second loop for 20
-  minutes and count the tool calls and tokens. If it costs too much, the CLI loops
-  inside one call for up to about 100 seconds, under the Bash tool's 2-minute
-  default.
-- Whether a Codex session survives the same loop.
-- Which browser a session has for a capture: a Playwright MCP, `playwright-core`
-  with the system Chrome, or none. Measured on two real projects.
+**A long call on Claude Code is moved to the background, not killed.** A 110-second
+call returned normally. At 120 seconds the Bash tool moves the call to the
+background, the turn ends, and the agent is woken when the call finishes; it then
+reads the output. This held for 130 and for 300 seconds. So `orch wait` can block
+until Send, and the waiting costs one turn at 120 seconds and one at release.
 
-Done when the three numbers are written down with the command that produced each.
+**A poll costs the whole context, read from the cache.** Three calls against eight
+calls of the same loop: each extra call added about 41k cached input tokens and
+$0.006 on a small context, and about 89k tokens and $0.011 on a context padded with
+a 32k-word file. The cost grows with the context, so a fixed-interval loop is the
+expensive shape. Claude Code does not need one.
+
+**Codex returns a long call to the model after about 30 seconds.** Calls of 20
+seconds in a loop of three worked. A 60-second call came back still running after
+30 seconds and the model ended the turn; a 100-second call came back the same way,
+but that model kept polling until it finished. Since the outcome is the model's
+choice, `orch wait` on Codex answers within 25 seconds and the agent loops.
+
+**The capture needs only Chrome.** `google-chrome --headless=new --dump-dom <url>`
+returned a page after its script had rendered into it, and `--screenshot` produced
+the image the check compares. No Node and no MCP server. Every Claude session on the
+machine also has a Playwright MCP, configured at user level (orchd does not pass
+`--strict-mcp-config`); Codex had none. So the skill uses Chrome and works for both.
+
+**Claude Code refuses a bare `sleep N`.** It points to Monitor or to
+`run_in_background` instead. `orch wait` must wait inside the binary, never as a
+`sleep` in the command line.
+
+Not measured yet: a capture of a real project's screen. That stays the exit
+condition of phase 3.
 
 ### 1. The queue and `orch wait`
 
 The daemon holds staged items per session and releases them to a waiting agent. No UI.
+
+- The `grill_preview` flag in the checkout config. Off, the snapshot says so, the
+  skills are not written to the plugin dir, and the agent routes refuse with a
+  sentence that names the flag.
 
 - A new queue.rs in crates/orchd/src: the store, in the checkout's config dir.
   Every change writes the file itself, per the trap on mutating a durable store.
@@ -62,7 +92,8 @@ The daemon holds staged items per session and releases them to a waiting agent. 
 - Routes for the page: read the queue, add an item, remove an item, send.
 - The snapshot carries counts, not items. Then `mise run types`.
 - `orch wait` in `crates/orchd-serve/src/bin/orch.rs`, with its help text. The help
-  is the instruction the skills point to.
+  is the instruction the skills point to. It knows which agent runs it: on Claude
+  Code it blocks until Send, on Codex it answers "not yet" within 25 seconds.
 
 Tests: the store survives a restart; Send releases a waiter; a wait with nothing
 staged answers "not yet" at its deadline; the agent route refuses the page's
@@ -91,8 +122,9 @@ when that flow passes and a real session completes three rounds from a phone.
 
 ### 3. Preview: the skill and the capture
 
-- A new skills/preview/SKILL.md. Capture the screen with the session's browser
-  tool: the DOM after scripts, and the stylesheets and fonts as local files. Take a
+- A new skills/preview/SKILL.md. Capture the screen with headless Chrome
+  (`--dump-dom` for the DOM after scripts, `--screenshot` for the check), and fetch
+  the stylesheets and fonts the DOM links as local files. Take a
   screenshot of the capture and of the live page, and stop if they differ. Then
   edit the capture, reusing the classes and components already on the page.
 - The dev server's address as a repo setting, written the one way config fields
@@ -133,8 +165,8 @@ because the frame and the selection run in WebKitGTK and WKWebView.
 
 | Risk | What happens | Answer |
 |---|---|---|
-| Wait cost | A grill that waits an hour spends 60 tool calls. | Phase 0 measures it; the CLI can wait longer inside one call. |
-| No browser | A session without a browser tool cannot capture. | The fallback page with the project's CSS, and the skill says why. |
+| Wait cost | On Codex, a grill that waits an hour is about 140 polls, each costing the whole context. | Measured in phase 0. Claude Code blocks instead and pays two turns; on Codex the cost stands, and the skill says so. |
+| No Chrome | A machine without Chrome cannot capture. | The fallback page with the project's CSS, and the skill says why. |
 | Skill reach | A session started before the skills existed lacks them until it resumes. | `orch grill --help` works in every session; the start box says when a resume is needed. |
 | Selection in WebKit | Selecting text in a sandboxed frame can differ on WebKitGTK. | `mise run renderer-check`, and a real machine before the tag. |
 | One repo as the test | The capture works where it was tried and nowhere else. | Phase 3 requires two stacks, and the address has no default. |
