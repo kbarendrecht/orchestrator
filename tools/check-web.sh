@@ -13,14 +13,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-# Top of the graph down, and the order is load-bearing. `ts-rs` exports a type's
-# *dependencies* too, so `orchd-repo`'s run rewrites `base.d.ts` with only the one
-# base type it happens to reference — 15 types down to 1. Running each crate after
-# everything that depends on it means each file is written last by the crate that
-# owns it. Measured, after `--workspace` produced exactly that truncation.
-for crate in orchd-serve orchd orchd-repo orchd-base; do
-  cargo test -p "$crate" --lib export_bindings >/dev/null
-done
+tools/types.sh
 git diff --exit-code --stat web/snapshot.d.ts web/base.d.ts web/repo.d.ts web/serve.d.ts \
   || { echo 'the generated types were stale — the regenerated copies are in your tree; commit them.'; exit 1; }
 

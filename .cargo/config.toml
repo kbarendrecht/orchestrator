@@ -1,17 +1,16 @@
-# Where the generated TypeScript goes.
+# Where a test run's generated TypeScript goes: `target/ts`, out of the tree.
 #
-# **Set here rather than in the three places that run the check**, because a bare
-# `cargo test` generates it too: without this, ts-rs falls back to a `bindings/`
-# directory beside whichever crate it is generating from, and the tree grows two
-# stray copies that nothing reads and nobody notices.
+# **Not `web/`**, because any run but the ordered four-crate loop writes partial
+# files there: ts-rs exports a type's dependencies too and rewrites their file
+# with only the subset it reached, so a `cargo test --workspace` or a filtered
+# one left `web/repo.d.ts` thinned in the tree. `tools/types.sh` is the loop, and
+# it sets `web/` itself; cargo's `[env]` never overrides a variable already set.
 #
-# It also has to be one value for the whole workspace. Two crates generate now —
-# `orchd` writes `snapshot.d.ts` and `orchd-base` writes `base.d.ts` — and ts-rs
-# derives the `import type … from "./base.d"` between them from this root. Let each
-# crate resolve its own `export_to` against its own manifest and that import points
-# at a file that is not there.
+# Still set rather than left out, because without it ts-rs falls back to a
+# `bindings/` directory beside whichever crate it is generating from. And one value
+# for the whole workspace: ts-rs derives the `import type … from "./base.d"`
+# between files from this root.
 #
-# `relative = true` means "relative to this config file's directory", so it is the
-# repo's `web/` however deep the crate is.
+# `relative = true` means "relative to this config file's directory".
 [env]
-TS_RS_EXPORT_DIR = { value = "web", relative = true }
+TS_RS_EXPORT_DIR = { value = "target/ts", relative = true }

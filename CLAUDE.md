@@ -271,7 +271,7 @@ together: same entries, same order, same groups.
 - The SPA is compiled in.
 - There is a pre-commit hook, and it needs enabling once per clone.
 - Splitting one working tree into several commits has two traps, and neither fails loudly.
-- A filtered `cargo test` rewrites the generated types with only what it reached.
+- Only `tools/types.sh` writes the generated types, because any other run writes partial ones.
 - Inserting a test can unregister the one next to it.
 - `mise run check-web` is the SPA's gate, and it bites.
 - ESLint answers what `tsc` structurally cannot: the promise nobody awaited.

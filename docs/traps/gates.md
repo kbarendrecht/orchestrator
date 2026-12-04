@@ -54,7 +54,7 @@ demands the final file and can only pass on the last one. `--no-verify` for the
 split, then `mise run check-web` on the end state. Worth knowing generally: the
 hook reads the working tree, so it never validates an intermediate commit at all.
 
-## A filtered `cargo test` rewrites the generated types with only what it reached.
+## Only `tools/types.sh` writes the generated types, because any other run writes partial ones.
 `cargo test -p orchd --lib export_bindings` leaves
 `web/base.d.ts` holding one type where it held six, and `web/repo.d.ts` six where
 it held fourteen. Nothing says a word: the file is valid TypeScript, `tsc` is
@@ -83,9 +83,12 @@ Nothing wrong can reach a commit: the hook and `mise run check-web` both
 regenerate all four and then refuse a generated file that differs from the index.
 What this costs is a session, not a build — a thinned file sat in the tree four
 times in one day, was twice mistaken for a real deletion, and once made a commit
-look like it was dropping types somebody else had added. `mise run types` is the
-four-crate loop under a name, so the manual path stops being a thing to remember
-the order of.
+look like it was dropping types somebody else had added.
+
+**So an ordinary test run writes nowhere you can see.** `.cargo/config.toml` sends
+ts-rs to `target/ts`, and `tools/types.sh` is the four-crate loop with `web/` set,
+the one thing that writes the committed files. `mise run types`, `check-web` and
+the hook all call it, so the order is written down once.
 
 ## Inserting a test can unregister the one next to it.
 An anchor on

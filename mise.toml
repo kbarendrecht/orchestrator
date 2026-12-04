@@ -153,9 +153,7 @@ run = "node tools/e2e/deflake.mjs"
 description = "Regenerate the four generated .d.ts files, in the one safe order"
 dir = "{{config_root}}"
 run = """
-for crate in orchd-serve orchd orchd-repo orchd-base; do
-  cargo test -p "$crate" --lib export_bindings >/dev/null
-done
+tools/types.sh
 git diff --stat web/base.d.ts web/repo.d.ts web/serve.d.ts web/snapshot.d.ts
 """
 
