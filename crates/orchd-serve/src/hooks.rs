@@ -77,6 +77,11 @@ pub struct HookPayload {
     /// them, and that is all [`left_kinds`] needs to know. Codex sends none.
     #[serde(default)]
     pub session_crons: Option<Vec<serde_json::Value>>,
+    /// Set on a `Stop` that fires while the turn is already going on because a
+    /// `Stop` hook said so. A message is never handed over on one of those, so a
+    /// hook cannot keep a turn going forever.
+    #[serde(default)]
+    pub stop_hook_active: Option<bool>,
     /// The turn a Codex hook belongs to, which is how [`watch_turn_end`] finds
     /// that turn's end in the rollout. Claude Code sends none.
     #[serde(default)]
@@ -297,12 +302,18 @@ async fn learn_agent_id(app: &Arc<AppState>, id: Uuid, payload: &HookPayload, at
     }
 }
 
-/// Every handler returns 200 with an empty body and never blocks a turn.
+/// Every handler returns 200, with an empty body unless it hands the agent
+/// something: a note, a refusal, or a message that keeps a turn going.
 type HookResult = (StatusCode, Json<serde_json::Value>);
 
 fn ok() -> HookResult {
     (StatusCode::OK, Json(json!({})))
 }
+
+/// The largest hook body the daemon reads: see `detach` for why it is this large.
+/// `post-tool-use` answers the agent, so it is not behind `detach` and its route
+/// carries the same cap.
+pub const MAX_HOOK_BODY: usize = 32 * 1024 * 1024;
 
 /// Answer an observer hook on arrival and finish its work detached.
 ///
@@ -329,7 +340,6 @@ pub async fn detach(req: Request, next: Next) -> Response {
 
     This is loopback traffic the daemon asked for, from a child it spawned, so
     the cap is only a guard against something pathological. */
-    const MAX_HOOK_BODY: usize = 32 * 1024 * 1024;
     let bytes = match axum::body::to_bytes(body, MAX_HOOK_BODY).await {
         Ok(b) => b,
         Err(e) => {
@@ -706,6 +716,10 @@ async fn settle_background(app: Arc<AppState>, id: orchd::model::SessionId) {
     app.notify().await;
 }
 
+/// What another session told this one, handed over mid-turn as
+/// `additionalContext` ([`AppState::take_inbox_for_hook`]). The note is one read of
+/// memory under the lock; the rest of the hook runs detached, as `user_prompt_submit`
+/// does, because the agent waits on this answer.
 pub async fn post_tool_use(
     AxState(app): AxState<Arc<AppState>>,
     headers: HeaderMap,
@@ -714,6 +728,29 @@ pub async fn post_tool_use(
     let Some(id) = session_of(&headers, &payload) else {
         return ok();
     };
+    let note = app.take_inbox_for_hook(id).await;
+    if note.is_some() {
+        tokio::spawn({
+            let app = app.clone();
+            async move { app.notify().await }
+        });
+    }
+    tokio::spawn(tool_used(app, id, payload));
+    match note {
+        Some(note) => (
+            StatusCode::OK,
+            Json(json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "additionalContext": note,
+                }
+            })),
+        ),
+        None => ok(),
+    }
+}
+
+async fn tool_used(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
     tokio::spawn(settle_background(app.clone(), id));
     /* A command the agent left running shows on its row until it ends, beside the
     drawer's shells: the daemon did not start it, so this answer is the only
@@ -825,7 +862,6 @@ pub async fn post_tool_use(
     if changed {
         app.notify().await;
     }
-    ok()
 }
 
 /// Claude Code's multiple-choice tool, which asks through the permission system.
@@ -909,6 +945,11 @@ pub async fn interrupt(
 }
 
 /// The primary attention event (§3).
+///
+/// A message waiting for this session keeps the turn going instead: the answer
+/// blocks the stop with the message as its reason, so the agent reads it as hook
+/// feedback and the state stays `Working`. Never on a `Stop` a block already
+/// caused, which is what `stop_hook_active` says.
 pub async fn stop(
     AxState(app): AxState<Arc<AppState>>,
     headers: HeaderMap,
@@ -917,6 +958,26 @@ pub async fn stop(
     let Some(id) = session_of(&headers, &payload) else {
         return ok();
     };
+    let note = if payload.stop_hook_active == Some(true) {
+        None
+    } else {
+        app.take_inbox_for_hook(id).await
+    };
+    if let Some(note) = note {
+        tokio::spawn(async move {
+            learn_agent_id(&app, id, &payload, false).await;
+            app.notify().await;
+        });
+        return (
+            StatusCode::OK,
+            Json(json!({"decision": "block", "reason": note})),
+        );
+    }
+    tokio::spawn(stop_observed(app, id, payload));
+    ok()
+}
+
+async fn stop_observed(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
     learn_agent_id(&app, id, &payload, false).await;
     tokio::spawn(settle_background(app.clone(), id));
 
@@ -925,7 +986,7 @@ pub async fn stop(
         inner.sessions.get(&id).map(|s| s.workspace.clone())
     };
     let Some(workspace) = workspace else {
-        return ok();
+        return;
     };
 
     // A session that reached Stop while a managed process is red is not waiting
@@ -967,7 +1028,6 @@ pub async fn stop(
     refresh_title(&app, id).await;
     let _ = app.reconcile(&workspace).await;
     app.notify().await;
-    ok()
 }
 
 /// Take the conversation's name from its transcript.
@@ -1792,6 +1852,32 @@ pub fn write_settings(
 mod tests {
     use super::*;
     use std::time::SystemTime;
+
+    /// `post_tool_use` and `stop` answer first and spawn their bookkeeping, so a
+    /// test calling them reads the state before the hook has changed it. These
+    /// run the bookkeeping to the end. The answers themselves are tested through
+    /// `super::`.
+    async fn post_tool_use(
+        AxState(app): AxState<Arc<AppState>>,
+        headers: HeaderMap,
+        Json(payload): Json<HookPayload>,
+    ) -> HookResult {
+        if let Some(id) = session_of(&headers, &payload) {
+            tool_used(app, id, payload).await;
+        }
+        ok()
+    }
+
+    async fn stop(
+        AxState(app): AxState<Arc<AppState>>,
+        headers: HeaderMap,
+        Json(payload): Json<HookPayload>,
+    ) -> HookResult {
+        if let Some(id) = session_of(&headers, &payload) {
+            stop_observed(app, id, payload).await;
+        }
+        ok()
+    }
 
     /// A `SessionEnd` from the process a relocation killed must not settle the
     /// live session that took its id.
@@ -2927,6 +3013,96 @@ mod tests {
                 "Claude Code's guard asks before a base push, got {guard}"
             );
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A message from another session reaches a Claude agent as hook output, not
+    /// as a typed turn: mid-turn as `PostToolUse` context, at the end of a turn
+    /// as the reason a `Stop` is blocked. A `Stop` a block caused never blocks
+    /// again, and Codex keeps its inbox for the typed path.
+    #[tokio::test]
+    async fn a_message_rides_the_hooks_and_never_loops_a_stop() {
+        let dir = std::env::temp_dir().join(format!("orchd-hooks-inbox-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = orchd::testutil::app_at(&dir, "");
+        let id = uuid::Uuid::new_v4();
+        app.inner
+            .write()
+            .await
+            .sessions
+            .insert(id, Session::new(id, MAIN.to_string(), dir.clone(), None));
+        let mut headers = HeaderMap::new();
+        headers.insert("x-orch-session", id.to_string().parse().unwrap());
+        let tell = |text: &'static str| {
+            let app = app.clone();
+            async move { app.with_session(id, |s| s.inbox.push(text.into())).await }
+        };
+        let inbox = || {
+            let app = app.clone();
+            async move { app.inner.read().await.sessions[&id].inbox.clone() }
+        };
+
+        tell("orchd: one").await;
+        tell("orchd: two").await;
+        tell("/orchd:fix-pr 7").await;
+        let r = super::post_tool_use(
+            AxState(app.clone()),
+            headers.clone(),
+            Json(HookPayload::default()),
+        )
+        .await;
+        assert_eq!(
+            r.1 .0.pointer("/hookSpecificOutput/additionalContext"),
+            Some(&json!("orchd: one\n\norchd: two")),
+            "every note rides one tool call, and only the notes"
+        );
+        assert_eq!(
+            inbox().await,
+            vec!["/orchd:fix-pr 7".to_string()],
+            "a note handed over is taken, and a command stays to be typed"
+        );
+        app.with_session(id, |s| s.inbox.clear()).await;
+
+        tell("orchd: three").await;
+        let r = super::stop(
+            AxState(app.clone()),
+            headers.clone(),
+            Json(HookPayload {
+                stop_hook_active: Some(true),
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert_eq!(r.1 .0, json!({}), "a stop a block caused must end the turn");
+
+        tell("orchd: four").await;
+        let r = super::stop(
+            AxState(app.clone()),
+            headers.clone(),
+            Json(HookPayload::default()),
+        )
+        .await;
+        assert_eq!(r.1 .0["decision"], "block");
+        assert!(
+            r.1 .0["reason"].as_str().unwrap().contains("four"),
+            "the message is the reason the turn goes on: {}",
+            r.1 .0
+        );
+
+        app.with_session(id, |s| {
+            s.agent = orchd::agent::Agent::Codex;
+            s.inbox = vec!["orchd: five".into()];
+        })
+        .await;
+        let r = super::post_tool_use(
+            AxState(app.clone()),
+            headers.clone(),
+            Json(HookPayload::default()),
+        )
+        .await;
+        assert_eq!(r.1 .0, json!({}), "Codex is unmeasured, so it is typed at");
+        assert_eq!(inbox().await, vec!["orchd: five".to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

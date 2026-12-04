@@ -2794,6 +2794,34 @@ impl AppState {
         }
     }
 
+    /// The daemon's notes waiting in `id`'s inbox, taken for a hook to hand over: as
+    /// `PostToolUse` context mid-turn, or as the reason a `Stop` keeps the turn
+    /// going. Either way it reaches the agent without a turn typed in your name,
+    /// which is how the pane showed every message before.
+    ///
+    /// **Claude Code only.** Measured on 2.1.336: both answers reach the model, and
+    /// the transcript keeps them as hook output, not as a prompt. Codex runs a hook
+    /// only once its hash is trusted, so it was not measured outside a session the
+    /// daemon started, and its messages are still typed in by
+    /// [`Self::deliver_inbox`]. An idle session fires no hook at all and is typed
+    /// at the same way.
+    ///
+    /// Only the notes: the inbox also holds a slash command a wake brings
+    /// (`/orchd:fix-pr`) and drawer output you sent, and both mean something only
+    /// as a typed turn. Those stay, in order, for [`Self::deliver_inbox`].
+    pub async fn take_inbox_for_hook(&self, id: SessionId) -> Option<String> {
+        let mut inner = self.inner.write().await;
+        let s = inner.sessions.get_mut(&id)?;
+        if s.agent != crate::agent::Agent::Claude {
+            return None;
+        }
+        let (notes, typed): (Vec<String>, Vec<String>) = std::mem::take(&mut s.inbox)
+            .into_iter()
+            .partition(|m| m.starts_with(DAEMON_NOTE));
+        s.inbox = typed;
+        (!notes.is_empty()).then(|| notes.join("\n\n"))
+    }
+
     /// The one-off notice for a session the daemon moved, taken so it is said once.
     ///
     /// Lives beside [`Self::claim_stale_warning`] because it is the same idea and the
@@ -4444,6 +4472,10 @@ fn upstream_stamp(t: &crate::model::Tree) -> UpstreamStamp {
 /// A snapshot slower than this is logged ([`AppState::snapshot`]). One is built
 /// per hook, so at this cost a few busy agents already keep a core warm.
 const SLOW_SNAPSHOT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// How every note the daemon writes to an agent starts, and so how an inbox
+/// entry the daemon wrote is told from one you typed.
+pub const DAEMON_NOTE: &str = "orchd: ";
 
 /// How many messages one session may send another through `orch tell`.
 pub const TELL_CAP: u32 = 3;

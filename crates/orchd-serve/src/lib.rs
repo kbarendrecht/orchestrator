@@ -924,16 +924,23 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/ws/events", get(ws::events))
         .route("/ws/pty", get(ws::pty))
         // Hook endpoints live under their own prefix and are treated as
-        // write-only observers (§12). The two that answer the agent rather than
+        // write-only observers (§12). The ones that answer the agent rather than
         // only recording something stay on this router: `pre-edit` may refuse a
-        // tool, and `user-prompt-submit` may hand the agent a note. The rest are
-        // merged in below, behind the layer that stops a one-second timeout
-        // cancelling them.
+        // tool, `user-prompt-submit` may hand the agent a note, and
+        // `post-tool-use` and `stop` hand over a message another session sent.
+        // Each answers from memory and spawns the rest. The others are merged in
+        // below, behind the layer that stops a one-second timeout cancelling them.
         .route("/hooks/pre-edit", post(hooks::pre_edit))
         .route("/hooks/list-agents", post(hooks::list_agents))
         .route("/hooks/send-message", post(hooks::send_message))
         .route("/hooks/wake-by-name", post(hooks::wake_by_name))
         .route("/hooks/user-prompt-submit", post(hooks::user_prompt_submit))
+        .route(
+            "/hooks/post-tool-use",
+            post(hooks::post_tool_use)
+                .layer(axum::extract::DefaultBodyLimit::max(hooks::MAX_HOOK_BODY)),
+        )
+        .route("/hooks/stop", post(hooks::stop))
         .merge(observer_hooks())
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
@@ -949,9 +956,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
 fn observer_hooks() -> Router<Arc<AppState>> {
     Router::new()
         .route("/hooks/session-start", post(hooks::session_start))
-        .route("/hooks/post-tool-use", post(hooks::post_tool_use))
         .route("/hooks/notification/:kind", post(hooks::notification))
-        .route("/hooks/stop", post(hooks::stop))
         .route("/hooks/subagent-stop", post(hooks::subagent_stop))
         .route("/hooks/stop-failure", post(hooks::stop_failure))
         .route("/hooks/session-end", post(hooks::session_end))

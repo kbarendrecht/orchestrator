@@ -21,6 +21,21 @@ every other hook keeps its second. With nothing asleep they answer at once. Do n
 copy them: a hook that waits holds up the agent that fired it, and these are only
 worth that because the wait is the whole point of the call.
 
+**Three more answer, and none of them waits.** `UserPromptSubmit` hands over a
+restack note, `PostToolUse` and `Stop` hand over what another session sent with
+`orch tell`. Each takes what it hands over from memory under one short lock and
+spawns everything else, so they keep their second. They used to be typed in as a
+turn, which put another agent's message in the pane as if you had sent it.
+`PostToolUse` answers with `additionalContext`, which reaches the model mid-turn;
+`Stop` answers `{"decision":"block","reason":…}`, which keeps the turn going with
+the message as hook feedback. Both measured on Claude Code 2.1.336. A `Stop` with
+`stop_hook_active` set never blocks, so one message can never hold a turn open.
+**Codex is still typed at**: its hooks run only once their hash is trusted, so this
+was not measured outside a session the daemon started. An idle session fires no
+hook at all, and is typed at too. Only a daemon note (`DAEMON_NOTE`, `orchd: `) goes through
+a hook: a slash command a wake brings and drawer output you sent only mean
+something as a typed turn, so they stay in the inbox for `deliver_inbox`.
+
 ## Every hook finds its session, and the window where one did not is closed.
 `insert_and_spawn` puts the record in *before* `PtyHandle::spawn` and takes it out
 again if the spawn fails (`a6d4854`, "Record a session before its agent can

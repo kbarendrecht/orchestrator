@@ -99,16 +99,23 @@ export async function run(t) {
   await tell(left.id, right.id, 'third')
   await assert.rejects(() => tell(left.id, right.id, 'fourth'), /ask the user with `orch ask`/)
 
-  // A session mid-turn is not typed into: the message waits for its `Stop`.
+  // A session mid-turn is not typed into: its `Stop` is blocked with the message
+  // as the reason, so the agent reads it as hook feedback and not as your prompt.
   await promptAs(left.id, 'busy')
   assert.equal((await t.session(left.id)).state.state, 'working')
   const before = t.agentLog().split(`${left.id.slice(0, 8)} turn: orchd: a message`).length
   const queued = await tell(right.id, left.id, 'fine, README.md is yours')
   assert.equal(queued.delivered, false, 'a working session got typed into')
-  await t.api('POST', '/hooks/stop', { session_id: left.id, hook_event_name: 'Stop' })
-  await until('the queued message to land once the turn ended', async () =>
-    t.agentLog().split(`${left.id.slice(0, 8)} turn: orchd: a message`).length > before)
+  const blocked = await t.api('POST', '/hooks/stop', { session_id: left.id, hook_event_name: 'Stop' })
+  assert.equal(blocked?.decision, 'block', `the stop keeps the turn going: ${JSON.stringify(blocked)}`)
+  assert.ok(blocked.reason.includes('README.md is yours'), `with the message as the reason: ${blocked.reason}`)
+  assert.equal((await t.session(left.id)).inbox, 0, 'handed over means taken')
+  // The `Stop` the block caused ends the turn, and blocks nothing.
+  const ended = await t.api('POST', '/hooks/stop', { session_id: left.id, hook_event_name: 'Stop', stop_hook_active: true })
+  assert.equal(ended?.decision, undefined, 'a stop a block caused is never blocked')
   await t.settled(left.id)
+  assert.equal(t.agentLog().split(`${left.id.slice(0, 8)} turn: orchd: a message`).length, before,
+    'the message was typed in as well')
 
   // **Before the conflict**: an edit to a file only the other side changed so far
   // is held once, naming who changed it, and the retry goes through.
