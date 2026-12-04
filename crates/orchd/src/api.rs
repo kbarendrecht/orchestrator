@@ -3814,7 +3814,7 @@ pub struct RevealPath {
 /// Hand a file, or the folder holding it, to whatever this machine opens things
 /// with.
 ///
-/// **The containment check is `resolve_in_workspace`'s, not this route's**, and
+/// **The containment check is [`reveal_target`]'s, not this route's**, and
 /// that is the whole reason this is a route rather than a page trick: the client
 /// asks about a workspace-relative path and the daemon decides what that means on
 /// disk, including the symlink that points out of the tree. A path the SPA read
@@ -3833,23 +3833,44 @@ pub async fn reveal_path(
     };
     let (rel, folder) = (body.path.clone(), body.folder);
     let checkout = app.cfg.main_checkout.clone();
-    // Off the runtime: `resolve_in_workspace` canonicalises, which is disk.
+    // Off the runtime: resolving canonicalises, which is disk.
     let target = crate::proc::run_blocking("resolving a path to open", move || {
-        let file = orchd_base::edit::resolve_in_workspace(&root, &rel, &checkout)?;
-        let at = if folder {
-            file.parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or(file)
-        } else {
-            file
-        };
-        anyhow::Ok(at)
+        reveal_target(&root, &rel, &checkout, folder)
     })
     .await??;
     let shown = target.display().to_string();
     open_detached(&shown).await?;
     tracing::info!("handed {shown} to the machine");
     Ok(Json(json!({ "opened": shown })))
+}
+
+/// What [`reveal_path`] hands the machine for `rel`: the file, or with `folder`
+/// the directory it is in.
+///
+/// **A folder may sit behind a link out of the checkout, a file may not** (#75).
+/// A `.plan` that links to a plans folder outside the repo is the setup #48 made
+/// readable, and a folder there is only shown, the way [`outside_folder`] shows
+/// one an agent printed, with the same refusal of a package `open` would run. A
+/// file is opened in its default app, which is running something, so it keeps
+/// `resolve_in_workspace`'s strict bound.
+fn reveal_target(
+    root: &std::path::Path,
+    rel: &str,
+    checkout: &std::path::Path,
+    folder: bool,
+) -> anyhow::Result<std::path::PathBuf> {
+    let (read, _) = orchd_base::edit::resolve_to_read(root, rel, checkout)?;
+    let shown = if folder {
+        read.parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or(read)
+    } else {
+        read
+    };
+    if shown.is_dir() {
+        return outside_folder(&shown.to_string_lossy());
+    }
+    orchd_base::edit::resolve_in_workspace(root, rel, checkout)
 }
 
 #[derive(Deserialize)]
@@ -4402,7 +4423,50 @@ mod tests {
         );
     }
 
-    use super::outside_folder;
+    use super::{outside_folder, reveal_target};
+
+    /// A `.plan` that links out of the checkout shows its folders in the file
+    /// manager, and still opens none of its files and no app (#75).
+    #[test]
+    fn a_folder_behind_a_link_out_of_the_checkout_is_shown_and_a_file_is_not() {
+        let root = std::env::temp_dir().join(format!("orchd-reveal-{}", uuid::Uuid::new_v4()));
+        let checkout = root.join("repo");
+        let plans = root.join("plans");
+        std::fs::create_dir_all(checkout.join("src")).unwrap();
+        std::fs::create_dir_all(plans.join("shots")).unwrap();
+        std::fs::create_dir_all(root.join("Thing.app").join("Contents")).unwrap();
+        std::fs::write(plans.join("plan.md"), "p").unwrap();
+        std::fs::write(checkout.join("src").join("a.rs"), "a").unwrap();
+        std::os::unix::fs::symlink(&plans, checkout.join(".plan")).unwrap();
+        std::os::unix::fs::symlink(root.join("Thing.app"), checkout.join("thing")).unwrap();
+        let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+
+        assert_eq!(
+            reveal_target(&checkout, ".plan/shots", &checkout, false).unwrap(),
+            real(&plans.join("shots")),
+            "a folder link opens the folder"
+        );
+        assert_eq!(
+            reveal_target(&checkout, ".plan/plan.md", &checkout, true).unwrap(),
+            real(&plans),
+            "and a file's folder opens too"
+        );
+        assert!(
+            reveal_target(&checkout, ".plan/plan.md", &checkout, false).is_err(),
+            "the file itself would open in its app, so it stays inside the checkout"
+        );
+        assert!(
+            reveal_target(&checkout, "thing", &checkout, false).is_err(),
+            "an app behind the link would run"
+        );
+        assert_eq!(
+            reveal_target(&checkout, "src/a.rs", &checkout, false).unwrap(),
+            real(&checkout.join("src").join("a.rs")),
+            "a file in the checkout still opens"
+        );
+        assert!(reveal_target(&checkout, "../plans", &checkout, false).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// A printed folder outside every workspace opens, and nothing else does: not
     /// a file, not a relative path, not a missing one, and not anything inside an
