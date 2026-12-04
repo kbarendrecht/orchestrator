@@ -4028,10 +4028,22 @@ try {
     })
     check(JSON.stringify(kept) === '["kept on close"]' && told.length === 0,
       `closing the diff sends nothing and keeps the note, got ${JSON.stringify({ kept, told })}`)
-    await page.evaluate(() => {
-      // An empty list, not a removed key: a missing key falls back to the page's own copy.
-      for (const k of Object.keys(localStorage)) if (k.startsWith('orch.notes:')) localStorage.setItem(k, '[]')
-    })
+
+    /* **The kept note shows once the diff is gone**, in the context bar, and the
+       chip opens the same list the diff's header did. */
+    const keptChip = await page.$eval('#ctxnotes', (c) => (c.hidden ? null : c.textContent))
+    await page.click('#ctxnotes').catch(() => {})
+    const listed = await page.waitForSelector('.notelist', { timeout: 3000 })
+      .then(() => page.$$eval('.notelist .notelist-row', (rows) => rows.map((r) => r.textContent))).catch(() => null)
+    check(keptChip === '1 note' && JSON.stringify(listed)?.includes('kept on close'),
+      `the context bar counts the kept note and opens its list, got ${JSON.stringify({ keptChip, listed })}`)
+    await page.keyboard.press('Escape')
+    await page.click('#ctxnotes').catch(() => {})
+    await page.click('.notelist-clear').catch(() => {})
+    await page.click('#dlg .dlgbtn.go').catch(() => {})
+    const cleared = await page.waitForFunction(() => document.getElementById('ctxnotes')?.hidden, null, { timeout: 3000 })
+      .then(() => true).catch(() => false)
+    check(cleared && !(await page.$('.notelist')), 'and the chip goes with the last note')
 
     /* **A note told mid-turn waits, and the context bar says so.** A click on the
        chip types it in now, for the turn an Escape ended without a `Stop`. */

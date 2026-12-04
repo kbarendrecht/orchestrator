@@ -802,6 +802,8 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .forked[hidden]{display:none}
 /* A state, unlike a fork: in the working colour, and a button that sends. */
 .queued{background:none;color:var(--work);border-color:var(--work);cursor:pointer}
+/* Yours to send, not the agent's state: the text colour, and a button too. */
+.notes{background:none;color:var(--text);border-color:var(--faint-solid);cursor:pointer;opacity:1}
 
 /* Past conversations collapse: the rail is for what still needs you. */
 /* **It rides the add row now, hard right.** It was a full-width row of its own

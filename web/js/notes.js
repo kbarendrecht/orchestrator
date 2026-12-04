@@ -33,6 +33,13 @@ import * as Split from './split.js';
 const memory = new Map();
 /** @type {View[]} */
 const views = [];
+/** @type {(() => void)[]} who repaints when the notes change: they are not in the snapshot */
+const watchers = [];
+
+/** Call `fn` whenever a workspace's notes change. */
+export function onChange(/** @type {() => void} */ fn) {
+  watchers.push(fn);
+}
 
 const keyOf = (/** @type {string} */ ws) => `orch.notes:${activeCheckout().path}:${ws}`;
 const same = (/** @type {Note} */ n, /** @type {string} */ path, /** @type {Anchor} */ a) =>
@@ -56,6 +63,7 @@ function store(/** @type {string} */ ws, /** @type {Note[]} */ notes) {
     else localStorage.removeItem(key);
   } catch { /* kept in memory above */ }
   for (const v of views) paint(v);
+  for (const fn of watchers) fn();
 }
 
 /** Add a note, or replace the one already on its line. */
@@ -290,10 +298,14 @@ export function dismiss() {
   return false;
 }
 
-/** The header button's list: a checkbox per note, and one send for the checked. */
-function openList(/** @type {View} */ v) {
-  const ws = v.ws();
-  if (!ws) return;
+/** The Notes list under the context bar's chip. A kept note waits for Send, and
+ *  the pane header that holds its button is gone once the diff closes. */
+export function showList(/** @type {string} */ ws, /** @type {HTMLElement} */ anchor) {
+  openList(ws, anchor, document.body);
+}
+
+/** `ws`'s notes under `anchor`: a checkbox per note, and one send for the checked. */
+function openList(/** @type {string} */ ws, /** @type {HTMLElement} */ anchor, /** @type {HTMLElement} */ host) {
   if (closeList) {
     closeList();
     return;
@@ -348,21 +360,21 @@ function openList(/** @type {View} */ v) {
   };
   foot.appendChild(send);
   panel.appendChild(foot);
-  v.host.appendChild(panel);
-  const r = v.button.getBoundingClientRect();
+  host.appendChild(panel);
+  const r = anchor.getBoundingClientRect();
   panel.style.top = `${r.bottom + 4}px`;
   panel.style.maxHeight = `${window.innerHeight - r.bottom - 12}px`;
   panel.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - panel.offsetWidth - 8))}px`;
   /** @type {HTMLElement | null} */ (panel.querySelector('input'))?.focus();
   const away = (/** @type {MouseEvent} */ e) => {
-    if (panel.contains(/** @type {Node} */ (e.target)) || v.button.contains(/** @type {Node} */ (e.target))) return;
+    if (panel.contains(/** @type {Node} */ (e.target)) || anchor.contains(/** @type {Node} */ (e.target))) return;
     close();
   };
   function close() {
     panel.remove();
     window.removeEventListener('mousedown', away, true);
     closeList = null;
-    v.button.focus();
+    anchor.focus();
   }
   closeList = close;
   window.addEventListener('mousedown', away, true);
@@ -391,7 +403,10 @@ export function attach(/** @type {View} */ v) {
     row.appendChild(plus);
   });
   v.mount.addEventListener('scroll', () => place());
-  v.button.onclick = () => openList(v);
+  v.button.onclick = () => {
+    const ws = v.ws();
+    if (ws) openList(ws, v.button, v.host);
+  };
   /* Rows come and go under a render and a scroll: mark the new ones once the
      batch has landed. The + moving between rows is a change too, and the only one
      that says nothing about notes. */

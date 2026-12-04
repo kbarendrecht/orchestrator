@@ -935,6 +935,12 @@ function renderContext() {
       toast(reason(e), true);
     }
   } : null;
+  const notes = $('ctxnotes');
+  const kept = wsId ? Notes.list(wsId).length : 0;
+  notes.hidden = !kept;
+  notes.textContent = `${kept} note${kept === 1 ? '' : 's'}`;
+  notes.title = `${kept === 1 ? 'A review note waits' : `${kept} review notes wait`} for you to send ${kept === 1 ? 'it' : 'them'}`;
+  notes.onclick = wsId ? () => Notes.showList(wsId, notes) : null;
   /* **`branch`, not `branches[0]`.** `branches` is every branch this workspace has
      ever held and never prunes, in no order at all — so the header labelled with
      one branch was naming an arbitrary member of that history, and which one it
@@ -1153,6 +1159,7 @@ import * as Split from './js/split.js';
 import * as Grill from './js/grill.js';
 import * as Annotate from './js/annotate.js';
 import * as Notes from './js/notes.js';
+Notes.onChange(renderContext);
 
 
 
