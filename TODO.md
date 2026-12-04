@@ -531,6 +531,17 @@ this file, which churned it from every build; that feature is gone.
   skill a session in main runs. Built when a no-forge checkout is actually used,
   not before.
 
+- **Deferred: a review start could take a spare worktree.** Starting a review
+  from the reviews pane (`triage::spawn_review_session`) fetches the PR head, 2.2 s
+  on the monorepo, then cuts `review-<n>`, 4.7 s, before the session exists. The
+  row says "starting review…" for that wait. A spare would save the cut, and both
+  ways to take one cost something. Renaming it is a `git worktree move`, and a
+  moved tree loses what the repo's setup made for the old path: mise trusts a
+  config by path, and a link may name the tree absolutely. Keeping the spare's own
+  name needs no move, but the review then sits under a random worktree name, and
+  the daemon has to find a running review by its PR rather than by `review-<n>`.
+  Built when the wait is felt again, not before.
+
 - **Deferred: a restart of the daemon does not have to kill the terminals.**
   `mise run app-check` asserts that a session survives a restart, and it survives
   by being *resumed* — the pty dies with the daemon, `spawn::Carried` rebuilds the
