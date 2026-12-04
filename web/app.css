@@ -472,14 +472,8 @@ button.ctx-btn:hover{color:var(--text)}
 .ws-add{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:7px 15px 11px}
 /* Small buttons rather than two words and a dot: a drawn plus, the noun in the
    interface font, and a hover fill that says where the press lands. */
-.addbtn{
-  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px;margin-left:-8px;
-  font-family:var(--sans);font-size:var(--t-md);color:var(--faint-solid);
-  background:none;border:0;border-radius:var(--r);cursor:pointer;
-  transition:color .15s,background .15s;flex:0 0 auto;white-space:nowrap;
-}
+.addbtn{margin-left:-8px;flex:0 0 auto}
 .addbtn + .addbtn{margin-left:0}
-.addbtn:hover:not([disabled]){color:var(--text);background:var(--hover)}
 .addic{display:inline-flex;font-size:var(--t-md)}
 /* Dimmed rather than hidden: main being occupied is the answer to "why can I not
    start one", and a button that vanished would take the question with it. */
@@ -542,8 +536,6 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .ovc-state.behind{color:var(--done)}
 .ovc-state.warn{color:var(--attn)}
 .ovc-bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 4px;border-top:1px solid var(--line-soft)}
-.ovc-do{padding:1px 8px;border:1px solid var(--line);border-radius:var(--r);font-size:var(--t-sm);color:var(--text)}
-.ovc-do:hover{background:var(--hover);border-color:var(--faint-solid)}
 
 /* The checkout a block of sessions belongs to. Drawn only when there is more than
    one, so a single-checkout rail is exactly what it always was.
@@ -1848,11 +1840,7 @@ body.sheet-resizing{cursor:var(--sheetcur);user-select:none}
 .thnote>.settings-note{grid-column:2;justify-self:end;text-align:right}
 .settings-note{color:var(--attn);font-size:var(--t-sm);line-height:1.45}
 
-.settings-reset{
-  margin-left:6px;
-  font-family:var(--sans);font-size:var(--t-md);color:var(--faint-solid);
-}
-.settings-reset:hover{color:var(--text)}
+.settings-reset{margin-left:6px}
 /* Quieter than the controls beside it: it is information, not something to press. */
 .settings-ver{
   font-family:var(--mono);font-size:var(--t-xs);color:var(--faint-solid);
@@ -1947,12 +1935,7 @@ select.settings-in option{color:var(--text);background-color:var(--bg)}
   display:flex;align-items:center;gap:11px;
 }
 .settings-foot .settings-save{margin-left:auto}
-.settings-save{
-  padding:4px 12px;border:1px solid var(--line);border-radius:var(--r);
-  background:var(--bg);color:var(--text);
-  font-family:var(--sans);font-size:var(--t-md);
-}
-.settings-save:hover{border-color:var(--dim)}
+
 .settings-note{font-family:var(--sans);font-size:var(--t-sm);color:var(--faint-solid)}
 /* The one line in the foot that asks for something, rather than reporting. `--bad`
    because it is the colour this board already uses for "this needs you to act", and
@@ -2086,15 +2069,9 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 }
 .dlginput:focus{outline:none;border-color:var(--focus)}
 .dlgfoot{display:flex;align-items:center;justify-content:flex-end;gap:8px}
-.dlgbtn{
-  border:1px solid var(--line);border-radius:var(--r);padding:5px 12px;
-  font-family:var(--sans);font-size:var(--t-sm);color:var(--dim);
-}
-.dlgbtn:hover{color:var(--text);background:var(--raised)}
-.dlgbtn.go{color:var(--text);border-color:var(--dim)}
-.dlgbtn.go:hover{border-color:var(--text)}
+
 /* The destructive answer wears the colour the rest of the app uses for bad. */
-.dlgbtn.go.danger{color:var(--bad);border-color:var(--bad)}
+.dlgbtn.go.danger{background:var(--raised);color:var(--bad);border-color:var(--bad)}
 .dlgbtn.go.danger:hover{background:var(--raised);border-color:var(--bad)}
 .dlgbtn:focus-visible{outline:1px solid var(--focus);outline-offset:1px}
 
@@ -2251,14 +2228,31 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .ov-count{font-family:var(--sans);font-variant-numeric:tabular-nums;font-size:var(--t-sm);color:var(--faint-solid)}
 /* An overlay's buttons: raised, sentence case, and the chord in a key cap beside
    the word rather than spelled into it in capitals. */
-.head-btn{
-  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;
-  font-family:var(--sans);font-size:var(--t-md);font-weight:500;color:var(--text);
+/* **Three kinds of button, and every button is one of them.** Secondary is the
+   default; primary is the one action a dialog or a screen is for, at most one in
+   sight; ghost is a quiet action in a row of them. Each kind is one rule whose
+   selector names its members, so a new button joins a kind instead of drawing a
+   fourth. Primary is the text colour, not amber: amber means "needs you" here, and
+   a button you may press is not that. */
+.head-btn,.dlgbtn,.ovc-do,.settings-save{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;height:26px;padding:0 10px;
+  font-family:var(--sans);font-size:var(--t-md);font-weight:500;color:var(--text);white-space:nowrap;
   background:var(--raised);border:1px solid var(--line);border-radius:var(--r);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.04);transition:border-color .15s,background .15s;
 }
+.dlgbtn.go,.opbtn.primary{background:var(--text);border-color:var(--text);color:var(--bg);font-weight:600;box-shadow:none}
+.dlgbtn.go:hover,.opbtn.primary:hover{background:var(--dim);border-color:var(--dim)}
+.addbtn,.settings-reset{
+  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px;
+  font-family:var(--sans);font-size:var(--t-md);color:var(--faint-solid);
+  background:none;border:0;border-radius:var(--r);cursor:pointer;
+  transition:color .15s,background .15s;white-space:nowrap;
+}
+.addbtn:hover:not([disabled]),.settings-reset:hover{color:var(--text);background:var(--hover)}
 .head-btn>span{display:inline-flex;align-items:center;gap:6px}
-.head-btn:hover{border-color:var(--faint-solid)}
+.head-btn:hover,.dlgbtn:hover,.ovc-do:hover,.settings-save:hover{border-color:var(--faint-solid)}
+/* After the kinds, so it wins: compact, because it sits in a card's line of text. */
+.ovc-do{height:22px;padding:0 8px;font-size:var(--t-sm)}
 .head-btn kbd{font-size:var(--t-xs)}
 /* Split and unified as one control: a sunk track, the open half raised in it. */
 .head-btn.seg{padding:2px;gap:2px;background:var(--bg)}
@@ -2739,8 +2733,6 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
   padding:10px 16px;display:inline-flex;align-items:center;gap:10px;
   border:1px solid transparent;transition:background .12s,border-color .12s;
 }
-.opbtn.primary{background:var(--attn);color:#1a1206;font-weight:600}
-.opbtn.primary:hover{background:#e8ad55}
 .opbtn.ghost{border-color:var(--line);color:var(--dim)}
 .opbtn.ghost:hover{border-color:var(--faint-solid);color:var(--text)}
 .opbrand{display:flex;align-items:center;gap:10px}
