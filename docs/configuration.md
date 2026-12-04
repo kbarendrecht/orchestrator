@@ -15,6 +15,8 @@ back to `config.json`; changes take effect on restart.
 | `reviews_source` | `default` | where the review pane's rows come from: `default`, `custom` or `command`. `default` is `custom` with no rules applied, so the panel shows the same fields for both and switches to `custom` when one is changed. Absent means what it used to: a command if `reviews_command` is set, the default queue otherwise. |
 | `reviews_rules` | *(empty)* | what `custom` lists and how it ranks. See below. |
 | `reviews_command` | *(empty — the built-in queue)* | argv printing the review queue as JSON. See below. Used when `reviews_source` is `command`. |
+| `review_prompt` | *(empty — `/orchd:review {pr}`)* | what *review* in a review queue row's menu types as the session's first line, to use a review the repo already has. `{pr}` is the PR number; without it, the number goes at the end. |
+| `handle_review_prompt` | *(empty — `/orchd:handle-review {pr}`)* | the same, for the review button on your own PR: what it types to handle the PR's review threads, in a new pane, a live session on the branch, or a sleeping one's inbox. |
 | `main_processes` | *(empty)* | long-running processes shown in the drawer. See below. |
 | `tracker` | `none` | the tracker's MCP server, which every session the daemon spawns is allowed, so `handle-review` can file a story for a point that is fair but out of scope. Its token is **not** a config key — set `ORCHD_TRACKER_TOKEN` in the daemon's environment, or let `env_source` read the checkout's own. It also needs the repo to declare a matching **MCP server** — see below. |
 | `env_source` | `mise` | which tool is asked what a session's own directory exports — `mise`, `direnv`, or `none`. Config file only, not in the settings panel. See below. |

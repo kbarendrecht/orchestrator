@@ -1012,6 +1012,15 @@
         session's first line. <code>{pr}</code> is the PR number; without it, the
         number goes at the end. Set it to use a review the repo already has, like
         <code>/review {pr}</code>.</p>
+
+      <label class="settings-field">
+        <span class="settings-k">Handle review skill</span>
+        <input class="settings-in" id="sethrprompt" type="text" spellcheck="false"
+               placeholder="empty = /orchd:handle-review {pr}">
+      </label>
+      <p class="settings-help">What the review button on your own PR types to work
+        through its review threads, with <code>{pr}</code> the same way. Set it to
+        use the repo's own, like <code>/resolve {pr}</code>.</p>
     </section>
 
     <!-- `data-config` marks the half that is a *draft* until Save, which is what

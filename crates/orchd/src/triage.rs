@@ -320,7 +320,7 @@ pub(crate) async fn hand_to_live_session(
         }
         // An ordinary conversation, which is the case the button is for.
         None => {
-            app.type_user_turn(id, &agent.skill_line(command, &pr.to_string()))
+            app.type_user_turn(id, &pass_line(app, agent, command, pr))
                 .await?;
             /* Working from the moment it is typed, not from when Claude Code's
             prompt hook says so. A double press otherwise typed the command twice:
@@ -335,6 +335,19 @@ pub(crate) async fn hand_to_live_session(
             Ok(Some(id))
         }
     }
+}
+
+/// The repo's own first turn for `command`, when it set one. Only `handle-review`
+/// has a setting; the other passes are the daemon's and always type its skill.
+fn own_line(app: &AppState, command: &str, pr: u64) -> Option<String> {
+    (command == Pass::HANDLE_REVIEW)
+        .then(|| app.settings().handle_review_line(pr))
+        .flatten()
+}
+
+/// What starts `command` on `pr`: the repo's own line, else the daemon's skill.
+fn pass_line(app: &AppState, agent: crate::agent::Agent, command: &str, pr: u64) -> String {
+    own_line(app, command, pr).unwrap_or_else(|| agent.skill_line(command, &pr.to_string()))
 }
 
 /// Hand the command to a session asleep in `ws`, the newest if there are several.
@@ -362,7 +375,7 @@ async fn hand_to_sleeper(
     let Some((id, agent)) = found else {
         return Ok(None);
     };
-    let line = agent.skill_line(command, &pr.to_string());
+    let line = pass_line(app, agent, command, pr);
     app.with_session(id, |s| s.inbox.push(line)).await;
     app.notify().await;
     Ok(Some(id))
@@ -453,7 +466,7 @@ async fn start_with_prompt(
                 app.settings().default_language,
             ),
         ],
-        prompt: None,
+        prompt: own_line(app, command, pr),
     };
     // Its own id: this is the `handle-review` pane, the one run with no record of the
     // daemon's beside it, so there is nothing for a caller to write first.
@@ -966,6 +979,42 @@ mod tests {
         assert!(
             app.inner.read().await.automation.get(4).is_none(),
             "a hand-off starts no run, so it records none"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A repo's own `handle_review_prompt` is what reaches the session, and the other
+    /// passes keep the daemon's skill. The sleeper is the hand-off whose line can be
+    /// read back: it waits in the inbox rather than going to a pty.
+    #[tokio::test]
+    async fn a_configured_handle_review_line_is_what_a_sleeper_gets() {
+        let (app, dir, ids) = with_main_on_branch("handle-own", &[None]).await;
+        let id = ids[0];
+        app.with_session(id, |s| {
+            s.asleep = true;
+            s.set_state(State::Exited);
+        })
+        .await;
+        app.replace_settings(crate::config::Settings {
+            handle_review_prompt: Some("/resolve {pr}".to_string()),
+            ..app.settings()
+        });
+        hand_to_sleeper(&app, MAIN, 4, Pass::HANDLE_REVIEW)
+            .await
+            .expect("handed")
+            .expect("to the sleeper");
+        hand_to_sleeper(&app, MAIN, 4, Pass::FIX_PR)
+            .await
+            .expect("handed")
+            .expect("to the sleeper");
+        let inbox = app.inner.read().await.sessions[&id].inbox.clone();
+        let agent = app.inner.read().await.sessions[&id].agent;
+        assert_eq!(
+            inbox,
+            vec![
+                "/resolve 4".to_string(),
+                agent.skill_line(Pass::FIX_PR, "4")
+            ]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

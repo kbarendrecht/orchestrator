@@ -185,6 +185,11 @@ pub struct Config {
     /// [`Settings::review_line`].
     #[serde(default)]
     pub review_prompt: Option<String>,
+    /// What the review button types to handle a PR's review threads, with `{pr}`
+    /// for the number. Unset means the daemon's own `handle-review` skill. See
+    /// [`Settings::handle_review_line`].
+    #[serde(default)]
+    pub handle_review_prompt: Option<String>,
     /// Remove the worktree of a conversation this many days old. `0` never does.
     ///
     /// **The tree, never the conversation.** The row stays in the rail and stays
@@ -463,6 +468,9 @@ pub struct Settings {
     /// Defaulted, so a save from a page that predates it still parses.
     #[serde(default)]
     pub review_prompt: Option<String>,
+    /// Defaulted, so a save from a page that predates it still parses.
+    #[serde(default)]
+    pub handle_review_prompt: Option<String>,
 }
 
 /// A story ref the terminals and the markdown viewer turn into a link:
@@ -514,6 +522,7 @@ impl Settings {
             default_agent: cfg.default_agent,
             story_link: cfg.story_link.clone(),
             review_prompt: cfg.review_prompt.clone(),
+            handle_review_prompt: cfg.handle_review_prompt.clone(),
         }
     }
 
@@ -526,16 +535,14 @@ impl Settings {
     /// number appended, which is how every slash command takes it anyway. `None`
     /// for unset or blank, and the daemon types its own skill.
     pub fn review_line(&self, pr: u64) -> Option<String> {
-        let line = self
-            .review_prompt
-            .as_deref()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())?;
-        Some(if line.contains("{pr}") {
-            line.replace("{pr}", &pr.to_string())
-        } else {
-            format!("{line} {pr}")
-        })
+        line_for(self.review_prompt.as_deref(), pr)
+    }
+
+    /// The first turn of handling `pr`'s review threads, when the repo brings its
+    /// own skill for it. The same shape as [`Self::review_line`]; `None` types the
+    /// daemon's `handle-review`.
+    pub fn handle_review_line(&self, pr: u64) -> Option<String> {
+        line_for(self.handle_review_prompt.as_deref(), pr)
     }
 
     /// Whether moving from `self` to `next` gives a different review queue.
@@ -601,6 +608,17 @@ impl Settings {
         obj.extend(mine);
         Ok(serde_json::to_string_pretty(&v)? + "\n")
     }
+}
+
+/// A configured first turn for `pr`: `{pr}` filled in, or the number appended,
+/// which is how every slash command takes it anyway. `None` for unset or blank.
+fn line_for(prompt: Option<&str>, pr: u64) -> Option<String> {
+    let line = prompt.map(str::trim).filter(|l| !l.is_empty())?;
+    Some(if line.contains("{pr}") {
+        line.replace("{pr}", &pr.to_string())
+    } else {
+        format!("{line} {pr}")
+    })
 }
 
 /// The remote's own default branch, no fork assumed.
@@ -1913,6 +1931,16 @@ mod tests {
     }
 
     #[test]
+    fn a_handle_review_line_is_its_own_setting() {
+        let s = Settings {
+            handle_review_prompt: Some("/resolve {pr}".to_string()),
+            ..Settings::of(&Config::parse(r#"{"main_checkout":"/tmp/x"}"#).expect("parse"))
+        };
+        assert_eq!(s.handle_review_line(7).as_deref(), Some("/resolve 7"));
+        assert_eq!(s.review_line(7), None, "the review keeps the daemon's own");
+    }
+
+    #[test]
     fn writing_settings_touches_only_its_keys_and_round_trips() {
         // A slim config must stay slim: merging settings sets the editable keys
         // and leaves everything else (here, just main_checkout) alone.
@@ -1931,6 +1959,7 @@ mod tests {
             default_agent: None,
             story_link: None,
             review_prompt: None,
+            handle_review_prompt: None,
         };
         let out = s
             .merge_into(r#"{"main_checkout":"/tmp/x","port":8080}"#)
@@ -2018,6 +2047,7 @@ mod tests {
             default_agent: None,
             story_link: None,
             review_prompt: None,
+            handle_review_prompt: None,
         };
         assert!(
             !base.queue_differs(&base),

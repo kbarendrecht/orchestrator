@@ -403,6 +403,7 @@ async function loadConfigInto(force = false) {
   const filter = rules.filter || {};
   ctl('setrvsource').value = cfg.reviews_source || 'default';
   ctl('setrvprompt').value = cfg.review_prompt || '';
+  ctl('sethrprompt').value = cfg.handle_review_prompt || '';
   ctl('setrvplaceme').value = rules.asked_of_me || 'above';
   ctl('setrvplaceteam').value = rules.asked_of_team || 'above';
   ctl('setrvany').value = (filter.labels_any || []).join(', ');
@@ -594,8 +595,9 @@ function draftBody() {
     upstream_remote: ctl('setupremote').value.trim(),
     reviews_command: argvOf('setreviews'),
     reviews_source: ctl('setrvsource').value,
-    // Blank is unset, and the daemon types its own review skill.
+    // Blank is unset, and the daemon types its own skills.
     review_prompt: ctl('setrvprompt').value.trim() || null,
+    handle_review_prompt: ctl('sethrprompt').value.trim() || null,
     /* **Sent whichever source is selected.** The daemon ignores them unless the
        source is `custom`, and keeping them means picking `command` for an
        afternoon does not cost you the labels you had worked out. */
