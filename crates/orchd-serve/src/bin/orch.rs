@@ -18,6 +18,11 @@
 // that no log ever sees.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+// Beside this file rather than in `src/bin/`, where Cargo would take it for a
+// binary of its own.
+#[path = "orch/capture.rs"]
+mod capture;
+
 use serde_json::{json, Value};
 use std::process::ExitCode;
 
@@ -55,6 +60,11 @@ orch — talk to the orchestrator you are running inside
   orch grill finish [--plan <path>]
       Ask the human questions in rounds, on the app's Grill tab. Answers come
       back through `orch wait`. Refused unless the checkout turned it on.
+
+  orch preview capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
+  orch preview open <file>
+      Save a real screen of the project to edit, checked against the live page;
+      then show a page on the app's Preview tab. Needs Chrome for the capture.
 
   orch wait
       Block until the human sends what they staged for you, and print it.
@@ -282,6 +292,35 @@ What `orch wait` returns for a grill:
     why not both?   next patch's "replies"; the question stays open.
 "#;
 
+const HELP_PREVIEW: &str = "\
+orch preview capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
+orch preview open <file>
+
+capture  Save the page at <url> as it renders: the DOM after its scripts ran,
+         with the scripts removed and every stylesheet, font and image it links
+         saved under <dir>/assets/. Then screenshot the live page and the copy and
+         compare them. Exits non-zero, naming what could not be fetched, when they
+         differ by more than half a percent of the pixels. Edit the copy only once
+         the check passes: it is the project's own markup and classes, so an edit
+         that reuses them is styled like the project.
+
+         <url> defaults to the checkout's `preview_url`. With neither, ask the human
+         for the address of their running dev server.
+
+  --out <dir>      Where to write it. Default: .plan/preview/<page>/ in this
+                   worktree. The screenshots of the check go to <dir>/.check/.
+  --width <px>     The window to render in. Default 1280.
+  --height <px>    Default 900.
+
+open     Show <file> on the app's Preview tab, where the human comments on it.
+         The comments come back through `orch wait`. <file> is an .html file in
+         this worktree.
+
+Chrome: `ORCH_CHROME` names the binary when it is not on PATH as google-chrome or
+chromium; `ORCH_CHROME_FLAGS` adds flags, such as --no-sandbox in a container.
+Refused unless the checkout has `grill_preview` turned on.
+";
+
 const HELP_WAIT: &str = "\
 orch wait
 
@@ -395,6 +434,7 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "ask" => HELP_ASK,
         "wait" => HELP_WAIT,
         "grill" => HELP_GRILL,
+        "preview" => HELP_PREVIEW,
         "tell" => HELP_TELL,
         "run" => HELP_RUN,
         "outside" => HELP_OUTSIDE,
@@ -455,6 +495,11 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
         ],
         "tell" => &[("--text", Arity::Value)],
         "wait" => &[],
+        "preview" => &[
+            ("--out", Arity::Value),
+            ("--width", Arity::Value),
+            ("--height", Arity::Value),
+        ],
         "grill" => &[
             ("--title", Arity::Value),
             ("--file", Arity::Value),
@@ -497,6 +542,7 @@ fn words_wanted(cmd: &str) -> (usize, &'static str) {
         "guard" => (1, "the only guard is `orch guard push`"),
         "hook" => (1, "hook needs the route it posts to"),
         "grill" => (1, "grill needs new, patch or finish"),
+        "preview" => (1, "preview needs capture or open"),
         _ => (0, ""),
     }
 }
@@ -584,9 +630,14 @@ fn parse(cmd: &str, args: &[String]) -> Result<Parsed, String> {
     if out.words.len() < wanted {
         return Err(missing.to_string());
     }
-    // `orch pr` alone is the only command whose word is optional: no id is the
-    // calling session.
-    let wanted = if cmd == "pr" { 1 } else { wanted };
+    // `orch pr` takes one optional word: no id is the calling session. `orch
+    // preview` takes a second after its verb: `capture`'s URL, which is optional,
+    // or `open`'s file.
+    let wanted = match cmd {
+        "pr" => 1,
+        "preview" => 2,
+        _ => wanted,
+    };
     if out.words.len() > wanted {
         return Err(format!(
             "`orch {cmd}` does not take `{}`",
@@ -790,6 +841,116 @@ fn await_answer(base: &str, me: &str, token: &str, ask: &str) -> Result<(String,
                 .to_string(),
         ));
     }
+}
+
+/// `orch preview capture`: the page as it renders, saved and checked.
+fn preview_capture(a: &Parsed, base: &str, token: &str) -> Result<String, Failure> {
+    let url = match a.words.get(1) {
+        Some(u) => u.clone(),
+        None => {
+            let snap = reply(&http("GET", &format!("{base}/api/state"), token, None)?)?;
+            snap.get("preview_url")
+                .and_then(Value::as_str)
+                .filter(|u| !u.is_empty())
+                .map(str::to_string)
+                .ok_or(
+                    "no address to capture: pass the URL of the running dev server, or ask the \
+                     human for it (the checkout's `preview_url` is unset)",
+                )?
+        }
+    };
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err(format!("{url} is not an http address").into());
+    }
+    let px = |flag: &str, def: u32| -> Result<u32, Failure> {
+        a.value(flag)
+            .map(|v| {
+                v.parse::<u32>()
+                    .ok()
+                    .filter(|n| (200..=4000).contains(n))
+                    .ok_or(format!("{flag} {v}: a number of pixels, 200 to 4000"))
+            })
+            .transpose()
+            .map(|v| v.unwrap_or(def))
+            .map_err(Failure::of)
+    };
+    let (width, height) = (px("--width", 1280)?, px("--height", 900)?);
+    let page = url
+        .split("://")
+        .nth(1)
+        .and_then(|r| r.split_once('/'))
+        .map(|(_, p)| p.split(['?', '#']).next().unwrap_or(""))
+        .unwrap_or("")
+        .trim_matches('/')
+        .replace('/', "-");
+    let out = std::path::PathBuf::from(a.value("--out").map(str::to_string).unwrap_or_else(|| {
+        format!(
+            ".plan/preview/{}",
+            if page.is_empty() {
+                "home"
+            } else {
+                page.as_str()
+            }
+        )
+    }));
+
+    let chrome = capture::chrome()?;
+    let dom = capture::dump_dom(&chrome, &url, width, height)?;
+    let (html, report) = capture::localize(&dom, &url, &out, &capture::Curl)?;
+    let index = out.join("index.html");
+    std::fs::write(&index, html).map_err(|e| format!("writing {}: {e}", index.display()))?;
+
+    let check = out.join(".check");
+    std::fs::create_dir_all(&check).map_err(|e| format!("creating {}: {e}", check.display()))?;
+    let (live, copy) = (check.join("live.png"), check.join("capture.png"));
+    let _ = std::fs::remove_file(&live);
+    let _ = std::fs::remove_file(&copy);
+    let abs = std::fs::canonicalize(&index).map_err(|e| format!("{}: {e}", index.display()))?;
+    capture::screenshot(&chrome, &url, &live, width, height)?;
+    capture::screenshot(
+        &chrome,
+        &format!("file://{}", abs.display()),
+        &copy,
+        width,
+        height,
+    )?;
+    let diff = capture::differ(&live, &copy)?;
+    let off = diff.share;
+    let place = diff
+        .bounds
+        .map(|(x, y, w, h)| format!(", all inside {w}×{h} px at x {x}, y {y} of {width}×{height}"))
+        .unwrap_or_default();
+
+    let mut said = format!(
+        "captured {url} into {}\n  {} stylesheet{}, {} font{} and image{}",
+        index.display(),
+        report.stylesheets,
+        if report.stylesheets == 1 { "" } else { "s" },
+        report.other,
+        if report.other == 1 { "" } else { "s" },
+        if report.other == 1 { "" } else { "s" },
+    );
+    for (u, why) in &report.missing {
+        said.push_str(&format!("\n  missing: {u} ({why})"));
+    }
+    let pct = off * 100.0;
+    if off > capture::TOLERANCE {
+        return Err(format!(
+            "{said}\ncheck failed: {pct:.2}% of the pixels differ from the live page{place} (compare {} and {}). \
+             Fix what is missing before you edit the capture — unless that box is only dev-server chrome the \
+             live page draws on top, such as an error badge, which the capture is right to leave out.",
+            live.display(),
+            copy.display()
+        )
+        .into());
+    }
+    said.push_str(&format!(
+        "\ncheck: {pct:.2}% of the pixels differ{place}, so the capture matches the live page. \
+         Edit {}, then `orch preview open {}`.",
+        index.display(),
+        index.display()
+    ));
+    Ok(said)
 }
 
 /// What `orch wait` prints when something was sent: one block per item, oldest
@@ -1547,6 +1708,27 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 }
             ))
         }
+        "preview" => match a.words[0].as_str() {
+            "capture" => preview_capture(a, &base, &token),
+            "open" => {
+                let file = a
+                    .words
+                    .get(1)
+                    .ok_or("preview open needs the .html file to show")?;
+                let out = http(
+                    "POST",
+                    &format!("{base}/api/session/{me}/preview-open"),
+                    &token,
+                    Some(&json!({ "path": file }).to_string()),
+                )?;
+                let v = reply(&out)?;
+                Ok(format!(
+                    "the Preview tab shows {}. Comments come back through `orch wait`.",
+                    v.get("preview").and_then(Value::as_str).unwrap_or(file)
+                ))
+            }
+            other => Err(format!("preview {other}: use capture or open").into()),
+        },
         "wait" => loop {
             // Polls, each held by the daemon until something is sent or its own
             // deadline. Whether to poll again inside this call or hand it back is
@@ -1636,6 +1818,7 @@ mod tests {
         // `ask` sends a question nobody meant to ask.
         for cmd in [
             "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait", "grill",
+            "preview",
         ] {
             assert!(
                 parse(cmd, &argv(&["--nonsense"])).is_err(),
@@ -1728,11 +1911,32 @@ mod tests {
         );
     }
 
+    /// `preview` is a verb and one more word, which no other command shape had.
+    #[test]
+    fn preview_takes_its_verb_and_one_word_more() {
+        assert!(parse("preview", &argv(&[])).is_err(), "no verb");
+        assert_eq!(
+            parse("preview", &argv(&["capture"])).unwrap().words,
+            ["capture"]
+        );
+        let p = parse(
+            "preview",
+            &argv(&["capture", "http://x:1/a", "--width", "800"]),
+        )
+        .unwrap();
+        assert_eq!(p.words, ["capture", "http://x:1/a"]);
+        assert_eq!(p.value("--width"), Some("800"));
+        assert!(
+            parse("preview", &argv(&["open", "a.html", "b.html"])).is_err(),
+            "one page at a time"
+        );
+    }
+
     #[test]
     fn every_command_documents_its_own_flags() {
         for cmd in [
             "new", "kill", "rename", "teardown", "ls", "ask", "run", "outside", "guard", "wait",
-            "grill",
+            "grill", "preview",
         ] {
             let h = help_for(cmd).unwrap_or_else(|| panic!("{cmd} has no help"));
             let flags = spec(cmd).unwrap_or_else(|| panic!("{cmd} has no flag spec"));

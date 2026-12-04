@@ -147,6 +147,7 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   fix_pr.rs       automation state, the fix-pr guard table, a run's verdict
   grill.rs        a session's grill: rounds of questions the agent writes and the
                   page answers through the queue (behind grill_preview)
+  shown.rs        the page a session shows on its Preview tab (orch preview open)
   update.rs       both upgrade bars: is the agent behind, and what this
                   install's own upgrade command is, so the app can run it
   health.rs       a managed process's output → health

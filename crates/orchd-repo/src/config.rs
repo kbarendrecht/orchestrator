@@ -153,6 +153,14 @@ pub struct Config {
     /// merges around it and never turns it off.
     #[serde(default)]
     pub grill_preview: bool,
+    /// Where the project's dev server runs, `http://localhost:5173`: the page
+    /// `orch preview capture` saves when it is given no address.
+    ///
+    /// No default, and that is the point. Which port, which path and whether a dev
+    /// server exists at all is this repo's business, and a guess would capture
+    /// somebody else's page; unset, the preview skill asks the human once.
+    #[serde(default)]
+    pub preview_url: Option<String>,
     /// Whether the push guard refuses a push to the base branch (the one
     /// `upstream_ref` names), in the agent's Bash hook and in the daemon's own push.
     ///

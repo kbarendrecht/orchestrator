@@ -476,6 +476,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
         let known: std::collections::HashSet<_> = records.iter().map(|r| r.id).collect();
         orchd::queue::prune(&known);
         orchd::grill::prune(&known);
+        orchd::shown::prune(&known);
     }
     /* **"Start empty" is written down before `ready`, not left to the first
     persist.** It is an answer for this one start, and the host's one automatic
@@ -819,6 +820,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/grill-new", post(api::grill_new))
         .route("/api/session/:id/grill-patch", post(api::grill_patch))
         .route("/api/session/:id/grill-finish", post(api::grill_finish))
+        .route("/api/session/:id/preview-open", post(api::preview_open))
         .route("/api/session/:id/delete", post(api::delete_session))
         .route("/api/worktree", post(api::new_worktree))
         .route("/api/workspace/:id/shell", post(api::new_shell))

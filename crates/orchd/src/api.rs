@@ -155,7 +155,7 @@ pub fn origin_ok(
 /// A list rather than a growing chain of `ends_with`, because it has been
 /// outgrown once already — see the note in [`guard`].
 fn is_ask_route(path: &str) -> bool {
-    const ASK_ROUTES: [&str; 14] = [
+    const ASK_ROUTES: [&str; 15] = [
         "/ask",
         "/wait",
         // The worktree grant, asked by the agent and read by the push guard —
@@ -188,6 +188,8 @@ fn is_ask_route(path: &str) -> bool {
         "/grill-new",
         "/grill-patch",
         "/grill-finish",
+        // `orch preview open`. The page's own reads go through `preview.rs`.
+        "/preview-open",
     ];
     path.starts_with("/api/session/") && ASK_ROUTES.iter().any(|s| path.ends_with(s))
 }
@@ -1135,7 +1137,7 @@ pub async fn queue_get(
     if !inner.sessions.contains_key(&id) {
         return Err(crate::state::no_such_session(id).into());
     }
-    let waiting = inner.queue_waiting.get(&id).is_some_and(|n| *n > 0);
+    let waiting = app.waiting_on_queue(id);
     let queue = inner.queues.get(&id).cloned().unwrap_or_default();
     Ok(Json(json!({
         "items": queue.items,
@@ -1239,7 +1241,8 @@ pub async fn queue_send(
 ///
 /// A `Drop` rather than a line after the loop, because axum drops the handler's
 /// future when the client disconnects and no line after an `.await` runs then. The
-/// drop cannot take the async lock itself, so it hands the decrement to a task.
+/// count is a plain mutex for that reason (`AppState::queue_waiting`): the drop
+/// changes it itself, and only the snapshot that follows is handed to a task.
 struct Waiting {
     app: Arc<AppState>,
     id: Uuid,
@@ -1247,30 +1250,47 @@ struct Waiting {
 
 impl Waiting {
     async fn begin(app: &Arc<AppState>, id: Uuid) -> Self {
-        *app.inner.write().await.queue_waiting.entry(id).or_default() += 1;
-        app.notify().await;
-        Self {
+        *app.queue_waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id)
+            .or_default() += 1;
+        // **The guard exists before the first `.await`.** It was built after the
+        // notify below, so a connection that dropped while that notify ran — a
+        // snapshot and a records write, slow under load — took the future with it
+        // before any guard existed, and the count stayed up for good: a session
+        // reading as waiting until the next restart. The full suite caught it, at
+        // the 100ms the test gives the wait to start.
+        let guard = Self {
             app: app.clone(),
             id,
-        }
+        };
+        app.notify().await;
+        guard
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        let (app, id) = (self.app.clone(), self.id);
-        tokio::spawn(async move {
-            {
-                let mut inner = app.inner.write().await;
-                if let Some(n) = inner.queue_waiting.get_mut(&id) {
-                    *n = n.saturating_sub(1);
-                    if *n == 0 {
-                        inner.queue_waiting.remove(&id);
-                    }
+        {
+            let mut waiting = self
+                .app
+                .queue_waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(n) = waiting.get_mut(&self.id) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    waiting.remove(&self.id);
                 }
             }
-            app.notify().await;
-        });
+        }
+        // The snapshot is a courtesy: the count is already right, and the next
+        // hook repaints the rail if no runtime is there to take this.
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let app = self.app.clone();
+            rt.spawn(async move { app.notify().await });
+        }
     }
 }
 
@@ -1351,7 +1371,7 @@ pub async fn grill_get(
     if !inner.sessions.contains_key(&id) {
         return Err(crate::state::no_such_session(id).into());
     }
-    let waiting = inner.queue_waiting.get(&id).is_some_and(|n| *n > 0);
+    let waiting = app.waiting_on_queue(id);
     let queue = inner.queues.get(&id).cloned().unwrap_or_default();
     Ok(Json(json!({
         "board": inner.grills.get(&id),
@@ -1454,9 +1474,39 @@ pub async fn grill_finish(
     Ok(Json(json!({ "grill": summary })))
 }
 
+#[derive(Deserialize)]
+pub struct PreviewOpenBody {
+    pub path: String,
+}
+
+/// `orch preview open`: put a page from the session's worktree on its Preview tab.
+pub async fn preview_open(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<PreviewOpenBody>,
+) -> ApiResult<serde_json::Value> {
+    ask_token_ok(&app, id, &headers).await?;
+    queue_on(&app)?;
+    let cwd = {
+        let inner = app.inner.read().await;
+        inner
+            .sessions
+            .get(&id)
+            .ok_or_else(|| crate::state::no_such_session(id))?
+            .cwd
+            .clone()
+    };
+    // One stat and a few path checks; a hop off the worker would cost more.
+    let page = crate::shown::check(&cwd, &body.path).map_err(|e| ApiError(anyhow::anyhow!(e)))?;
+    app.inner.write().await.show_page(id, page.clone());
+    app.notify().await;
+    Ok(Json(json!({ "preview": page })))
+}
+
 /// The skills a tab may start. A list rather than any name, so the page cannot be
 /// made to type an arbitrary command into a session.
-const STARTABLE: &[&str] = &["grill"];
+const STARTABLE: &[&str] = &["grill", "preview"];
 
 #[derive(Deserialize)]
 pub struct GrillStartBody {
@@ -1491,10 +1541,7 @@ pub async fn grill_start(
             .sessions
             .get(&id)
             .ok_or_else(|| crate::state::no_such_session(id))?;
-        (
-            s.agent,
-            inner.queue_waiting.get(&id).is_some_and(|n| *n > 0),
-        )
+        (s.agent, app.waiting_on_queue(id))
     };
     let line = agent.skill_line(&body.skill, topic);
     if waiting {
@@ -4883,25 +4930,46 @@ mod tests {
         let (app, dir) = crate::testutil::app_with("queue-drop", r#""grill_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let waiter = tokio::spawn({
-            let app = app.clone();
+            let (app, agent) = (app.clone(), agent.clone());
             async move { queue_inbox(State(app), Path(id), agent).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert_eq!(app.inner.read().await.queue_waiting.get(&id), Some(&1));
+        assert!(app.waiting_on_queue(id), "the open wait was not counted");
         waiter.abort();
         let _ = waiter.await;
-        // The decrement runs in a task the drop spawns, so it is waited for rather
-        // than assumed. Five seconds of 20ms looks: a passing run costs a few of
-        // them, and a loaded machine (the first full run after a build) got past one.
-        for _ in 0..250 {
-            if !app.inner.read().await.queue_waiting.contains_key(&id) {
+        // Synchronous: the drop counts itself out before `waiter.await` returns, so
+        // nothing here waits — wherever in the handler the abort lands.
+        assert!(
+            !app.waiting_on_queue(id),
+            "a dropped wait still reads as waiting"
+        );
+
+        // And an abort inside the notify the wait starts with. The first notify
+        // after a new session writes the records, so holding their lock stops it
+        // there, with the count already up. A guard built after that notify — the
+        // shape this had — never exists to count the wait back out.
+        let held = app.hold_persist().await;
+        let (id2, agent2) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
+        let waiter = tokio::spawn({
+            let app = app.clone();
+            async move { queue_inbox(State(app), Path(id2), agent2).await }
+        });
+        for _ in 0..200 {
+            if app.waiting_on_queue(id2) {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            tokio::task::yield_now().await;
         }
         assert!(
-            !app.inner.read().await.queue_waiting.contains_key(&id),
-            "a dropped wait still reads as waiting"
+            app.waiting_on_queue(id2),
+            "the wait never reached its notify"
+        );
+        waiter.abort();
+        let _ = waiter.await;
+        drop(held);
+        assert!(
+            !app.waiting_on_queue(id2),
+            "an abort inside the first notify left the session waiting"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5721,6 +5789,7 @@ mod tests {
             "/api/session/<id>/grill-new",
             "/api/session/<id>/grill-patch",
             "/api/session/<id>/grill-finish",
+            "/api/session/<id>/preview-open",
         ] {
             assert!(is_ask_route(p), "{p} must not need the app token");
         }

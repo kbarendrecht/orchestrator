@@ -74,8 +74,8 @@ machine also has a Playwright MCP, configured at user level (orchd does not pass
 `run_in_background` instead. `orch wait` must wait inside the binary, never as a
 `sleep` in the command line.
 
-Not measured yet: a capture of a real project's screen. That stays the exit
-condition of phase 3.
+A capture of a real project's screen was left to phase 3, and measured there on
+two stacks.
 
 ### 1. The queue and `orch wait` — built 2026-12-04
 
@@ -127,7 +127,28 @@ closed round); an e2e flow with the fake agent from start to finish; a page-chec
 that an unstarted tab shows "+" and the Send count matches what is staged. Done
 when that flow passes and a real session completes three rounds from a phone.
 
-### 3. Preview: the skill and the capture
+### 3. Preview: the skill and the capture — built 2026-12-04
+
+**The capture moved into `orch` after all, and the reason is the rule this repo
+keeps.** Done by hand in the skill it is five fiddly steps — fetch every linked
+file, rewrite their URLs, strip the scripts, screenshot twice, compare — and an
+agent that skips one gets a page that looks almost right. `orch preview capture`
+is those steps as a tool. It does not break the constraint above: that was about
+the *daemon's* defaults, and `orch` runs in the agent's environment, where it finds
+Chrome or says it cannot.
+
+**Measured on two stacks.** The official Vite + React template, both `vite` (CSS
+injected as `<style>`) and a production build (a hashed `<link>` with
+`crossorigin`, `modulepreload` hints): 0.13% and 0.04% of the pixels differ, all in
+the box of the spinning logo. A real Next.js app: 1.00%, all in the 167×73 box of
+the dev server's error badge, which the capture is right to leave out. Two things
+the measuring found and fixed: a `crossorigin` link opened from `file://` is a
+refused CORS request, so the build's capture rendered unstyled at first (2.14% —
+the check caught it), and a share of pixels cannot tell that case from the badge,
+so the check reports the box the differences fall in and the skill says how to
+read it. An Angular app was the plan's second stack; the one on hand was a library
+with nothing to serve, so Next.js stood in.
+
 
 - A new skills/preview/SKILL.md. Capture the screen with headless Chrome
   (`--dump-dom` for the DOM after scripts, `--screenshot` for the check), and fetch

@@ -275,6 +275,15 @@ pub struct AppState {
     /// an agent. Every open `orch wait` wakes and looks at its own queue, the same
     /// shape as [`Self::answered`].
     pub queue_sent: Arc<Notify>,
+    /// How many `orch wait` calls each session has open right now. Memory only: a
+    /// wait is a live connection, and a restart has ended every one.
+    ///
+    /// **A plain mutex, outside `inner`, so a dropped wait can count itself out
+    /// synchronously.** It lived in `inner`, and the guard's `Drop` spawned a task
+    /// to take the async lock: in the full suite that decrement sometimes never ran,
+    /// and a session read as waiting forever. A drop cannot await, so the counter
+    /// it changes must not need to.
+    pub queue_waiting: std::sync::Mutex<HashMap<SessionId, u32>>,
     /// Pulsed by the refresh button to make the review poller fetch now rather
     /// than wait out the rest of its period.
     pub review_refresh: Arc<Notify>,
@@ -481,12 +490,12 @@ pub struct Inner {
     /// [`Inner::with_queue`], which writes the session's file. A session with
     /// nothing queued has no entry.
     pub queues: Durable<HashMap<SessionId, crate::queue::Queue>>,
-    /// How many `orch wait` calls each session has open right now. Memory only: a
-    /// wait is a live connection, and a restart has ended every one.
-    pub queue_waiting: HashMap<SessionId, u32>,
     /// Each session's grill ([`crate::grill`]), keyed like [`Self::queues`] and for
     /// the same reason. Changed only through [`Inner::with_grill`].
     pub grills: Durable<HashMap<SessionId, crate::grill::Board>>,
+    /// The page each session shows on its Preview tab ([`crate::shown`]), relative
+    /// to its directory. Changed only through [`Inner::show_page`].
+    pub shown: Durable<HashMap<SessionId, String>>,
     /// Conversations in this checkout's directories that the daemon did not start.
     /// See [`crate::store::ExternalConversation`].
     ///
@@ -1414,6 +1423,15 @@ impl Inner {
         out
     }
 
+    /// Set the page a session shows, and write it. A failed write is logged, as in
+    /// [`Self::with_queue`].
+    pub fn show_page(&mut self, id: SessionId, page: String) {
+        if let Err(e) = crate::shown::save(id, &page) {
+            tracing::error!("could not persist the shown page of {id}: {e:#}");
+        }
+        self.shown.0.insert(id, page);
+    }
+
     /// The spare pool's ids, and the write that keeps `spare.json` agreeing with
     /// them. A pool that failed to persist costs one abandoned tree after the next
     /// restart, never a session.
@@ -1474,6 +1492,22 @@ impl<T> std::ops::Deref for Durable<T> {
 }
 
 impl AppState {
+    /// Hold the records' write lock, so a test can make the next `notify` stop
+    /// inside its persist and land an abort there.
+    #[cfg(test)]
+    pub(crate) async fn hold_persist(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.persist_writing.lock().await
+    }
+
+    /// Whether the session has an `orch wait` open now.
+    pub fn waiting_on_queue(&self, id: SessionId) -> bool {
+        self.queue_waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&id)
+            .is_some_and(|n| *n > 0)
+    }
+
     /// The settings as last saved. A copy, so the lock is never held past the
     /// line that reads it.
     /// The story link a ref opens through: the one set in Settings, else the one
@@ -1698,8 +1732,8 @@ impl AppState {
                 foreign_heads: HashMap::new(),
                 spare: Default::default(),
                 queues: Default::default(),
-                queue_waiting: HashMap::new(),
                 grills: Default::default(),
+                shown: Default::default(),
                 viewer: None,
                 pr_error: None,
                 agent_error: None,
@@ -1741,6 +1775,7 @@ impl AppState {
             chrome,
             answered: Arc::new(Notify::new()),
             queue_sent: Arc::new(Notify::new()),
+            queue_waiting: std::sync::Mutex::new(HashMap::new()),
             review_refresh: Arc::new(Notify::new()),
             pr_refresh: Arc::new(Notify::new()),
         })
@@ -2152,6 +2187,7 @@ impl AppState {
         let known: HashSet<SessionId> = inner.sessions.keys().copied().collect();
         inner.queues = Durable::new(crate::queue::load_all(&known));
         inner.grills = Durable::new(crate::grill::load_all(&known));
+        inner.shown = Durable::new(crate::shown::load_all(&known));
         self.restored
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
@@ -2196,7 +2232,7 @@ impl AppState {
             .values()
             .map(|s| {
                 let queue = self.cfg.grill_preview.then(|| {
-                    let waiting = inner.queue_waiting.get(&s.id).is_some_and(|n| *n > 0);
+                    let waiting = self.waiting_on_queue(s.id);
                     inner
                         .queues
                         .get(&s.id)
@@ -2211,7 +2247,12 @@ impl AppState {
                     .grill_preview
                     .then(|| inner.grills.get(&s.id).map(|b| b.summary()))
                     .flatten();
-                SessionView::of(s, now, queue, grill)
+                let preview = self
+                    .cfg
+                    .grill_preview
+                    .then(|| inner.shown.get(&s.id).cloned())
+                    .flatten();
+                SessionView::of(s, now, queue, grill, preview)
             })
             .collect();
         // BuildFailing → YourTurn (longest wait first) → Working → Automation →
@@ -2464,6 +2505,11 @@ impl AppState {
         Snapshot {
             tracker_server: self.cfg.tracker.as_ref().map(|t| t.mcp_server.clone()),
             grill_preview: self.cfg.grill_preview,
+            preview_url: self
+                .cfg
+                .grill_preview
+                .then(|| self.cfg.preview_url.clone())
+                .flatten(),
             story_prefix: self.story_link().map(|s| s.prefix.trim().to_string()),
             spare: inner.spare.ids.clone(),
             workspaces,
@@ -3904,6 +3950,9 @@ pub struct Snapshot {
     /// Whether this checkout has Grill and Preview turned on (`grill_preview` in the
     /// config). The page draws their tabs only when it is set.
     pub grill_preview: bool,
+    /// The checkout's dev server address (`preview_url`), for `orch preview
+    /// capture` to default to. `None` when unset or while `grill_preview` is off.
+    pub preview_url: Option<String>,
     /// The story ref prefix the page underlines, `sc-`, when a usable
     /// `story_link` is set; `None` leaves story refs as plain text. The URL stays
     /// in the daemon, which builds it on the click (`/api/open/ref`).
@@ -4504,6 +4553,9 @@ pub struct SessionView {
     /// The session's grill, in summary: its title, round and how many questions are
     /// open. `None` without one, and always while `grill_preview` is off.
     pub grill: Option<crate::grill::Summary>,
+    /// The page this session shows on its Preview tab, relative to its directory.
+    /// `None` until `orch preview open`, and always while `grill_preview` is off.
+    pub preview: Option<String>,
     /// The conversation this one was cut from. A fork inherits its parent's
     /// title, so without this two rows read the same and neither says why.
     pub forked_from: Option<crate::model::SessionId>,
@@ -4575,6 +4627,7 @@ impl SessionView {
         now: SystemTime,
         queue: Option<crate::queue::Counts>,
         grill: Option<crate::grill::Summary>,
+        preview: Option<String>,
     ) -> Self {
         let waiting_ms = s.state.waiting_since().map(|since| {
             now.duration_since(since)
@@ -4610,6 +4663,7 @@ impl SessionView {
             interaction: s.interaction.clone(),
             queue,
             grill,
+            preview,
             forked_from: s.forked_from,
             pr: s.pr,
             prs: s.prs.clone(),

@@ -586,6 +586,11 @@ queue: QueueCounts | null,
  */
 grill: GrillSummary | null, 
 /**
+ * The page this session shows on its Preview tab, relative to its directory.
+ * `None` until `orch preview open`, and always while `grill_preview` is off.
+ */
+preview: string | null, 
+/**
  * The conversation this one was cut from. A fork inherits its parent's
  * title, so without this two rows read the same and neither says why.
  */
@@ -685,6 +690,11 @@ tracker_server: string | null,
  * config). The page draws their tabs only when it is set.
  */
 grill_preview: boolean, 
+/**
+ * The checkout's dev server address (`preview_url`), for `orch preview
+ * capture` to default to. `None` when unset or while `grill_preview` is off.
+ */
+preview_url: string | null, 
 /**
  * The story ref prefix the page underlines, `sc-`, when a usable
  * `story_link` is set; `None` leaves story refs as plain text. The URL stays

@@ -45,6 +45,9 @@ serde_json = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "sync", "signal", "process", "io-util"] }
 tracing = { workspace = true }
 uuid = { version = "1", features = ["v4", "serde"] }
+# `orch preview capture` compares two screenshots pixel by pixel. Already in the
+# tree through the desktop crate, so the version follows the one tauri pulls in.
+png = "0.18"
 
 [dev-dependencies]
 orchd = { path = "../orchd", features = ["test-util"] }
