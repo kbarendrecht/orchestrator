@@ -55,6 +55,13 @@
      over the board (menus, tips, toasts). Marks inside text keep 2px, because a
      round highlight on one character reads as a blob. */
   --r:6.5px;--r-lg:10px;
+  /* Depth, three steps by what the thing is rather than ten by who drew it last:
+     a chip or a bar riding over a pane, a menu or popover, a sheet or modal. The
+     faint top edge on the upper two is the light that makes a raised surface read
+     as raised on a near-black board. */
+  --shadow-1:0 4px 14px rgba(0,0,0,.4);
+  --shadow-2:inset 0 1px 0 rgba(255,255,255,.04),0 12px 32px -8px rgba(0,0,0,.6);
+  --shadow-3:inset 0 1px 0 rgba(255,255,255,.04),0 30px 80px -10px rgba(0,0,0,.8);
 
   --attn:#E0A244;        /* needs you — deliberately not green or red */
   --work:#5AA9BE;
@@ -351,7 +358,7 @@ body[data-chrome="custom"] .resizers{display:block}
 .ctx-sep{color:var(--ghost);font-size:var(--t-sm)}
 /* Suggestions under the link input: the project's open PRs that match. */
 .prsug{position:fixed;z-index:95;width:440px;max-width:calc(100vw - 24px);padding:4px;background:var(--raised);
-  border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 12px 32px -8px rgba(0,0,0,.6)}
+  border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-2)}
 .prsug[hidden]{display:none}
 .prsug-row{display:flex;align-items:baseline;gap:8px;padding:5px 8px;border-radius:var(--r);cursor:pointer;min-width:0}
 .prsug-row:hover,.prsug-row.sel{background:var(--bg)}
@@ -502,7 +509,7 @@ button.ctx-btn:hover{color:var(--text)}
   position:fixed;z-index:90;width:300px;max-width:calc(100vw - 12px);padding:6px 0;
   max-height:calc(100vh - 12px);overflow-y:auto;
   background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);
-  box-shadow:0 6px 18px rgba(0,0,0,.45);
+  box-shadow:var(--shadow-2);
 }
 /* Both cards in three bands: the title and its count, one status line, the
    list, and a bar of buttons. Drawn alike so the two marks read as one feature;
@@ -889,7 +896,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
   width:min(var(--cpal-w, 960px), calc(100vw - 32px));height:min(var(--cpal-h, 680px), calc(100vh - 12vh - 24px));
   display:flex;flex-direction:column;overflow:hidden;
   background:var(--surface);border:1px solid var(--line);border-radius:14px;
-  box-shadow:0 30px 80px -10px rgba(0,0,0,.8);
+  box-shadow:var(--shadow-3);
 }
 .cpal-scrim[hidden],.cpal[hidden]{display:none}
 .cpal-head{display:flex;align-items:center;gap:10px;height:50px;padding:0 12px 0 16px;flex:none}
@@ -1065,7 +1072,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 }
 .notebox,.notelist{
   position:fixed;z-index:30;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);
-  box-shadow:0 12px 32px -8px rgba(0,0,0,.6);font-family:var(--sans);
+  box-shadow:var(--shadow-2);font-family:var(--sans);
 }
 .notebox{display:flex;flex-direction:column;border-color:var(--faint-solid)}
 .notebox-ref{font-family:var(--mono);font-size:var(--t-sm);color:var(--faint-solid);padding:8px 12px 0}
@@ -1114,7 +1121,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   /* Lighter than the connbar's lift: that one floats over the whole window and
      has to separate from anything, while this sits in the middle of a pane that
      is empty behind it. A heavy shadow there reads as a dialog. */
-  box-shadow:0 2px 8px #00000040;
+  box-shadow:var(--shadow-1);
 }
 .term-badge.mid{top:50%;left:50%;right:auto;transform:translate(-50%,-50%)}
 .term-badge[hidden]{display:none}
@@ -1145,7 +1152,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   display:flex;align-items:center;gap:9px;
   font-family:var(--sans);font-size:var(--t-md);color:var(--dim);
   border:1px solid var(--line);border-radius:20px;padding:7px 15px;background:var(--raised);
-  box-shadow:0 4px 14px #0006;
+  box-shadow:var(--shadow-1);
 }
 /* The scripts' own output, in the space the pty would have had: top left, the
    whole region, newest at the bottom, the way a terminal reads. It is still a
@@ -1183,7 +1190,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   padding:14px 14px 12px;display:flex;flex-direction:column;gap:10px;
   /* The amber is a faint ring now, not a top rule: the heading already says it in
      amber, and a ring keeps the card one shape. */
-  box-shadow:0 24px 60px -12px rgba(0,0,0,.75),0 0 0 1px rgba(224,162,68,.18);
+  box-shadow:var(--shadow-3),0 0 0 1px rgba(224,162,68,.18);
   max-height:calc(100% - var(--oq-clear) - 12px);overflow:auto;
   animation:oqrise .32s cubic-bezier(.2,.8,.2,1) both;
 }
@@ -1373,7 +1380,7 @@ button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .pv-wrap{position:relative;min-width:0;min-height:0;background:#fff}
 .pv-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
 .pv-popslot{position:absolute;inset:0;pointer-events:none}
-.pv-pop{position:absolute;pointer-events:auto;width:340px;max-width:calc(100% - 16px);background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 18px 44px -10px rgba(0,0,0,.8)}
+.pv-pop{position:absolute;pointer-events:auto;width:340px;max-width:calc(100% - 16px);background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:var(--shadow-2)}
 .pv-target{font-family:var(--sans);font-size:var(--t-sm);color:var(--faint-solid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv-row{display:flex;align-items:center;gap:10px}
 .pv-row .head-btn{white-space:nowrap}
@@ -1591,7 +1598,7 @@ body:not(.ready) #termempty .empty-k{display:none}
   display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:20px;
   background:var(--raised);border:1px solid var(--line);
   font-family:var(--sans);font-size:var(--t-sm);color:var(--dim);
-  box-shadow:0 4px 14px #0006;
+  box-shadow:var(--shadow-1);
 }
 .connbar[hidden]{display:none}
 .connbar .d{width:7px;height:7px;border-radius:50%;background:var(--attn);flex:0 0 auto;
@@ -1996,7 +2003,7 @@ select.settings-in option{color:var(--text);background-color:var(--bg)}
 /* The frame every sheet shares: settings, help and the finder. */
 .settings,.overlay.find{
   background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;
-  box-shadow:0 30px 80px -10px rgba(0,0,0,.8),0 0 0 100vmax rgba(5,5,6,.55);
+  box-shadow:var(--shadow-3),0 0 0 100vmax rgba(5,5,6,.55);
   animation:sheetpop .22s cubic-bezier(.2,.8,.2,1) both;
 }
 @keyframes sheetpop{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
@@ -2055,7 +2062,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .dlgcard{
   min-width:320px;max-width:min(560px,calc(100vw - 48px));
   background:var(--surface);border:1px solid var(--line);border-radius:14px;
-  box-shadow:0 14px 40px rgba(0,0,0,.6);
+  box-shadow:var(--shadow-3);
   padding:16px;display:flex;flex-direction:column;gap:14px;
 }
 /* `pre-wrap`, because every message here was written for `window.confirm` and
@@ -2083,7 +2090,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
   position:fixed;z-index:100;min-width:132px;padding:4px;
   max-height:calc(100vh - 12px);overflow-y:auto;
   background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);
-  box-shadow:0 6px 18px rgba(0,0,0,.45);
+  box-shadow:var(--shadow-2);
 }
 .ctxmenu-item{
   display:block;width:100%;padding:4px 8px;text-align:left;border-radius:var(--r);
@@ -2107,7 +2114,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .pathtip{
   position:fixed;z-index:101;max-width:min(640px,calc(100vw - 8px));padding:4px 8px;
   background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);
-  box-shadow:0 6px 18px rgba(0,0,0,.45);pointer-events:none;white-space:pre-wrap;
+  box-shadow:var(--shadow-2);pointer-events:none;white-space:pre-wrap;
   overflow-wrap:anywhere;font-family:var(--mono);font-size:var(--t-md);color:var(--text);
 }
 
@@ -2158,7 +2165,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
   display:flex;align-items:center;gap:12px;padding:8px 8px 8px 12px;
   border-radius:20px;background:var(--raised);border:1px solid var(--line);
   font-family:var(--sans);font-size:var(--t-sm);z-index:100;
-  box-shadow:0 4px 14px #0006;
+  box-shadow:var(--shadow-1);
 }
 .updatebar[hidden]{display:none}
 .updatebar-link{color:var(--work);text-decoration:none}
@@ -2718,7 +2725,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
   width:100%;max-width:720px;max-height:100%;overflow-y:auto;padding:36px 40px 30px;
   display:flex;flex-direction:column;gap:20px;
   background:var(--surface);border:1px solid var(--line);border-radius:14px;
-  box-shadow:0 30px 80px -10px rgba(0,0,0,.8);animation:sheetpop .22s cubic-bezier(.2,.8,.2,1) both;
+  box-shadow:var(--shadow-3);animation:sheetpop .22s cubic-bezier(.2,.8,.2,1) both;
 }
 /* A `display` on the class outranks the user agent's `[hidden]{display:none}` —
    same specificity, later rule — so without these the panels paint on top of each
@@ -3136,3 +3143,12 @@ select.opfield,input.opfield{appearance:none}
   background:var(--surface);color:var(--faint-solid);
   font-family:var(--sans);font-size:var(--t-sm);
 }
+
+/* **The one motion a float makes: it unfolds from its top edge, in 120ms.** A clip,
+   not a scale: `openMenu` measures the menu the frame it shows, to flip it off a
+   screen edge, and a transform would hand it a rect 4% short. A clip changes what
+   is painted and nothing that is measured. `backwards`, not `both`: a clip left
+   on after the end would cut off a submenu hanging past the menu's edge. */
+.ctxmenu,.pathtip,.pv-pop{animation:floatin .12s ease-out backwards}
+@keyframes floatin{from{opacity:0;clip-path:inset(0 0 calc(100% - 14px) 0 round var(--r-lg))}to{opacity:1;clip-path:inset(0 round var(--r-lg))}}
+@media (prefers-reduced-motion:reduce){.ctxmenu,.pathtip,.pv-pop{animation:none}}
