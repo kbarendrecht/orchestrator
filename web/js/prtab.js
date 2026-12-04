@@ -65,11 +65,9 @@ export function key(/** @type {KeyboardEvent} */ e) {
   return false;
 }
 
-/** What the tab shows beside its name: the count, red when one of them is. */
-export function badge(/** @type {SessionView} */ s) {
-  const prs = prsOf(s);
-  return { count: prs.length, bad: prs.some((p) => prSeverity(p) === 'bad') };
-}
+/** What the tab shows beside its name: how many, in grey. Which one is red is the
+ *  row's to say, inside the tab. */
+export const count = (/** @type {SessionView} */ s) => prsOf(s).length;
 
 /** The dot the header chip used to wear, so a PR reads the same here as in the rail. */
 const dotOf = (/** @type {string} */ sev) => `dot sdot ${sev === 'bad' ? 'build' : sev || 'pr'}`;

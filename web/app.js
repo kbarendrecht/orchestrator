@@ -793,8 +793,8 @@ function renderContext() {
   const queued = $('ctxqueued');
   const waiting = s?.inbox ?? 0;
   queued.hidden = !waiting;
-  queued.textContent = `${waiting} queued`;
-  queued.title = `${waiting === 1 ? 'A message waits' : `${waiting} messages wait`} for this session's turn to end. `
+  queued.textContent = `${waiting} prompt${waiting === 1 ? '' : 's'} queued`;
+  queued.title = `${waiting === 1 ? 'A prompt waits' : `${waiting} prompts wait`} for this session's turn to end. `
     + 'A turn stopped with Escape never says it ended: click to type them in now.';
   queued.onclick = s ? async () => {
     try {

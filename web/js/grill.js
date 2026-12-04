@@ -242,7 +242,7 @@ export function renderTabs() {
   if (!show || !s) return;
   const on = PrTab.isOpen() ? 'prs' : isOpen() ? 'grill' : Annotate.isOpen() ? 'preview' : 'agent';
   const open = s.grill && !s.grill.finished ? s.grill.open : 0;
-  const prs = PrTab.badge(s);
+  const prs = PrTab.count(s);
   const sig = JSON.stringify([s.id, on, enabled(), !!s.grill, open, grillWaiting(s), !!s.preview, prs]);
   if (strip.dataset.sig === sig) return;
   strip.dataset.sig = sig;
@@ -261,7 +261,7 @@ export function renderTabs() {
       : tab === 'prs' ? 'The pull requests linked to this session · Esc goes back'
       : `The ${tab} · Esc goes back`;
     if (tab === 'grill' && open) b.appendChild(el('span', grillWaiting(s) ? 'ctxn attn' : 'ctxn', String(open)));
-    if (tab === 'prs' && prs.count) b.appendChild(el('span', prs.bad ? 'ctxn bad' : 'ctxn', String(prs.count)));
+    if (tab === 'prs' && prs) b.appendChild(el('span', 'ctxn', String(prs)));
     b.onclick = () => { void choose(s, tab); };
     strip.appendChild(b);
   }

@@ -102,25 +102,27 @@
 
   <div class="top top-c">
     <span class="ctx-name" id="ctxname">no session</span>
-    <span class="forked" id="ctxforked" hidden>fork</span>
-    <span class="forked" id="ctxagent" hidden></span>
-    <!-- Messages for this session that wait for its turn to end: review notes and
-         `orch tell`. A message that waits where nothing shows it reads as lost. -->
-    <button class="forked queued" id="ctxqueued" type="button" hidden></button>
-    <!-- Notes kept for Send: the diff's header holds their button, and it is gone
-         once the diff closes. -->
-    <button class="forked notes" id="ctxnotes" type="button" hidden></button>
     <!-- Where the session is and what that tree has checked out, side by side: the
-         name above says which conversation, these say which checkout of the code. -->
+         name before them says which conversation, these say which checkout of the code. -->
     <span class="ctx-ws ctx-copy" id="ctxws" title="Worktree · click to copy"></span>
     <span class="ctx-branch ctx-copy" id="ctxbranch" title="Branch · click to copy"></span>
-    <!-- The session's tabs, drawn by grill.js: Agent and PRs always, Grill and
-         Preview while the checkout has grill_preview on. The segmented control
-         Changes | Files uses. -->
-    <span class="fnmode ctxtabs" id="ctxtabs" role="tablist" hidden></span>
+    <span class="forked" id="ctxforked" hidden>fork</span>
+    <span class="forked" id="ctxagent" hidden></span>
     <span class="ctx-sep">·</span>
     <span class="ctx-pr" id="ctxstate"></span>
+    <!-- Who and where on the left, what you can do on the right. -->
     <span class="ctx-right">
+      <!-- Prompts for this session that wait for its turn to end: review notes and
+           `orch tell`. Quiet, because waiting is the normal case, but shown: a
+           prompt that waits where nothing shows it reads as lost. -->
+      <button class="ctx-queued" id="ctxqueued" type="button" hidden></button>
+      <!-- Notes kept for Send: the diff's header holds their button, and it is gone
+           once the diff closes. -->
+      <button class="ctx-notes" id="ctxnotes" type="button" hidden></button>
+      <!-- The session's tabs, drawn by grill.js: Agent and PRs always, Grill and
+           Preview while the checkout has grill_preview on. The segmented control
+           Changes | Files uses. -->
+      <span class="fnmode ctxtabs" id="ctxtabs" role="tablist" hidden></span>
       <button class="ctx-close" id="killbtn" title="End this session" aria-label="End this session"><svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </span>
   </div>

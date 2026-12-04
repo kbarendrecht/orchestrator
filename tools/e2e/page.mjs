@@ -4060,7 +4060,7 @@ try {
       const c = document.getElementById('ctxqueued')
       return c && !c.hidden ? c.textContent : null
     }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
-    check(waits?.queued === true && chip === '1 queued', `a message that waits shows as a chip, got ${JSON.stringify({ waits, chip })}`)
+    check(waits?.queued === true && chip === '1 prompt queued', `a message that waits shows as a chip, got ${JSON.stringify({ waits, chip })}`)
     await page.click('#ctxqueued').catch(() => {})
     const sentNow = await page.waitForFunction(() => document.getElementById('ctxqueued')?.hidden, null, { timeout: 5000 })
       .then(() => true).catch(() => false)

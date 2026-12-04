@@ -302,6 +302,13 @@ body[data-chrome="custom"] .resizers{display:block}
 
 /* ---------- context bar ---------- */
 .ctx-name{font-family:var(--mono);font-size:calc(11.5px * var(--fs));color:var(--text);flex:0 0 auto}
+/* The conversation's name leads the bar, in the page's own type: the mono after
+   it is the worktree and branch, which are names from the filesystem. */
+.top-c .ctx-name{font-family:var(--sans);font-size:calc(13px * var(--fs));font-weight:600}
+/* `fork` and the agent are facts about the session, so a chip beside its path. The
+   rail row keeps its own small `.forked` mark. */
+.top-c .forked{font-family:var(--sans);font-size:calc(11px * var(--fs));letter-spacing:0;text-transform:none;
+  color:var(--dim);background:var(--raised);border-color:var(--line);border-radius:99px;padding:0 8px;opacity:1}
 /* The worktree reads before its branch and a step brighter: it is where you are,
    the branch is what that place holds. The branch is the one that gives way first
    when the bar is short, since the rail and the changes pane both name it too. */
@@ -339,7 +346,7 @@ body[data-chrome="custom"] .resizers{display:block}
 .prsug-s.merged{color:var(--merged)}
 .prsug-s.closed{color:var(--bad)}
 .prsug-b{flex:none;max-width:140px;font-family:var(--mono);font-size:calc(10px * var(--fs));color:var(--ghost);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ctx-right{margin-left:auto;display:flex;align-items:center;gap:12px;flex:0 0 auto}
+.ctx-right{margin-left:auto;display:flex;align-items:center;gap:10px;flex:0 0 auto}
 .ctx-btn{font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--faint-solid)}
 /* Every dismiss control, in one place. They were four sizes, two glyphs and
    four hover treatments, so a close button looked like a different kind of thing
@@ -773,10 +780,20 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 /* No author `display` above, and this keeps it that way: one has beaten
    `[hidden]` three times in this file already. */
 .forked[hidden]{display:none}
-/* A state, unlike a fork: in the working colour, and a button that sends. */
-.queued{background:none;color:var(--work);border-color:var(--work);cursor:pointer}
-/* Yours to send, not the agent's state: the text colour, and a button too. */
-.notes{background:none;color:var(--text);border-color:var(--faint-solid);cursor:pointer;opacity:1}
+/* Queued prompts are the normal case of a busy agent, so faint text rather than
+   a chip; still a button, because a turn stopped with Escape never sends them. */
+.ctx-queued{display:inline-flex;align-items:center;gap:5px;padding:0 4px;font-size:calc(11px * var(--fs));color:var(--faint-solid)}
+.ctx-queued::before{content:'';width:5px;height:5px;border-radius:50%;background:currentColor}
+.ctx-queued:hover{color:var(--text)}
+/* Kept notes are yours to send, so a real button. */
+.ctx-notes{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;font-size:calc(11.5px * var(--fs));
+  color:var(--dim);background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
+.ctx-notes::before{content:'';width:1.05em;height:1.05em;background:currentColor;
+  --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M3 2.5h10v8l-3 3H3z'/%3E%3Cpath d='M10 13.5v-3h3'/%3E%3C/svg%3E");
+  -webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
+.ctx-notes:hover{color:var(--text);border-color:var(--faint-solid)}
+/* Both set a `display`, which beats the attribute's own. */
+.ctx-queued[hidden],.ctx-notes[hidden]{display:none}
 
 /* Past conversations collapse: the rail is for what still needs you. */
 /* **It rides the add row now, hard right.** It was a full-width row of its own
@@ -1231,13 +1248,11 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
    uses, so the bar learns no new shape. A tab whose skill has not started shows a
    plus, and its first click starts it. The count is amber only while the agent
    waits on it, which is what amber means everywhere else here. */
-.top-c .ctxtabs{margin-left:6px}
 .ctxtab{display:inline-flex;align-items:center;gap:5px}
 .ctxtab.off{color:var(--ghost)}
 .ctxtab.off::before{content:'+';font-family:var(--mono)}
 .ctxn{font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--faint-solid)}
 .ctxn.attn{color:var(--attn)}
-.ctxn.bad{color:var(--bad)}
 /* Over the terminal, inside `#termwrap`, so xterm keeps its size underneath. */
 .grillpane{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;background:var(--term-ground,var(--ground,var(--bg)))}
 .grillpane[hidden]{display:none}
