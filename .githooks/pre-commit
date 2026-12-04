@@ -196,6 +196,7 @@ if [ "$web" = 1 ]; then
   # `confirm`/`prompt`/`alert`. `tools/eslint.config.mjs` has the account.
   npx --prefix tools eslint --config tools/eslint.config.mjs web
   node tools/check-ids.mjs >/dev/null || { node tools/check-ids.mjs; exit 1; }
+  node tools/check-type-scale.mjs || exit 1
 fi
 
 # A module that is not served is a 404 only the running app shows, and adding a

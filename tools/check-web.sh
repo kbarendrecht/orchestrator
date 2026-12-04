@@ -22,6 +22,7 @@ npx --prefix tools depcruise --config tools/.dependency-cruiser.cjs web/app.js
 npx --prefix tools eslint --config tools/eslint.config.mjs web
 node tools/check-palette.mjs
 node tools/check-dead-css.mjs
+node tools/check-type-scale.mjs
 node tools/check-drop-lists.mjs
 node tools/check-module-routes.mjs
 node tools/check-ids.mjs
