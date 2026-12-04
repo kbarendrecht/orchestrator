@@ -201,14 +201,13 @@ a{cursor:pointer}
 }
 .top{
   display:flex;align-items:center;gap:12px;padding:0 16px;flex-wrap:nowrap;
-  border-bottom:1px solid var(--line);min-width:0;
+  border-bottom:1px solid var(--line-soft);min-width:0;
 }
-/* The centre segment is ground, the two outer ones are panel — each sits directly
-   above the pane it describes, and now wears that pane's fill as well as its
-   width. */
-.top-c{background:var(--ground,var(--bg))}
-.top-l{border-right:1px solid var(--line);background:var(--panel-ground,var(--surface))}
-.top-r{border-left:1px solid var(--line);background:var(--panel-ground,var(--surface))}
+/* **One titlebar, not three segments.** All three wear the panel's fill and share
+   one soft line, with no seams between them: a seam per pane, carried up into the
+   bar, reads as a tiling terminal. Each segment still sits
+   directly above the pane it describes, through the grid's columns. */
+.top{background:var(--panel-ground,var(--surface))}
 .rail,.center,.files{min-height:0}
 
 /* ---------- native window chrome ---------- */
@@ -406,7 +405,7 @@ button.ctx-btn:hover{color:var(--text)}
 .gear + .helpbtn{margin-left:-6px}
 
 /* ---------- rail ---------- */
-.rail{border-right:1px solid var(--line);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
+.rail{border-right:1px solid var(--line-soft);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
 .rail-scroll{flex:1;overflow-y:auto;min-height:0}
 .ws{border-bottom:1px solid var(--line-soft)}
 /* **The one place a second layer is deliberate.** A sticky head has to mask the
@@ -1013,7 +1012,7 @@ body.agentsplit-open{--split:var(--split-h)}
 body.agentsplit :is(#overlay, #fvoverlay){bottom:var(--split)}
 body.agentsplit .termwrap{
   position:fixed;z-index:21;left:var(--rail);right:var(--files);bottom:0;
-  height:var(--split);padding:0;overflow:hidden;border-top:1px solid var(--line);
+  height:var(--split);padding:0;overflow:hidden;border-top:1px solid var(--line-soft);
 }
 /* Dressed as the processes bar: the same ground, padding and word on the left,
    so the two bottom bars read as one kind of thing. */
@@ -1379,7 +1378,7 @@ button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .pv-sent{font-family:var(--mono);font-size:calc(10px * var(--fs));color:var(--work)}
 
 /* ---------- process drawer ---------- */
-.drawer{border-top:1px solid var(--line);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;height:var(--drawer);flex:0 0 auto;position:relative}
+.drawer{border-top:1px solid var(--line-soft);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;height:var(--drawer);flex:0 0 auto;position:relative}
 /* `empty` is the no-process bar; `collapsed` is the same shape chosen on purpose,
    with processes still running behind the header. Both drop to just the head. */
 .drawer.empty,.drawer.collapsed{height:auto}
@@ -1495,7 +1494,7 @@ kbd{
 .drawer-body .termhost{inset:6px 10px}
 
 /* ---------- files ---------- */
-.files{border-left:1px solid var(--line);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
+.files{border-left:1px solid var(--line-soft);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
 #filepanes{flex:1;min-height:0;overflow-y:auto}
 /* The file tree (`tree.js`): flat rows inset from the edge, an outline glyph
    for folder and file, names in the interface font and a dot for a change. */
@@ -2211,7 +2210,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .overlay.on{display:flex}
 .ov-head{
   display:flex;align-items:center;gap:12px;height:46px;padding:0 16px;
-  border-bottom:1px solid var(--line);background:var(--surface);flex:0 0 auto;
+  border-bottom:1px solid var(--line-soft);background:var(--surface);flex:0 0 auto;
 }
 .ov-path{font-family:var(--mono);font-size:calc(11.5px * var(--fs));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ov-path span{color:var(--faint-solid)}
