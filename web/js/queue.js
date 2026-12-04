@@ -88,6 +88,10 @@ let showBlockedReviews = false;
    here rather than a second fetch. Remembered per browser, like the pane sizes. */
 const REQUESTED_KEY = 'orch.reviewsRequestedOnly';
 let requestedOnly = false;
+/** The PRs whose review is being started. A start fetches the head and cuts a
+ *  tree before the session exists, seconds with nothing on the rail, so the row
+ *  says so until the daemon answers. */
+const starting = new Set();
 try {
   requestedOnly = localStorage.getItem(REQUESTED_KEY) === '1';
 } catch (e) { /* no storage: the queue opens on every PR */ }
@@ -125,6 +129,24 @@ function reviewReason(/** @type {import('../repo').Review} */ r) {
   if (r.prio === 1) return 'prio';
   if (r.prio === 3) return 'team';
   return '';
+}
+
+/** Start the review of `n`, the row saying so until the session exists. A second
+ *  press while it starts would land on the same review, so it only says that. */
+async function startReview(/** @type {number} */ n) {
+  if (starting.has(n)) return toast(`#${n} is already starting`);
+  starting.add(n);
+  renderReviews();
+  try {
+    const res = /** @type {{ session: string }} */ (await call(`/api/pr/${n}/review`));
+    setPendingSelect(res.session);
+    toast(`reviewing ${n}`);
+  } catch (e) {
+    toast(reason(e), true);
+  } finally {
+    starting.delete(n);
+    renderReviews();
+  }
 }
 
 function renderReviews() {
@@ -176,7 +198,7 @@ function renderReviews() {
   const hasAge = snap.reviews_age_ms != null && !snap.reviews_polling;
   const drawHead = !unchanged(headDrawn, [showReviews, rv,
     snap.reviews_poll ?? 0, !!snap.reviews_polling, hasAge, requestedOnly, band, owner?.name, owner?.colour]);
-  const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly]);
+  const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...starting]]);
   if (!drawHead && !drawList) return;
   if (drawHead) head.replaceChildren();
   if (drawList) list.replaceChildren();
@@ -316,18 +338,21 @@ function renderReviews() {
     // File count stands in for review cost — 37 files is a different
     // commitment from 1 — but an empty column just steals width from the title.
     if (anyFiles) a.appendChild(el('span', 'fc', r.changed_files != null ? String(r.changed_files) : '·'));
-    const why = reviewReason(r);
-    if (why) a.appendChild(el('span', 'why', why));
+    if (starting.has(r.number)) {
+      a.classList.add('starting');
+      const busy = el('span', 'why');
+      busy.append(el('span', 'conn-dot'), 'starting review…');
+      a.appendChild(busy);
+    } else {
+      const why = reviewReason(r);
+      if (why) a.appendChild(el('span', 'why', why));
+    }
     /* `review` starts a pane on a detached tree at the PR's head, with the review
        skill typed, or the repo's own `review_prompt` when it set one. A second
        press lands on the review already running. The number below is what the row
        leaves out, for a branch name, a `gh` command or a reply. */
     a.oncontextmenu = (ev) => openMenu(ev, [
-      ['review', null, () => {
-        call(`/api/pr/${r.number}/review`)
-          .then((/** @type {{ session: string }} */ res) => { setPendingSelect(res.session); toast(`reviewing ${r.number}`); })
-          .catch((e) => toast(reason(e), true));
-      }],
+      ['review', null, () => void startReview(r.number)],
       ['copy PR number', null, () => { void copyText(String(r.number)).then((ok) => { if (ok) toast(`copied ${r.number}`); }); }],
     ]);
     return a;

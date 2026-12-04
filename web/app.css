@@ -2543,6 +2543,8 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .rvrow .fc{font-family:var(--mono);font-size:calc(9px * var(--fs));color:var(--faint-solid);flex:0 0 22px;text-align:right}
 .rvrow .why{font-family:var(--mono);font-size:calc(9px * var(--fs));color:var(--faint-solid);
   flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* A review being started: the pulsing dot, in the working colour, where the reason was. */
+.rvrow.starting .why{display:inline-flex;align-items:center;gap:5px;color:var(--work)}
 
 /* Raised like the overlay buttons, with the colour on the icon alone (see
    `prAction`). Hover lifts the fill, never the border: a light ring read as a
