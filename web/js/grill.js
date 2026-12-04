@@ -20,6 +20,7 @@
 // so and none of this draws.
 
 import * as Annotate from './annotate.js';
+import * as PrTab from './prtab.js';
 import { $, MOD_LABEL, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, grillWaiting, promptBox, reason, snap, toast } from './core.js';
 
 /** @typedef {import('../snapshot').GrillBoard} GrillBoard */
@@ -167,12 +168,21 @@ const START = {
 
 /** A tab's click: the pane when its skill has something to show, else its start box.
  *  The two panes are never up together; the tab pressed is the one on screen. */
-async function choose(/** @type {SessionView} */ s, /** @type {'agent' | 'grill' | 'preview'} */ tab) {
+async function choose(/** @type {SessionView} */ s, /** @type {'agent' | 'grill' | 'preview' | 'prs'} */ tab) {
   if (tab === 'agent') {
     close();
     Annotate.close();
+    PrTab.close();
     return;
   }
+  if (tab === 'prs') {
+    close();
+    Annotate.close();
+    PrTab.open(s.id);
+    renderTabs();
+    return;
+  }
+  PrTab.close();
   const ready = tab === 'grill' ? !!s.grill : !!s.preview;
   if (ready) {
     if (tab === 'grill') {
@@ -197,8 +207,9 @@ async function choose(/** @type {SessionView} */ s, /** @type {'agent' | 'grill'
   }
 }
 
-// The preview pane closes itself on Esc; the tabs then say so.
+// The preview and PR panes close themselves on Esc; the tabs then say so.
 Annotate.closed(() => renderTabs());
+PrTab.closed(() => renderTabs());
 
 export function open(/** @type {string} */ id) {
   state.open = id;
@@ -221,28 +232,36 @@ export function close() {
   renderTabs();
 }
 
-/** The two tabs in the context bar, beside the branch. */
+/** The tabs in the context bar, beside the branch. Agent and PRs for every
+ *  session; Grill and Preview only while the checkout has `grill_preview` on. */
 export function renderTabs() {
   const strip = $('ctxtabs');
   const s = currentSession();
-  const show = enabled() && !!s && s.state.state !== 'archived';
+  const show = !!s && s.state.state !== 'archived';
   strip.hidden = !show;
   if (!show || !s) return;
-  const on = isOpen() ? 'grill' : Annotate.isOpen() ? 'preview' : 'agent';
+  const on = PrTab.isOpen() ? 'prs' : isOpen() ? 'grill' : Annotate.isOpen() ? 'preview' : 'agent';
   const open = s.grill && !s.grill.finished ? s.grill.open : 0;
-  const sig = JSON.stringify([s.id, on, !!s.grill, open, grillWaiting(s), !!s.preview]);
+  const prs = PrTab.badge(s);
+  const sig = JSON.stringify([s.id, on, enabled(), !!s.grill, open, grillWaiting(s), !!s.preview, prs]);
   if (strip.dataset.sig === sig) return;
   strip.dataset.sig = sig;
   strip.replaceChildren();
-  const label = { agent: 'Agent', grill: 'Grill', preview: 'Preview' };
-  for (const tab of /** @type {const} */ (['agent', 'grill', 'preview'])) {
-    const started = tab === 'agent' || (tab === 'grill' ? !!s.grill : !!s.preview);
+  const label = { agent: 'Agent', grill: 'Grill', preview: 'Preview', prs: 'PRs' };
+  /** @type {('agent' | 'grill' | 'preview' | 'prs')[]} */
+  const tabs = enabled() ? ['agent', 'grill', 'preview', 'prs'] : ['agent', 'prs'];
+  for (const tab of tabs) {
+    const started = tab === 'agent' || tab === 'prs' || (tab === 'grill' ? !!s.grill : !!s.preview);
     const b = el('button', started ? 'ctxtab' : 'ctxtab off', label[tab]);
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-pressed', String(on === tab));
-    b.title = !started ? `Start a ${tab} in this session` : tab === 'agent' ? 'The agent\'s terminal' : `The ${tab} · Esc goes back`;
+    b.title = !started ? `Start a ${tab} in this session`
+      : tab === 'agent' ? 'The agent\'s terminal'
+      : tab === 'prs' ? 'The pull requests linked to this session · Esc goes back'
+      : `The ${tab} · Esc goes back`;
     if (tab === 'grill' && open) b.appendChild(el('span', grillWaiting(s) ? 'ctxn attn' : 'ctxn', String(open)));
+    if (tab === 'prs' && prs.count) b.appendChild(el('span', prs.bad ? 'ctxn bad' : 'ctxn', String(prs.count)));
     b.onclick = () => { void choose(s, tab); };
     strip.appendChild(b);
   }

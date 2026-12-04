@@ -3,7 +3,7 @@
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
 import {
-$, AGENT_LABEL, callFor, checkoutOf, getOn, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, snapshotFor, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, sessionDot, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prSeverity, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
+$, AGENT_LABEL, callFor, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, sessionDot, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
 } from './js/core.js';
 import { onThemeChange } from './js/theme.js';
 import { detailEl, symbolAt } from './js/source.js';
@@ -164,6 +164,7 @@ function render() {
   renderContext();
   Grill.render();
   Annotate.render();
+  PrTab.render();
   Drawer.renderDrawer();
   Diff.renderFiles();
   Queue.render();
@@ -756,134 +757,6 @@ import * as Rail from './js/rail.js';
 
 
 
-/* **Linking a PR from the header.** The chips are the session's PRs;
-   a dashed + opens an input in their place for a number, `#123` or a URL, and
-   each chip's x takes one off. `linkingFor` is the session the input is open for,
-   which keeps `renderContext` from rebuilding the strip under your typing. */
-/** @type {string | null} */
-let linkingFor = null;
-
-function openLinkInput(/** @type {import('./snapshot').SessionView} */ s) {
-  const strip = $('ctxprs');
-  linkingFor = s.id;
-  // The strip no longer shows what its signature says, so the next render redraws it.
-  delete strip.dataset.sig;
-  strip.querySelector('.addchip')?.remove();
-  const input = /** @type {HTMLInputElement} */ (el('input', 'chipin'));
-  input.placeholder = 'number, title or URL';
-  input.setAttribute('aria-label', 'link a pull request');
-  input.spellcheck = false;
-  /* **Suggestions from the project's open PRs**, by number, title or branch, so a
-     PR is found by what you remember of it. The poll's list: the PRs you wrote or
-     were asked to look at. Already linked ones are left out.
-
-     **Then GitHub, for the rest**: a merged or closed PR, or somebody else's, is
-     not in the poll. Asked once the typing pauses, and added under the open ones,
-     so what is already listed never moves. */
-  const list = el('div', 'prsug');
-  list.setAttribute('role', 'listbox');
-  document.body.appendChild(list);
-  let sel = -1;
-  /** @type {import('./repo').FoundPr[]} */
-  let found = [];
-  /** @type {{ q: string, prs: import('./repo').FoundPr[] }} */
-  let asked = { q: '', prs: [] };
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let pause;
-  /** @type {AbortController | null} */
-  let inflight = null;
-  const linked = new Set(s.prs.map((p) => p.number));
-  // Asked from the typing only: a redraw for an arrow key or an answer must not
-  // cancel the question in flight.
-  const ask = (/** @type {string} */ q) => {
-    clearTimeout(pause);
-    inflight?.abort();
-    if (q.length < 2 || asked.q === q) return;
-    pause = setTimeout(() => {
-      const ctl = new AbortController();
-      inflight = ctl;
-      getOn(checkoutOf(s.id) ?? activeCheckout(), `/api/prs/search?q=${encodeURIComponent(q)}`, ctl.signal)
-        .then((/** @type {import('./repo').FoundPr[]} */ prs) => {
-          asked = { q, prs };
-          if (input.isConnected) suggest();
-        })
-        .catch(() => undefined);
-    }, 300);
-  };
-  const suggest = () => {
-    const q = input.value.trim().toLowerCase().replace(/^#/, '');
-    const pool = (snapshotFor(s.id).prs || []).filter((p) => !linked.has(p.number));
-    const open = pool
-      .filter((p) => !q || String(p.number).startsWith(q) || p.title.toLowerCase().includes(q)
-        || p.head_ref.toLowerCase().includes(q))
-      .sort((a, b) => b.number - a.number)
-      .map((p) => ({ number: p.number, title: p.title, head_ref: p.head_ref, outcome: null }));
-    const more = asked.q === q
-      ? asked.prs.filter((p) => !linked.has(p.number) && !open.some((o) => o.number === p.number))
-      : [];
-    found = [...open, ...more].slice(0, 8);
-    if (sel >= found.length) sel = found.length - 1;
-    const at = input.getBoundingClientRect();
-    list.style.left = `${at.left}px`;
-    list.style.top = `${at.bottom + 4}px`;
-    list.hidden = !found.length;
-    list.replaceChildren(...found.map((p, i) => {
-      const row = el('div', 'prsug-row' + (i === sel ? ' sel' : ''));
-      row.setAttribute('role', 'option');
-      row.append(el('span', 'prsug-n', `#${p.number}`), el('span', 'prsug-t', p.title));
-      if (p.outcome) row.append(el('span', `prsug-s ${p.outcome}`, p.outcome));
-      row.append(el('span', 'prsug-b', p.head_ref));
-      // Not a click: the press would blur the input first and close all this.
-      row.onmousedown = (ev) => { ev.preventDefault(); link(p.number); };
-      return row;
-    }));
-  };
-  const done = () => {
-    linkingFor = null;
-    clearTimeout(pause);
-    inflight?.abort();
-    list.remove();
-    renderContext();
-  };
-  const link = (/** @type {number} */ n) => {
-    linkingFor = null;
-    list.remove();
-    void Rail.editPrs(s, { add: [n] }).then(done);
-  };
-  input.oninput = () => {
-    sel = -1;
-    suggest();
-    ask(input.value.trim().toLowerCase().replace(/^#/, ''));
-  };
-  input.onkeydown = (ev) => {
-    if (ev.key === 'Escape') {
-      ev.preventDefault();
-      done();
-      return;
-    }
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      ev.preventDefault();
-      sel = Math.max(-1, Math.min(found.length - 1, sel + (ev.key === 'ArrowDown' ? 1 : -1)));
-      suggest();
-      return;
-    }
-    if (ev.key !== 'Enter') return;
-    ev.preventDefault();
-    const picked = found[sel];
-    if (picked) return link(picked.number);
-    const n = Rail.prNumber(input.value);
-    if (n == null) {
-      toast(`${input.value.trim() || 'that'} is not a PR number`, true);
-      return;
-    }
-    link(n);
-  };
-  input.onblur = () => { if (linkingFor === s.id) done(); };
-  strip.appendChild(input);
-  input.focus();
-  suggest();
-}
-
 function renderContext() {
   const s = currentSession();
   const wsId = currentWorkspaceId();
@@ -961,61 +834,11 @@ function renderContext() {
   const own = prsOf(s);
   /* **No session state here** ("working", "interrupted"): the rail row says it
      beside the dot, and the pane under this header shows it. Only the
-     workspace's PR, when no chip below names it. */
+     workspace's PR, when the session has none linked, which the PRs tab lists. */
   const prBit = pr && s && !own.length && !handedToPr(s) ? `#${pr.number} ${prState(pr)}` : '';
   $('ctxstate').textContent = prBit;
   /** @type {HTMLElement} */ ($('ctxstate').previousElementSibling).hidden = !prBit;
-  /* **Every PR this session opened, oldest first.** The rail can only name one,
-     the worst; this is where the rest are, next to the session you are reading.
-     Five at most, because the strip shares the bar with the name and the branch. */
   $('killbtn').style.display = s && s.alive ? '' : 'none';
-  const strip = $('ctxprs');
-  // Left alone while you type a number into it: a snapshot lands every few
-  // seconds, and rebuilding the strip threw the half-typed input away.
-  if (s && linkingFor === s.id && strip.querySelector('.chipin')) return;
-  linkingFor = null;
-  /* **Rebuilt only when what it shows changed.** It was rebuilt on every snapshot,
-     so the chip under the pointer was replaced every few seconds and its hover
-     flashed off and on. */
-  const stripSig = JSON.stringify([s?.id ?? null, own.length,
-    own.slice(-5).map((p) => [p.number, p.title, p.url, prSeverity(p), prState(p)])]);
-  if (strip.dataset.sig === stripSig) return;
-  strip.dataset.sig = stripSig;
-  strip.replaceChildren();
-  for (const p of own.slice(-5)) {
-    const sev = prSeverity(p);
-    const state = prState(p);
-    const chip = el('a', 'prchip' + (sev === 'bad' || sev === 'merged' ? ` ${sev}` : ''));
-    chip.href = safeHref(p.url);
-    chip.target = '_blank';
-    chip.rel = 'noreferrer';
-    chip.title = `#${p.number} ${p.title}${state ? `\n${state}` : ''}`;
-    chip.appendChild(el('span', `dot sdot ${sev === 'bad' ? 'build' : sev || 'pr'}`));
-    chip.appendChild(document.createTextNode(`#${p.number}`));
-    chip.oncontextmenu = (ev) => openMenu(ev, [
-      ['copy PR number', null, () => { void copyText(String(p.number)).then((ok) => { if (ok) toast(`copied ${p.number}`); }); }],
-    ]);
-    // The chip's own unlink, shown on hover. Inside the link, so it stops the
-    // click from opening the PR.
-    const x = chip.appendChild(icon('chipx', 1.6, 'M4.5 4.5l7 7M11.5 4.5l-7 7'));
-    x.title = `Unlink #${p.number} from this session`;
-    x.setAttribute('role', 'button');
-    x.onclick = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (s) void Rail.editPrs(s, { remove: [p.number] });
-    };
-    strip.appendChild(chip);
-  }
-  if (own.length > 5) strip.appendChild(el('span', 'ctx-sep', `+${own.length - 5}`));
-  if (s) {
-    // Drawn like the rail's `+ Worktree`: a verb you press, not a PR.
-    const add = strip.appendChild(el('button', 'addbtn addchip'));
-    add.append(icon('addic', 1.6, 'M8 3.5v9M3.5 8h9'), 'PR');
-    add.type = 'button';
-    add.title = 'Link a pull request to this session';
-    add.onclick = () => openLinkInput(s);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1158,6 +981,7 @@ import * as FileView from './js/fileview.js';
 import * as Split from './js/split.js';
 import * as Grill from './js/grill.js';
 import * as Annotate from './js/annotate.js';
+import * as PrTab from './js/prtab.js';
 import * as Notes from './js/notes.js';
 Notes.onChange(renderContext);
 FileView.onCompare((ws, path, ev) => void Diff.compareWith(ws, path, ev));
@@ -2159,6 +1983,10 @@ function keymap(/** @type {KeyboardEvent} */ e) {
     return;
   }
   if (Annotate.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Annotate.key(e)) {
+    e.preventDefault();
+    return;
+  }
+  if (PrTab.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && PrTab.key(e)) {
     e.preventDefault();
     return;
   }

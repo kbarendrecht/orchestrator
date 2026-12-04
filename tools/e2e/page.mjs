@@ -1530,10 +1530,10 @@ try {
   check(!(await page.$eval('#rail .sess[data-id]', (r) => r.hasAttribute('data-menu-open'))),
     'and loses the mark when the menu closes')
 
-  /* **A session's PRs, edited from the center pane header.** The dashed + opens an
-     input in the chip strip that takes a number the way a person writes one, the
-     snapshot carries it, a chip appears, and the chip's x takes it off again. The
-     daemon keeps an unlink off past the next poll; its own test holds that. */
+  /* **A session's PRs, edited from the PRs tab.** "Link a PR" opens an input that
+     takes a number the way a person writes one, the snapshot carries it, a row
+     appears, the tab counts it, and the row's x takes it off again. The daemon
+     keeps an unlink off past the next poll; its own test holds that. */
   {
     await page.keyboard.press('Escape')
     const rowId = await page.$eval('#rail .sess[data-id]', (r) => r.getAttribute('data-id'))
@@ -1550,23 +1550,29 @@ try {
         if (b && !(/** @type {HTMLElement | null} */ (b.closest('.updatebar'))?.hidden)) b.click()
       }
     })
-    await page.click('#ctxprs .addchip')
-    await page.waitForSelector('#ctxprs .chipin', { timeout: 5000 })
+    const prsTab = page.locator('#ctxtabs button', { hasText: 'PRs' })
+    await prsTab.click()
+    await page.waitForSelector('#prtabpane:not([hidden]) .pr-empty', { timeout: 5000 })
+    await page.click('#prtabpane .pr-add')
+    await page.waitForSelector('#prtabpane .pr-in', { timeout: 5000 })
     await page.keyboard.type('#5')
     await page.keyboard.press('Enter')
-    const chipShown = await page.waitForFunction(
-      () => [...document.querySelectorAll('#ctxprs .prchip')].some((c) => c.textContent?.includes('#5')),
+    const rowShown = await page.waitForFunction(
+      () => [...document.querySelectorAll('#prtabpane .pr-row')].some((r) => r.textContent?.includes('#5')),
       null, { timeout: 5000 }).then(() => true, () => false)
-    check(chipShown && JSON.stringify(await linkedPrs()) === '[5]',
-      `the header's + links #5 and draws its chip, got ${JSON.stringify(await linkedPrs())}`)
-    const chip = page.locator('#ctxprs .prchip', { hasText: '#5' })
-    await chip.hover()
-    await chip.locator('.chipx').click()
+    check(rowShown && JSON.stringify(await linkedPrs()) === '[5]',
+      `the PRs tab links #5 and lists it, got ${JSON.stringify(await linkedPrs())}`)
+    check((await prsTab.textContent())?.trim() === 'PRs1', `and the tab counts it, got ${await prsTab.textContent()}`)
+    const prRow = page.locator('#prtabpane .pr-row', { hasText: '#5' })
+    await prRow.hover()
+    await prRow.locator('.pr-x').click()
     const gone = await page.waitForFunction(
-      () => ![...document.querySelectorAll('#ctxprs .prchip')].some((c) => c.textContent?.includes('#5')),
+      () => ![...document.querySelectorAll('#prtabpane .pr-row')].some((r) => r.textContent?.includes('#5')),
       null, { timeout: 5000 }).then(() => true, () => false)
     check(gone && JSON.stringify(await linkedPrs()) === '[]',
-      `and the chip's x unlinks it, got ${JSON.stringify(await linkedPrs())}`)
+      `and the row's x unlinks it, got ${JSON.stringify(await linkedPrs())}`)
+    await page.keyboard.press('Escape')
+    check(await page.$eval('#prtabpane', (p) => p.hidden), 'and Esc goes back to the agent')
     check(!(await rowMenu('pull requests')), 'and the rail menu no longer carries it')
     await page.keyboard.press('Escape')
   }

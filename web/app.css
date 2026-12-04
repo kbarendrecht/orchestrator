@@ -327,31 +327,6 @@ body[data-chrome="custom"] .resizers{display:block}
 .ctx-copy:hover{color:var(--text)}
 .ctx-pr{font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--dim);white-space:nowrap;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
 .ctx-sep{color:var(--ghost);font-size:calc(10.5px * var(--fs))}
-/* Every PR the session opened, one chip each, outlined like the `fork` mark and
-   coloured by the PR's own severity. The strip gives way before the name does. */
-.ctx-prs{display:flex;gap:6px;flex:0 1 auto;min-width:0;overflow:hidden}
-.prchip{
-  display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;
-  font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--dim);
-  border:1px solid var(--line);border-radius:var(--r);padding:0 6px;line-height:1.7;
-  text-decoration:none;transition:color .12s,border-color .12s;
-}
-.prchip:hover{color:var(--text);border-color:var(--faint-solid)}
-.prchip.bad{color:var(--bad)}
-.prchip.merged{color:var(--merged)}
-/* The chip's unlink: on hover only, so a resting header reads as it did. A
-   button-sized hit inside the chip, which stops the click from opening the PR. */
-.chipx{display:none;width:13px;height:13px;margin:0 -3px 0 1px;border-radius:3px;place-items:center;color:var(--faint-solid);cursor:pointer;line-height:0;font-size:10px}
-.chipx svg{display:block}
-.prchip:hover .chipx,.prchip:focus-within .chipx{display:inline-grid}
-.chipx:hover{color:var(--text);background:var(--raised)}
-/* Link one more: the rail's add button, without its pull to the left edge. */
-.addbtn.addchip{margin-left:0;height:22px;padding:0 7px}
-.chipin{
-  width:190px;font-family:var(--mono);font-size:calc(10.5px * var(--fs));line-height:1.7;
-  color:var(--text);background:var(--bg);border:1px solid var(--faint-solid);border-radius:var(--r);padding:0 6px;
-}
-.chipin:focus{outline:none;border-color:var(--text)}
 /* Suggestions under the link input: the project's open PRs that match. */
 .prsug{position:fixed;z-index:95;width:440px;max-width:calc(100vw - 24px);padding:4px;background:var(--raised);
   border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 12px 32px -8px rgba(0,0,0,.6)}
@@ -1264,10 +1239,33 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .ctxtab.off::before{content:'+';font-family:var(--mono)}
 .ctxn{font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--faint-solid)}
 .ctxn.attn{color:var(--attn)}
+.ctxn.bad{color:var(--bad)}
 /* Over the terminal, inside `#termwrap`, so xterm keeps its size underneath. */
 .grillpane{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;background:var(--term-ground,var(--ground,var(--bg)))}
 .grillpane[hidden]{display:none}
 .grillpane:focus{outline:none}
+/* The PRs tab (prtab.js): one quiet row per PR, its state word on the right in
+   the colour the rail gives it. The unlink shows on hover, like the chip's did. */
+.pr-list{display:flex;flex-direction:column;gap:2px;padding:12px 10px;overflow-y:auto;max-width:760px}
+.pr-row{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:var(--r);color:var(--text);text-decoration:none;min-width:0}
+.pr-row:hover{background:var(--hover)}
+.pr-n{font-family:var(--mono);font-size:calc(11px * var(--fs));color:var(--faint-solid);flex:0 0 auto;min-width:36px}
+.pr-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr-s{font-size:calc(11.5px * var(--fs));color:var(--faint-solid);white-space:nowrap}
+.pr-s.bad{color:var(--bad)}
+.pr-s.ok{color:var(--ok)}
+.pr-s.merged{color:var(--merged)}
+.pr-x{display:inline-grid;visibility:hidden;width:16px;height:16px;place-items:center;border-radius:3px;color:var(--faint-solid);cursor:pointer;line-height:0}
+.pr-row:hover .pr-x,.pr-row:focus-visible .pr-x{visibility:visible}
+.pr-x:hover{color:var(--text);background:var(--raised)}
+.pr-empty{padding:9px 12px;color:var(--faint-solid)}
+.pr-add{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;margin-top:6px;padding:7px 12px;border-radius:var(--r);color:var(--faint-solid)}
+.pr-add:hover{color:var(--text);background:var(--hover)}
+.pr-in{
+  align-self:flex-start;width:260px;margin-top:6px;font-family:var(--mono);font-size:calc(11px * var(--fs));line-height:1.9;
+  color:var(--text);background:var(--bg);border:1px solid var(--faint-solid);border-radius:var(--r);padding:0 8px;
+}
+.pr-in:focus{outline:none;border-color:var(--text)}
 .gr-board{flex:1;min-height:0;display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr)}
 .gr-list{border-right:1px solid var(--line);overflow-y:auto;background:var(--panel-ground,var(--surface))}
 .gr-round{display:flex;align-items:center;gap:8px;padding:12px 15px 5px}

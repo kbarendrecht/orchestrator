@@ -115,12 +115,12 @@
          name above says which conversation, these say which checkout of the code. -->
     <span class="ctx-ws ctx-copy" id="ctxws" title="Worktree · click to copy"></span>
     <span class="ctx-branch ctx-copy" id="ctxbranch" title="Branch · click to copy"></span>
-    <!-- The session's tabs, Agent and Grill, drawn by grill.js only while the
-         checkout has grill_preview on. The segmented control Changes | Files uses. -->
+    <!-- The session's tabs, drawn by grill.js: Agent and PRs always, Grill and
+         Preview while the checkout has grill_preview on. The segmented control
+         Changes | Files uses. -->
     <span class="fnmode ctxtabs" id="ctxtabs" role="tablist" hidden></span>
     <span class="ctx-sep">·</span>
     <span class="ctx-pr" id="ctxstate"></span>
-    <span class="ctx-prs" id="ctxprs"></span>
     <span class="ctx-right">
       <button class="ctx-close" id="killbtn" title="End this session" aria-label="End this session"><svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </span>
@@ -319,6 +319,8 @@
       <!-- The Preview tab (annotate.js): the agent's page in a sandboxed frame, over
            the terminal for the same reason. -->
       <div class="grillpane previewpane" id="previewpane" tabindex="-1" hidden></div>
+      <!-- The PRs tab (prtab.js): the session's linked PRs, over the terminal too. -->
+      <div class="grillpane prtabpane" id="prtabpane" tabindex="-1" hidden></div>
       <!-- The split's header, drawn only while the pane sits under a diff or a
            file (`body.agentsplit`, see split.js). Its name and dot are the
            context bar's, painted beside them in app.js. -->
