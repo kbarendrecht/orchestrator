@@ -495,7 +495,7 @@ pub struct Inner {
     pub grills: Durable<HashMap<SessionId, crate::grill::Board>>,
     /// The page each session shows on its Preview tab ([`crate::shown`]), relative
     /// to its directory. Changed only through [`Inner::show_page`].
-    pub shown: Durable<HashMap<SessionId, String>>,
+    pub shown: Durable<HashMap<SessionId, crate::shown::Shown>>,
     /// Conversations in this checkout's directories that the daemon did not start.
     /// See [`crate::store::ExternalConversation`].
     ///
@@ -1425,11 +1425,14 @@ impl Inner {
 
     /// Set the page a session shows, and write it. A failed write is logged, as in
     /// [`Self::with_queue`].
-    pub fn show_page(&mut self, id: SessionId, page: String) {
+    pub fn show_page(&mut self, id: SessionId, path: String) -> crate::shown::Shown {
+        let opened = self.shown.0.get(&id).map_or(0, |s| s.opened) + 1;
+        let page = crate::shown::Shown { path, opened };
         if let Err(e) = crate::shown::save(id, &page) {
             tracing::error!("could not persist the shown page of {id}: {e:#}");
         }
-        self.shown.0.insert(id, page);
+        self.shown.0.insert(id, page.clone());
+        page
     }
 
     /// The spare pool's ids, and the write that keeps `spare.json` agreeing with
@@ -4553,9 +4556,10 @@ pub struct SessionView {
     /// The session's grill, in summary: its title, round and how many questions are
     /// open. `None` without one, and always while `grill_preview` is off.
     pub grill: Option<crate::grill::Summary>,
-    /// The page this session shows on its Preview tab, relative to its directory.
-    /// `None` until `orch preview open`, and always while `grill_preview` is off.
-    pub preview: Option<String>,
+    /// The page this session shows on its Preview tab, relative to its directory,
+    /// and how often it was opened — a new count is the tab's cue to reload. `None`
+    /// until `orch preview open`, and always while `grill_preview` is off.
+    pub preview: Option<crate::shown::Shown>,
     /// The conversation this one was cut from. A fork inherits its parent's
     /// title, so without this two rows read the same and neither says why.
     pub forked_from: Option<crate::model::SessionId>,
@@ -4627,7 +4631,7 @@ impl SessionView {
         now: SystemTime,
         queue: Option<crate::queue::Counts>,
         grill: Option<crate::grill::Summary>,
-        preview: Option<String>,
+        preview: Option<crate::shown::Shown>,
     ) -> Self {
         let waiting_ms = s.state.waiting_since().map(|since| {
             now.duration_since(since)

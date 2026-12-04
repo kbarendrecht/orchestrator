@@ -310,6 +310,9 @@
       <!-- The Grill tab (grill.js): over the terminal rather than in place of it,
            so xterm keeps its size and the agent's pty is never resized to nothing. -->
       <div class="grillpane" id="grillpane" tabindex="-1" hidden></div>
+      <!-- The Preview tab (annotate.js): the agent's page in a sandboxed frame, over
+           the terminal for the same reason. -->
+      <div class="grillpane previewpane" id="previewpane" tabindex="-1" hidden></div>
       <!-- The split's header, drawn only while the pane sits under a diff or a
            file (`body.agentsplit`, see split.js). Its name and dot are the
            context bar's, painted beside them in app.js. -->

@@ -163,6 +163,7 @@ function render() {
   renderStopped();
   renderContext();
   Grill.render();
+  Annotate.render();
   Drawer.renderDrawer();
   Diff.renderFiles();
   Queue.render();
@@ -1134,6 +1135,7 @@ import * as Editor from './js/editor.js';
 import * as FileView from './js/fileview.js';
 import * as Split from './js/split.js';
 import * as Grill from './js/grill.js';
+import * as Annotate from './js/annotate.js';
 import * as Notes from './js/notes.js';
 
 
@@ -2129,6 +2131,10 @@ function keymap(/** @type {KeyboardEvent} */ e) {
      to the agent. Below the overlays, which cover it, and above the ask box's
      fold, so the pane you are reading is what Esc answers. */
   if (Grill.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Grill.key(e)) {
+    e.preventDefault();
+    return;
+  }
+  if (Annotate.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Annotate.key(e)) {
     e.preventDefault();
     return;
   }

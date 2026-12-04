@@ -1310,6 +1310,32 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .gr-fintitle{font-size:calc(15px * var(--fs));font-weight:600;color:var(--ok)}
 .gr-finlist{margin:0;padding-left:1.4em;display:flex;flex-direction:column;gap:4px;color:var(--dim);font-size:calc(12.5px * var(--fs))}
 .gr-finlist b{color:var(--text);font-weight:500}
+/* The Preview tab (annotate.js): the agent's page in its frame, the comment box
+   over it, and the comments beside it. The page keeps its own colours — it is the
+   project's, not ours — so only the frame's ground is set, for while it loads. */
+.pv-head{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--panel-ground,var(--surface))}
+.pv-path{font-family:var(--mono);font-size:calc(11px * var(--fs));color:var(--dim)}
+.pv-rev{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--faint-solid)}
+.pv-sw{width:8px;height:8px;border-radius:2px;background:var(--work)}
+.pv-show{color:var(--work);text-decoration:underline;text-underline-offset:3px}
+.pv-hint{font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--ghost)}
+.pv-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,300px)}
+.pv-wrap{position:relative;min-width:0;min-height:0;background:#fff}
+.pv-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+.pv-popslot{position:absolute;inset:0;pointer-events:none}
+.pv-pop{position:absolute;pointer-events:auto;width:340px;max-width:calc(100% - 16px);background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 18px 44px -10px rgba(0,0,0,.8)}
+.pv-target{font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--faint-solid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-row{display:flex;align-items:center;gap:10px}
+.pv-row .head-btn{white-space:nowrap}
+.pv-side{border-left:1px solid var(--line);overflow-y:auto;background:var(--panel-ground,var(--surface))}
+.pv-empty{padding:12px 15px;font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--faint-solid);line-height:1.7}
+.pv-cmt{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 8px;padding:9px 15px;border-bottom:1px solid var(--line-soft)}
+.pv-pin{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:9px;background:var(--work);color:#06171c;font-family:var(--mono);font-size:calc(10px * var(--fs));font-weight:600}
+.pv-label{font-family:var(--mono);font-size:calc(10.5px * var(--fs));color:var(--faint-solid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-words{grid-column:2 / 4;font-size:calc(12px * var(--fs));color:var(--text);white-space:pre-wrap}
+.pv-x{color:var(--ghost);font-size:calc(12px * var(--fs));padding:0 4px}
+.pv-x:hover{color:var(--bad)}
+.pv-sent{font-family:var(--mono);font-size:calc(10px * var(--fs));color:var(--work)}
 
 /* ---------- process drawer ---------- */
 .drawer{border-top:1px solid var(--line);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;height:var(--drawer);flex:0 0 auto;position:relative}

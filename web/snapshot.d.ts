@@ -586,10 +586,11 @@ queue: QueueCounts | null,
  */
 grill: GrillSummary | null, 
 /**
- * The page this session shows on its Preview tab, relative to its directory.
- * `None` until `orch preview open`, and always while `grill_preview` is off.
+ * The page this session shows on its Preview tab, relative to its directory,
+ * and how often it was opened — a new count is the tab's cue to reload. `None`
+ * until `orch preview open`, and always while `grill_preview` is off.
  */
-preview: string | null, 
+preview: ShownPage | null, 
 /**
  * The conversation this one was cut from. A fork inherits its parent's
  * title, so without this two rows read the same and neither says why.
@@ -664,6 +665,15 @@ can_rewind: boolean,
  * the workspace's own processes ([`Session::background`]).
  */
 background: Array<BackgroundTask>, };
+
+/**
+ * The page a session shows, and how many times it was opened.
+ *
+ * `opened` is what makes the tab reload. An agent edits its page and runs `orch
+ * preview open` again with the same path; without a counter the snapshot would not
+ * change and the tab would keep showing the page before the edit.
+ */
+export type ShownPage = { path: string, opened: number, };
 
 /**
  * What the SPA receives on every tick.

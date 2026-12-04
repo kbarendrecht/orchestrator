@@ -4218,6 +4218,46 @@ try {
     check(await page.isHidden('#grillpane'), 'Esc hands the pane back to the agent')
   }
 
+  /* **The Preview tab** (`annotate.js`, `web/frame/annotate.js`): a click inside the
+     frame opens a comment box on what was clicked, a message from any window other
+     than the frame opens nothing — the one check between a page and your queue —
+     and Send hands the comment over. */
+  {
+    const me = await t.session(session)
+    const dir = path.join(me.cwd, '.plan/preview/page-check')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'index.html'),
+      '<!doctype html><html><body><h1>Page check</h1><button class="go" data-orch-rev="1">Go</button></body></html>')
+    await t.api('POST', `/api/session/${session}/preview-open`, { path: '.plan/preview/page-check/index.html' })
+    await until('the Preview tab to be started', async () =>
+      !(await page.$eval('#ctxtabs button:nth-child(3)', (b) => b.className)).includes('off'), { timeout: 5000 })
+    await page.click('#ctxtabs button:nth-child(3)')
+    const frame = page.frameLocator('#previewpane .pv-frame')
+    await frame.locator('button.go').waitFor({ timeout: 10000 })
+    await until('the page to report its round', async () =>
+      (await page.textContent('#previewpane .pv-head'))?.includes('rev 1'), { timeout: 5000 })
+    await page.evaluate(() => window.postMessage(
+      { orch: true, type: 'target', selector: 'body', label: 'forged', quote: null, rect: { x: 1, y: 1, w: 1, h: 1 } }, '*'))
+    await page.waitForTimeout(300)
+    check(!(await page.isVisible('#previewpane .pv-pop')), 'a message from outside the frame opens no comment box')
+    await frame.locator('button.go').click()
+    await page.waitForSelector('#previewpane .pv-pop textarea', { timeout: 5000 })
+    check((await page.textContent('#previewpane .pv-target'))?.includes('button "Go"') === true,
+      'a click in the page opens a box on what was clicked')
+    await page.fill('#previewpane .pv-pop textarea', 'bigger')
+    await page.click('#previewpane .pv-pop .head-btn')
+    await until('the comment to be listed', async () => (await page.$$('#previewpane .pv-cmt')).length === 1, { timeout: 5000 })
+    await page.click('#previewpane .gr-foot .oqsend')
+    let sent = false
+    await until('the comment to be sent', async () => {
+      const q = await t.api('GET', `/api/session/${session}/queue`)
+      sent = q.items.some((i) => i.source === 'preview' && i.state === 'sent' && i.text.endsWith('bigger'))
+      return sent
+    }, { timeout: 5000 })
+    check(sent, 'Send hands the comment to the agent')
+    await page.keyboard.press('Escape')
+  }
+
   /* **Restart from a row's menu selects that row.** You restart a session to
      watch it come back, and a menu opened on another row left the old one on
      screen. Last, because the restart respawns that session's agent. */

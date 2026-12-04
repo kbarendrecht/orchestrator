@@ -19,6 +19,7 @@
 // Behind `grill_preview` (`docs/grill-preview.md`): with it off the snapshot says
 // so and none of this draws.
 
+import * as Annotate from './annotate.js';
 import { $, MOD_LABEL, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, grillWaiting, promptBox, reason, snap, toast } from './core.js';
 
 /** @typedef {import('../snapshot').GrillBoard} GrillBoard */
@@ -158,28 +159,46 @@ async function send() {
 }
 
 /** Open the pane for a session, or start its grill when it has none. */
-async function choose(/** @type {SessionView} */ s, /** @type {'agent' | 'grill'} */ tab) {
+/** What each tab's start box asks, when its skill has not run in this session. */
+const START = {
+  grill: { ask: 'Start a grill. What should the agent grill you on?', placeholder: 'the work in front of it', done: 'started; the agent prepares round 1' },
+  preview: { ask: 'Start a preview. What should the agent show you?', placeholder: 'the screen you are about to change', done: 'started; the agent captures a page to show' },
+};
+
+/** A tab's click: the pane when its skill has something to show, else its start box.
+ *  The two panes are never up together; the tab pressed is the one on screen. */
+async function choose(/** @type {SessionView} */ s, /** @type {'agent' | 'grill' | 'preview'} */ tab) {
   if (tab === 'agent') {
     close();
+    Annotate.close();
     return;
   }
-  if (s.grill) {
-    open(s.id);
+  const ready = tab === 'grill' ? !!s.grill : !!s.preview;
+  if (ready) {
+    if (tab === 'grill') {
+      Annotate.close();
+      open(s.id);
+    } else {
+      close();
+      Annotate.open(s.id);
+      renderTabs();
+    }
     return;
   }
-  const topic = await promptBox('Start a grill. What should the agent grill you on?', {
-    placeholder: 'the work in front of it',
-    ok: 'Start',
-  });
+  const words = START[tab];
+  const topic = await promptBox(words.ask, { placeholder: words.placeholder, ok: 'Start' });
   if (topic === null) return;
   try {
-    const r = await callOn(endpoint(s.id), `/api/session/${s.id}/grill/start`, { skill: 'grill', topic });
-    toast(r.via === 'queue' ? 'sent to the waiting agent' : 'started; the agent prepares round 1');
-    open(s.id);
+    const r = await callOn(endpoint(s.id), `/api/session/${s.id}/grill/start`, { skill: tab, topic });
+    toast(r.via === 'queue' ? 'sent to the waiting agent' : words.done);
+    if (tab === 'grill') open(s.id);
   } catch (e) {
-    toast(`grill: ${reason(e)}`, true);
+    toast(`${tab}: ${reason(e)}`, true);
   }
 }
+
+// The preview pane closes itself on Esc; the tabs then say so.
+Annotate.closed(() => renderTabs());
 
 export function open(/** @type {string} */ id) {
   state.open = id;
@@ -209,18 +228,20 @@ export function renderTabs() {
   const show = enabled() && !!s && s.state.state !== 'archived';
   strip.hidden = !show;
   if (!show || !s) return;
-  const on = isOpen() ? 'grill' : 'agent';
+  const on = isOpen() ? 'grill' : Annotate.isOpen() ? 'preview' : 'agent';
   const open = s.grill && !s.grill.finished ? s.grill.open : 0;
-  const sig = JSON.stringify([s.id, on, !!s.grill, open, grillWaiting(s)]);
+  const sig = JSON.stringify([s.id, on, !!s.grill, open, grillWaiting(s), !!s.preview]);
   if (strip.dataset.sig === sig) return;
   strip.dataset.sig = sig;
   strip.replaceChildren();
-  for (const tab of /** @type {const} */ (['agent', 'grill'])) {
-    const b = el('button', tab === 'grill' && !s.grill ? 'ctxtab off' : 'ctxtab', tab === 'agent' ? 'Agent' : 'Grill');
+  const label = { agent: 'Agent', grill: 'Grill', preview: 'Preview' };
+  for (const tab of /** @type {const} */ (['agent', 'grill', 'preview'])) {
+    const started = tab === 'agent' || (tab === 'grill' ? !!s.grill : !!s.preview);
+    const b = el('button', started ? 'ctxtab' : 'ctxtab off', label[tab]);
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-pressed', String(on === tab));
-    b.title = tab === 'grill' && !s.grill ? 'Start a grill in this session' : tab === 'grill' ? 'The grill · Esc goes back' : 'The agent\'s terminal';
+    b.title = !started ? `Start a ${tab} in this session` : tab === 'agent' ? 'The agent\'s terminal' : `The ${tab} · Esc goes back`;
     if (tab === 'grill' && open) b.appendChild(el('span', grillWaiting(s) ? 'ctxn attn' : 'ctxn', String(open)));
     b.onclick = () => { void choose(s, tab); };
     strip.appendChild(b);

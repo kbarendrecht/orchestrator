@@ -12,6 +12,23 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::model::SessionId;
 
+/// The page a session shows, and how many times it was opened.
+///
+/// `opened` is what makes the tab reload. An agent edits its page and runs `orch
+/// preview open` again with the same path; without a counter the snapshot would not
+/// change and the tab would keep showing the page before the edit.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "ShownPage")
+)]
+pub struct Shown {
+    pub path: String,
+    #[serde(default)]
+    pub opened: u32,
+}
+
 /// Check a path an agent asked to show, against the directory its session runs in,
 /// and answer it relative to that directory.
 ///
@@ -64,15 +81,15 @@ fn path_in(dir: &Path, id: SessionId) -> PathBuf {
 
 /// Write one session's shown page. Under the global write lock, on the queue's
 /// terms (`crate::queue::save`).
-pub fn save(id: SessionId, page: &str) -> Result<()> {
+pub fn save(id: SessionId, page: &Shown) -> Result<()> {
     let path = path_in(&dir()?, id);
-    let bytes = serde_json::to_vec(&serde_json::json!({ "path": page }))?;
+    let bytes = serde_json::to_vec(page)?;
     orchd_base::atomic::write(&path, &bytes).with_context(|| format!("writing {}", path.display()))
 }
 
 /// The pages of the sessions that exist. Reads only; [`prune`] is the boot's sweep,
 /// for the reason `crate::queue::load_all` gives.
-pub fn load_all(known: &HashSet<SessionId>) -> HashMap<SessionId, String> {
+pub fn load_all(known: &HashSet<SessionId>) -> HashMap<SessionId, Shown> {
     let mut out = HashMap::new();
     let Ok(d) = dir() else {
         return out;
@@ -82,10 +99,7 @@ pub fn load_all(known: &HashSet<SessionId>) -> HashMap<SessionId, String> {
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
-        match serde_json::from_slice::<serde_json::Value>(&bytes)
-            .ok()
-            .and_then(|v| v.get("path").and_then(|p| p.as_str()).map(str::to_string))
-        {
+        match serde_json::from_slice::<Shown>(&bytes).ok() {
             Some(p) => {
                 out.insert(*id, p);
             }

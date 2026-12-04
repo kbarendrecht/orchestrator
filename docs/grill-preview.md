@@ -163,7 +163,20 @@ with nothing to serve, so Next.js stood in.
 Done when an unchanged capture passes the screenshot check in a Vite app and in one
 other stack, and a capture with a missing stylesheet fails it and names the file.
 
-### 4. Preview: the tab with comments
+### 4. Preview: the tab with comments — built 2026-12-04
+
+Built as below, with two additions the build found it needed. The shown page
+carries an `opened` count, raised by every `orch preview open`: an agent edits its
+page and opens the same path again, and without the count the snapshot would not
+change and the tab would keep the old page. And the comment text the agent reads
+starts with what it is about — `on button "Save changes"` — then the selected
+words, then the comment, so `orch wait` needs no selector decoded.
+
+Checked against deliberate breakage: with the `event.source` test removed, a
+message posted from the app's own window opened a comment box. page-check asserts
+that it does not. What no gate here covers is WebKitGTK and WKWebView: page-check
+drives Chrome, so `mise run renderer-check` and a real machine come before a tag.
+
 
 - `preview.rs` serves the session's preview file and, for this tab only, adds one
   script tag. The saved file stays unchanged; that is Lavish's rule.

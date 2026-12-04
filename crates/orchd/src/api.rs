@@ -1499,9 +1499,11 @@ pub async fn preview_open(
     };
     // One stat and a few path checks; a hop off the worker would cost more.
     let page = crate::shown::check(&cwd, &body.path).map_err(|e| ApiError(anyhow::anyhow!(e)))?;
-    app.inner.write().await.show_page(id, page.clone());
+    let shown = app.inner.write().await.show_page(id, page);
     app.notify().await;
-    Ok(Json(json!({ "preview": page })))
+    Ok(Json(
+        json!({ "preview": shown.path, "opened": shown.opened }),
+    ))
 }
 
 /// The skills a tab may start. A list rather than any name, so the page cannot be
