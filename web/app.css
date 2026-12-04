@@ -1526,7 +1526,7 @@ body:not(.ready) #termempty .empty-k{display:none}
    the refresh spinner alike), and for the three modals' entrances with them. */
 @media(prefers-reduced-motion:reduce){
   .conn-dot,.connbar .d{animation:none;opacity:.7}
-  .rvrefresh.spin svg{animation:none}
+  .rvrefresh.spin svg,.rvspin{animation:none}
   .oq,#settings,#keyhelp,.overlay.find,.oppanel{animation:none}
 }
 /* Visually hidden, still read aloud — the live region that announces "needs you". */
@@ -2539,8 +2539,10 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .rvrow .fc{font-family:var(--mono);font-size:calc(9px * var(--fs));color:var(--faint-solid);flex:0 0 22px;text-align:right}
 .rvrow .why{font-family:var(--mono);font-size:calc(9px * var(--fs));color:var(--faint-solid);
   flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* A review being started: the pulsing dot, in the working colour, where the reason was. */
-.rvrow.starting .why{display:inline-flex;align-items:center;gap:5px;color:var(--work)}
+/* A review being started: a ring spinning in the dot's place, in the working colour. */
+.rvspin{flex:0 0 auto;width:9px;height:9px;margin:0 -1px;box-sizing:border-box;border-radius:50%;
+  border:1.5px solid var(--line);border-top-color:var(--work);
+  animation:rvspin .8s linear infinite}
 
 /* Raised like the overlay buttons, with the colour on the icon alone (see
    `prAction`). Hover lifts the fill, never the border: a light ring read as a

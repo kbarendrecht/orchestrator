@@ -318,7 +318,14 @@ function renderReviews() {
        also what `prio` draws, and "urgent for you" and "broken, not yours yet"
        looked identical from across the pane. One mark for every blocker, the
        review's pick; which one it is stays on the tooltip. */
-    if (blocked) {
+    // A review being started spins where the dot was, and says nothing more: the
+    // row's own words stay put.
+    if (starting.has(r.number)) {
+      const spin = el('span', 'rvspin');
+      spin.title = 'starting review';
+      spin.setAttribute('aria-label', 'starting review');
+      a.appendChild(spin);
+    } else if (blocked) {
       const x = icon('rvx', 1.8, 'M4.5 4.5l7 7M11.5 4.5l-7 7');
       x.title = r.blockers.join(', ');
       a.appendChild(x);
@@ -338,15 +345,8 @@ function renderReviews() {
     // File count stands in for review cost — 37 files is a different
     // commitment from 1 — but an empty column just steals width from the title.
     if (anyFiles) a.appendChild(el('span', 'fc', r.changed_files != null ? String(r.changed_files) : '·'));
-    if (starting.has(r.number)) {
-      a.classList.add('starting');
-      const busy = el('span', 'why');
-      busy.append(el('span', 'conn-dot'), 'starting review…');
-      a.appendChild(busy);
-    } else {
-      const why = reviewReason(r);
-      if (why) a.appendChild(el('span', 'why', why));
-    }
+    const why = reviewReason(r);
+    if (why) a.appendChild(el('span', 'why', why));
     /* `review` starts a pane on a detached tree at the PR's head, with the review
        skill typed, or the repo's own `review_prompt` when it set one. A second
        press lands on the review already running. The number below is what the row
