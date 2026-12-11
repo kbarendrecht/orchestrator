@@ -135,6 +135,29 @@ const hideTip = () => { if (tip) tip.hidden = true; };
  *  @param {MouseEvent} ev
  *  @param {boolean} agent whether Claude Code draws this pane, as [`logicalLine`] reads it */
 function pathUnder(term, host, ev, agent) {
+  const spot = cellUnder(term, host, ev, agent);
+  if (!spot) return null;
+  const { found, at } = spot;
+  /* **The underlined paths, not the matcher's.** The menu has to decide here, in
+     the event, whether to take it from the drawer's, and there is no time to ask
+     the file list. The provider already asked it when the pointer came onto this
+     line, so its answer is what the menu reads: the menu opens exactly where an
+     underline is, a path's or a link's. */
+  const shown = underlined.get(term);
+  if (!shown || shown.from !== found.from || shown.text !== found.text) return null;
+  for (const h of shown.hits) if (at >= h.start && at < h.end) return h;
+  return null;
+}
+
+/** The logical line under a pointer, and the offset into it of the cell the
+ *  pointer is on. `pathUnder`'s geometry, shared with the press `linkPaths`
+ *  takes before the provider has answered.
+ *
+ *  @param {any} term
+ *  @param {HTMLElement} host
+ *  @param {MouseEvent} ev
+ *  @param {boolean} agent */
+function cellUnder(term, host, ev, agent) {
   /* The screen, not the host: a whole number of cells rarely fills the pane, and
      the few pixels left over would make every column past the first drift. */
   const screen = host.querySelector('.xterm-screen') ?? host;
@@ -155,15 +178,7 @@ function pathUnder(term, host, ev, agent) {
      every line with a wide character in it. */
   const at = found.map.findIndex((c) => c.y === y && c.x === col + 1);
   if (at < 0) return null;
-  /* **The underlined paths, not the matcher's.** The menu has to decide here, in
-     the event, whether to take it from the drawer's, and there is no time to ask
-     the file list. The provider already asked it when the pointer came onto this
-     line, so its answer is what the menu reads: the menu opens exactly where an
-     underline is, a path's or a link's. */
-  const shown = underlined.get(term);
-  if (!shown || shown.from !== found.from || shown.text !== found.text) return null;
-  for (const h of shown.hits) if (at >= h.start && at < h.end) return h;
-  return null;
+  return { found, at };
 }
 
 /** How far the pointer may move between press and release and still be a click.
@@ -311,6 +326,17 @@ function linkPaths(term, checkout, target) {
      is recorded before xterm's own handler sees the press. */
   let down = { x: 0, y: 0 };
   const agent = target.startsWith('session:');
+  /** What the matcher finds on a logical line, before anyone is asked whether it
+   *  exists. One rule for the provider and for the press `claim` takes.
+   *  @param {string} text */
+  const matched = (text) => {
+    /* The story prefix is this pane's checkout's: two projects can track
+       their work in two places, and a ref means what its own repo says. */
+    const story = snapshotOf(checkout.path)?.story_prefix ?? null;
+    // A slash command is a skill only to an agent, and a click has to be able to type it.
+    return linksIn(text, { story, slash: agent && !!commandClick })
+      .filter((h) => (h.kind !== 'path' || pathClick) && (h.kind !== 'cmd' || commandClick));
+  };
   /* **A click on a link is ours, and the program in the pty never sees it.**
      With mouse reporting on, xterm reports a click to the program *and* opens the
      link, so Claude Code opened its own file pane beside the conversation over
@@ -325,11 +351,40 @@ function linkPaths(term, checkout, target) {
   let over = null;
   /** @type {((ev: MouseEvent) => void) | null} */
   let held = null;
+  /* **In an agent pane, a row with a path on it is ours, underlined yet or not.**
+     `over` is only set once the provider has answered, and that answer waits on
+     the file list, so a press that beat it went to Claude Code, which opens a
+     path it printed in a pane of its own. So the press asks the matcher itself,
+     which needs no answer from anyone, and the release asks the file list.
+     The whole row rather than the path's cells, because a click beside a path
+     reached Claude Code too. A drawer shell keeps the link's cells only: there
+     the program asking for the mouse is vim or htop, and a row is theirs.
+     The cost: a click on such a row no longer expands or collapses anything in
+     Claude Code, and a click on a path that turns out not to be a file does
+     nothing at all. */
+  const claim = (/** @type {MouseEvent} */ e) => {
+    const spot = term.element && cellUnder(term, term.element, e, agent);
+    if (!spot) return null;
+    const paths = matched(spot.found.text).filter((h) => h.kind === 'path');
+    if (!paths.length) return null;
+    const hit = paths.find((h) => spot.at >= h.start && spot.at < h.end);
+    return (/** @type {MouseEvent} */ ev) => {
+      if (hit?.kind !== 'path' || !pathClick) return;
+      if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > DRAG_PX) return;
+      const open = pathClick;
+      const asked = pathCheck ? pathCheck({ checkout: checkout.path, target, paths: [hit.path] }) : Promise.resolve([true]);
+      void asked.then((ok) => {
+        if (ok[0]) open({ checkout: checkout.path, target, path: hit.path, line: hit.line, last: hit.last, col: hit.col, ev });
+      }, () => {});
+    };
+  };
   term.element?.addEventListener('mousedown', (/** @type {MouseEvent} */ e) => {
     down = { x: e.clientX, y: e.clientY };
     held = null;
-    if (e.button !== 0 || !over || term.modes.mouseTrackingMode === 'none') return;
-    held = over;
+    if (e.button !== 0 || term.modes.mouseTrackingMode === 'none') return;
+    const link = over;
+    held = link ? (ev) => { if (over === link) link(ev); } : agent ? claim(e) : null;
+    if (!held) return;
     e.preventDefault();
     e.stopPropagation();
     term.focus();
@@ -339,7 +394,7 @@ function linkPaths(term, checkout, target) {
     const act = held;
     held = null;
     e.stopPropagation();
-    if (over === act) act(e);
+    act(e);
   }, true);
   /* **An OSC 8 hyperlink is xterm's own link, and it never reaches the provider
      below.** xterm checks its built-in OSC 8 provider first, and with no
@@ -414,12 +469,7 @@ function linkPaths(term, checkout, target) {
       /* A path needs somewhere to open, and that is wired at boot; a URL needs only
          the daemon. So the gate is per hit rather than over the whole provider —
          it used to return nothing at all, which would now cost the URLs too. */
-      /* The story prefix is this pane's checkout's: two projects can track
-         their work in two places, and a ref means what its own repo says. */
-      const story = snapshotOf(checkout.path)?.story_prefix ?? null;
-      // A slash command is a skill only to an agent, and a click has to be able to type it.
-      const hits = linksIn(text, { story, slash: agent && !!commandClick })
-        .filter((h) => (h.kind !== 'path' || pathClick) && (h.kind !== 'cmd' || commandClick));
+      const hits = matched(text);
       /* A bare host is asked about as a file too, and a file of that name wins:
          `notes.io` in the workspace is the file, not a website. */
       const asked = hits.filter((h) => h.kind === 'path' || (h.kind === 'url' && h.bare && pathClick));

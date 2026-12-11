@@ -3671,6 +3671,76 @@ try {
     .then(() => check(true, 'and leaves the row once every shell is closed'),
       () => check(false, 'and leaves the row once every shell is closed'))
 
+  /* --- in an agent pane, a row with a path on it never reaches the agent ------ */
+
+  /* **Two ways a click still reached Claude Code**: beside the path on its row,
+     and on the path itself before the file list had answered and the underline
+     was there. So an agent pane takes the whole row, and decides at the press.
+     The fake agent's `mouse` turns reporting on and logs each report. A word on
+     a row without a path is what proves reporting was on. The press on the path
+     is dispatched in the same task as the move, so the provider's answer, which
+     waits on a fetch, cannot have landed: `over` is null by construction. Its
+     own session, because the fake stays raw for the rest of its life. */
+  const { session: mouser } = await t.api('POST', '/api/worktree', { name: 'mouser' })
+  await t.settled(mouser)
+  fs.writeFileSync(path.join((await t.session(mouser)).cwd, 'deep.txt'), 'one\ntwo is the line\nthree\n')
+  await page.waitForSelector(`#rail .sess[data-id="${mouser}"]`, { timeout: 5000 })
+  await page.click(`#rail .sess[data-id="${mouser}"]`)
+  const agentLog = path.join(path.dirname(reported), 'agent')
+  /* Typed until the fake has made its log: the fake prints nothing at start, so
+     there is no prompt to wait for, and a line typed before the socket is up is
+     lost. */
+  for (let tries = 0; tries < 20 && !fs.existsSync(agentLog); tries++) {
+    await page.$eval('#termwrap .termhost:not([hidden]) .xterm-helper-textarea',
+      (t) => /** @type {HTMLTextAreaElement} */ (t).focus()).catch(() => {})
+    await page.keyboard.type(`mouse ${agentLog}`)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(500)
+  }
+  /** The middle of a cell of the agent pane, 1-based, by the arithmetic
+   *  `cellUnder` in term.js uses. */
+  const [paneRows, paneCols] = fs.readFileSync(`${agentLog}.size`, 'utf8').split(' ').map(Number)
+  await page.waitForTimeout(500)
+  const cellOf = (/** @type {number} */ row, /** @type {number} */ col) => page.$eval(
+    '#termwrap .termhost:not([hidden]) .xterm-screen', (el, [r, c, rows, cols]) => {
+      const box = el.getBoundingClientRect()
+      return { x: box.left + (c - 0.5) * box.width / cols, y: box.top + (r - 0.5) * box.height / rows }
+    }, [row, col, paneRows, paneCols])
+  // `plain words only` on the first row, `Changed deep.txt:2 in place` on the second.
+  const rowed = { plain: await cellOf(1, 3), beside: await cellOf(2, 25), path: await cellOf(2, 11) }
+  const agentSent = () => (fs.existsSync(agentLog) ? fs.readFileSync(agentLog, 'utf8').length : -1)
+  await page.mouse.move(rowed.plain.x, rowed.plain.y)
+  await page.mouse.click(rowed.plain.x, rowed.plain.y)
+  let plainSent = 0
+  for (let tries = 0; tries < 20 && plainSent <= 0; tries++) {
+    await page.waitForTimeout(150)
+    plainSent = agentSent()
+  }
+  await page.waitForTimeout(600)
+  await page.mouse.move(rowed.beside.x, rowed.beside.y)
+  await page.mouse.click(rowed.beside.x, rowed.beside.y)
+  await page.waitForTimeout(600)
+  const besideSent = agentSent() - plainSent
+  const besideOpened = await page.$eval('#fvoverlay', (o) => o.classList.contains('on')).catch(() => false)
+  await page.mouse.move(rowed.path.x, rowed.path.y + 120)
+  await page.waitForTimeout(600)
+  await page.evaluate(({ x, y }) => {
+    const at = document.elementFromPoint(x, y)
+    const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, view: window }
+    at?.dispatchEvent(new MouseEvent('mousemove', opts))
+    at?.dispatchEvent(new MouseEvent('mousedown', { ...opts, buttons: 1 }))
+    at?.dispatchEvent(new MouseEvent('mouseup', opts))
+  }, rowed.path)
+  const earlyOpened = await page.waitForFunction(
+    () => !!document.querySelector('#fvoverlay.on') && document.getElementById('fvpath')?.textContent === 'deep.txt',
+    null, { timeout: 5000 }).then(() => true).catch(() => false)
+  await page.waitForTimeout(300)
+  const earlySent = agentSent() - plainSent - besideSent
+  check(plainSent > 0 && besideSent === 0 && !besideOpened && earlyOpened && earlySent === 0,
+    `an agent row with a path is ours, beside the path and before the underline, got ${JSON.stringify({ plainSent, besideSent, besideOpened, earlyOpened, earlySent })}`)
+  await page.keyboard.press('Escape')
+  await page.click(`#rail .sess[data-id="${session}"]`)
+
   /* --- sleep from a row's menu ------------------------------------------------ */
 
   /* The menu item is the daemon's `sleep::now` behind a greyed rule: a session

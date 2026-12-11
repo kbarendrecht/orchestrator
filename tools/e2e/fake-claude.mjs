@@ -319,8 +319,32 @@ const started = async () => {
   // Typed input is a turn too, so a flow can drive one over the pty websocket.
   process.stdin.setEncoding('utf8')
   let buf = ''
+  /** Where the mouse reports go once `mouse <file>` has turned reporting on. */
+  let mouseLog = ''
   process.stdin.on('data', async (chunk) => {
+    if (mouseLog) {
+      fs.appendFileSync(mouseLog, (chunk.match(/\x1b\[<[\d;]+[Mm]/g) ?? []).join(''))
+      return
+    }
     buf += chunk
+    /* **`mouse <file>` asks for mouse reports the way Claude Code does**, prints
+       a row with a path on it and one without, and writes every report after it
+       to the file. Claude Code opens a clicked path in a pane of its own, so
+       which clicks reach the program is the contract page-check holds. Raw, or
+       the line discipline holds each report until a newline that never comes.
+       The rows go to the top of a cleared screen and the size to `<file>.size`,
+       so the test can find them by cell: a macOS agent pane is a canvas, with no
+       text in the DOM to measure. */
+    const asked = buf.match(/^mouse (\S+)[\r\n]/)
+    if (asked) {
+      buf = ''
+      mouseLog = asked[1]
+      fs.writeFileSync(`${mouseLog}.size`, `${process.stdout.rows} ${process.stdout.columns}`)
+      fs.writeFileSync(mouseLog, '')
+      process.stdin.setRawMode?.(true)
+      process.stdout.write('\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[Hplain words only\r\nChanged deep.txt:2 in place\r\n')
+      return
+    }
     let nl
     while ((nl = buf.search(/[\r\n]/)) >= 0) {
       const line = buf.slice(0, nl).trim()

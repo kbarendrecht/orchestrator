@@ -205,12 +205,26 @@ Shift extends a selection. Claude Code acts on that report: it opens a clicked
 path in a file pane of its own, beside the conversation, over the file this app
 just opened. So `term.js` takes the press in a capture listener on `term.element`,
 above both xterm listeners (the report and the linkifier), and runs the link's
-action from the release itself. Only while reporting is on, and only on a link:
-any other click still reaches the program, so a tool row still expands. The cost
-is a drag that starts on a link, which Claude Code no longer sees and so selects
-nothing. `page-check` holds it with a shell in SGR mouse mode: the word beside the
-path must be reported, the path must not. SGR because the drawer forwards
-`onData` only, and the older encoding arrives on `onBinary`.
+action from the release itself. Only while reporting is on. The cost is a drag
+that starts on a link, which Claude Code no longer sees and so selects nothing.
+`page-check` holds it with a shell in SGR mouse mode: the word beside the path
+must be reported, the path must not. SGR because the drawer forwards `onData`
+only, and the older encoding arrives on `onBinary`.
+**In an agent pane the whole row is ours, and the press decides without the
+underline.** Keyed on the link alone, two clicks still reached Claude Code: one
+beside the path, and one on the path before the file list had answered, since the
+underline waits on that fetch. So the press runs the matcher itself, which is
+synchronous, takes any row with a path on it, and the release asks the file list.
+Measured on Claude Code 2.1.341 by driving it in a pty with SGR clicks: it opens
+its pane on a path in its own prose, on the path's cells only, and does nothing
+for a tool header, a diff row or a path in your prompt. The row is wider than
+that on purpose, because a click beside a path was seen reaching it on a row this
+measurement never drew. The cost: a click on such a row no longer expands
+anything in Claude Code. A drawer shell keeps the link's cells, because there the
+program asking for the mouse is vim. `page-check` holds both halves with the
+fake agent's `mouse` line: beside the path is not reported, and a press
+dispatched in the same task as the move, so before any answer, opens the file and
+is not reported either.
 **A drag is not a click, and xterm thinks it is**: it activates a link when the
 press and the release land on the same one, however far the pointer went. So
 `term.js` records the press and refuses a release more than `DRAG_PX` away, by
