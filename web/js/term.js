@@ -285,12 +285,9 @@ const commandSeen = new Map();
  *  and holding a key to do it is the thing you forget. The modifier still works:
  *  it is the same link either way.
  *
- *  **What that costs is one thing, and it is xterm's rule rather than a choice.**
- *  `shouldForceSelection` withholds the mouse report for Shift only (Option on
- *  macOS), so a click on a path is reported to whatever asked for `?1003h` *as
- *  well as* opening the file. In an agent pane that means Claude Code sees the
- *  click too. Read from the vendored source. Shift would avoid it and is not
- *  available: on macOS xterm spends it on extending a selection.
+ *  **xterm would report that click to the program as well**, and Claude Code
+ *  answers it with a file pane of its own, so `linkPaths` keeps a click on a link
+ *  from the program while it reports the mouse. Its comment has the how.
  *
  *  The guard against underlining a sentence is `pathlink.js` instead, and its
  *  refusals are most of what it does.
@@ -314,20 +311,52 @@ function linkPaths(term, checkout, target) {
      is recorded before xterm's own handler sees the press. */
   let down = { x: 0, y: 0 };
   const agent = target.startsWith('session:');
+  /* **A click on a link is ours, and the program in the pty never sees it.**
+     With mouse reporting on, xterm reports a click to the program *and* opens the
+     link, so Claude Code opened its own file pane beside the conversation over
+     every path we had just opened in ours. Both xterm listeners, the report on
+     `term.element` and the linkifier on the screen inside it, sit below this
+     capture listener, so stopping the press here stops both, and the release runs
+     the link's own action instead. Only while reporting is on: without it xterm's
+     linkifier already does exactly this, and it also owns the selection.
+     The cost: a drag that *starts* on a link no longer reaches the program, so
+     Claude Code selects nothing from there. */
+  /** @type {((ev: MouseEvent) => void) | null} */
+  let over = null;
+  /** @type {((ev: MouseEvent) => void) | null} */
+  let held = null;
   term.element?.addEventListener('mousedown', (/** @type {MouseEvent} */ e) => {
     down = { x: e.clientX, y: e.clientY };
+    held = null;
+    if (e.button !== 0 || !over || term.modes.mouseTrackingMode === 'none') return;
+    held = over;
+    e.preventDefault();
+    e.stopPropagation();
+    term.focus();
+  }, true);
+  term.element?.addEventListener('mouseup', (/** @type {MouseEvent} */ e) => {
+    if (!held) return;
+    const act = held;
+    held = null;
+    e.stopPropagation();
+    if (over === act) act(e);
   }, true);
   /* **An OSC 8 hyperlink is xterm's own link, and it never reaches the provider
      below.** xterm checks its built-in OSC 8 provider first, and with no
      `linkHandler` it opens the link with `confirm()` and `window.open()`, which
      both do nothing in this webview. Claude Code prints its links that way. */
+  const openOsc = (/** @type {MouseEvent} */ ev, /** @type {string} */ uri) => {
+    if (ev.button !== 0) return;
+    if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > DRAG_PX) return;
+    ev.preventDefault();
+    openUrl(checkout, uri);
+  };
   term.options.linkHandler = {
-    activate: (/** @type {MouseEvent} */ ev, /** @type {string} */ uri) => {
-      if (ev.button !== 0) return;
-      if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > DRAG_PX) return;
-      ev.preventDefault();
-      openUrl(checkout, uri);
+    activate: openOsc,
+    hover: (/** @type {MouseEvent} */ _ev, /** @type {string} */ uri) => {
+      over = (ev) => openOsc(ev, uri);
     },
+    leave: () => { over = null; },
   };
   term.registerLinkProvider({
     provideLinks(/** @type {number} */ y, /** @type {(l: any) => void} */ callback) {
@@ -337,22 +366,9 @@ function linkPaths(term, checkout, target) {
       const { text, from, map } = found;
       /** @param {ReturnType<typeof linksIn>} hits */
       const answer = (hits) => {
-        const links = hits.map((h) => ({
-          text: h.kind === 'url' ? h.url : h.kind === 'ref' ? h.ref : h.kind === 'git' ? h.name
-            : h.kind === 'cmd' ? h.cmd : h.kind === 'slash' ? `/${h.name}` : h.path,
-          // `end` is the last cell rather than one past it, which is xterm's own
-          // convention — read from the OSC-8 provider in the vendored build.
-          range: { start: cell(h.start, map, from), end: cell(h.end - 1, map, from) },
-          hover: (/** @type {MouseEvent} */ ev) => {
-            const said = h.kind === 'path' ? pathHover?.({ checkout: checkout.path, target, path: h.path })
-              // What the click does, which is `onCommandClick`'s choice in app.js.
-              : h.kind === 'cmd' ? (target.startsWith('session:') ? 'run it in this session'
-                : 'type it into a new shell in the drawer')
-                : h.kind === 'slash' ? 'run it in this session' : null;
-            if (said) showTip(said, ev);
-          },
-          leave: hideTip,
-          activate: (/** @type {MouseEvent} */ ev) => {
+        const links = hits.map((h) => {
+          /** @param {MouseEvent} ev */
+          const activate = (ev) => {
             hideTip();
             /* **The main button only.** xterm activates a link on mouse-up for any
                button, so a right-click ran the click's action under the menu it
@@ -369,8 +385,29 @@ function linkPaths(term, checkout, target) {
             pathClick?.({
               checkout: checkout.path, target, path: h.path, line: h.line, last: h.last, col: h.col, ev,
             });
-          },
-        }));
+          };
+          return {
+            text: h.kind === 'url' ? h.url : h.kind === 'ref' ? h.ref : h.kind === 'git' ? h.name
+              : h.kind === 'cmd' ? h.cmd : h.kind === 'slash' ? `/${h.name}` : h.path,
+            // `end` is the last cell rather than one past it, which is xterm's own
+            // convention — read from the OSC-8 provider in the vendored build.
+            range: { start: cell(h.start, map, from), end: cell(h.end - 1, map, from) },
+            hover: (/** @type {MouseEvent} */ ev) => {
+              over = activate;
+              const said = h.kind === 'path' ? pathHover?.({ checkout: checkout.path, target, path: h.path })
+                // What the click does, which is `onCommandClick`'s choice in app.js.
+                : h.kind === 'cmd' ? (target.startsWith('session:') ? 'run it in this session'
+                  : 'type it into a new shell in the drawer')
+                  : h.kind === 'slash' ? 'run it in this session' : null;
+              if (said) showTip(said, ev);
+            },
+            leave: () => {
+              if (over === activate) over = null;
+              hideTip();
+            },
+            activate,
+          };
+        });
         underlined.set(term, { from, text, hits });
         callback(links.length ? links : undefined);
       };

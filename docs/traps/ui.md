@@ -198,12 +198,19 @@ replaces its links. **The right-click reads that answer rather than asking
 again**, because it has to decide in the event whether to take the menu from the
 drawer's: the path menu opens where an underline is, and nowhere else.
 
-**The click still reaches the agent, and that is xterm's rule.**
-`shouldForceSelection` withholds the mouse report for Shift only (Option on
-macOS), so a click on a path is reported to whatever asked for `?1003h` *and*
-opens the file. In an agent pane Claude Code sees it too. Read from the vendored
-source. Shift would avoid it and is not available: on macOS xterm spends it on
-extending a selection.
+**A click on a link is kept from the program, because xterm would send it to both.**
+With mouse reporting on, xterm reports a click to whatever asked for `?1000h` *and*
+opens the link; only Shift (Option on macOS) withholds the report, and on macOS
+Shift extends a selection. Claude Code acts on that report: it opens a clicked
+path in a file pane of its own, beside the conversation, over the file this app
+just opened. So `term.js` takes the press in a capture listener on `term.element`,
+above both xterm listeners (the report and the linkifier), and runs the link's
+action from the release itself. Only while reporting is on, and only on a link:
+any other click still reaches the program, so a tool row still expands. The cost
+is a drag that starts on a link, which Claude Code no longer sees and so selects
+nothing. `page-check` holds it with a shell in SGR mouse mode: the word beside the
+path must be reported, the path must not. SGR because the drawer forwards
+`onData` only, and the older encoding arrives on `onBinary`.
 **A drag is not a click, and xterm thinks it is**: it activates a link when the
 press and the release land on the same one, however far the pointer went. So
 `term.js` records the press and refuses a release more than `DRAG_PX` away, by

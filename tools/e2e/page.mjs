@@ -2964,6 +2964,53 @@ try {
     () => !document.querySelector('#fvsrc .editarea') && !!document.querySelector('#fvsrc .fnrow'),
     null, { timeout: 5000 })
 
+  /* --- a click on a link never reaches a program that reports the mouse ------- */
+
+  /* **Claude Code asks for mouse reports, and then opens a path click itself**,
+     in a pane of its own beside the conversation, over the file we just opened in
+     ours. xterm reports a click to the program and opens the link both, so
+     `term.js` takes a click on a link before xterm sees it. A shell stands in for
+     the agent: `?1000h` with `?1006h` is the same request (the SGR encoding is
+     the one `onData` carries, so the one the pty can get), and `cat` with the line discipline's
+     buffering off writes every reported byte the moment it arrives. The word half
+     is what gives this power: it proves reporting was on, so an empty file after
+     the path click means the click was kept, not that nothing was ever sent. */
+  await page.keyboard.press('Escape')
+  await focusTerm()
+  const reported = path.join(fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'orchd-m-')), 'in')
+  await page.keyboard.type(
+    `printf 'mouse on de%s.txt:2 x\\n\\033[?1000h\\033[?1006h' ep; stty -icanon -echo; cat > ${reported}`)
+  await page.keyboard.press('Enter')
+  const tracked = {
+    path: await pointAt('mouse on deep.txt:2 x', 9, 17),
+    word: await pointAt('mouse on deep.txt:2 x', 0, 5),
+  }
+  const sent = () => (fs.existsSync(reported) ? fs.readFileSync(reported).length : -1)
+  await page.mouse.move(tracked.word.x, tracked.word.y - 60)
+  await page.mouse.move(tracked.word.x, tracked.word.y)
+  await page.mouse.click(tracked.word.x, tracked.word.y)
+  let wordSent = 0
+  for (let tries = 0; tries < 20 && wordSent <= 0; tries++) {
+    await page.waitForTimeout(150)
+    wordSent = sent()
+  }
+  // Past the double-click interval, or the path click is the second half of one.
+  await page.waitForTimeout(600)
+  await hoverLink(tracked.path)
+  await page.mouse.click(tracked.path.x, tracked.path.y)
+  const keptOpened = await page.waitForFunction(
+    () => !!document.querySelector('#fvoverlay.on') && document.getElementById('fvpath')?.textContent === 'deep.txt',
+    null, { timeout: 5000 }).then(() => true).catch(() => false)
+  await page.waitForTimeout(300)
+  const pathSent = sent() - wordSent
+  check(wordSent > 0 && keptOpened && pathSent === 0,
+    `a click on a path opens it and is not reported to the program, got ${JSON.stringify({ wordSent, keptOpened, pathSent })}`)
+  await page.keyboard.press('Escape')
+  await focusTerm()
+  await page.keyboard.press('Control+C')
+  await page.keyboard.type("stty sane; printf '\\033[?1006l\\033[?1000l'")
+  await page.keyboard.press('Enter')
+
   /* --- a bare name, a range, and two files with one name ---------------------- */
 
   /* **An agent prints a file name, not a path**, and joining that onto the pty's
