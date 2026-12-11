@@ -3022,7 +3022,10 @@ try {
      asked. */
   fs.mkdirSync(path.join(tree, 'far/down/below'), { recursive: true })
   fs.writeFileSync(path.join(tree, 'far/down/below/Lonely.txt'), 'a\nb\nc\nd\ne\n')
-  await page.keyboard.press('Escape')
+  /* Closed by its button, and only when open: an Escape with nothing to close
+     reaches the shell, which reads it and the `p` of the next line as a
+     history search, and the line this prints is never run. */
+  if (await page.$('#fvoverlay.on')) await page.click('#fvclose')
   await focusTerm()
   await page.keyboard.type("printf 'see Lonel%s.txt:2-4 now\\n' y")
   await page.keyboard.press('Enter')
