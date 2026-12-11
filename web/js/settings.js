@@ -330,8 +330,8 @@ async function loadFeatures() {
   }
 }
 
-/** Write the features to `host.json` at once. They reach each daemon when it
- *  next starts, which the help under them says. */
+/** Write the features to `host.json` and restart the app: each daemon reads
+ *  them only as its `--feature` at start, so a save alone changes nothing. */
 function saveFeatures() {
   const box = ctl('setgrill');
   const on = !!box.checked;
@@ -342,8 +342,17 @@ function saveFeatures() {
     } catch (e) {
       box.checked = !on;
       $('setnote').textContent = `could not save the features: ${reason(e)}`;
+      return;
     } finally {
       if (!featuresLoading) box.disabled = false;
+    }
+    // The same restart the config save does, and the same answer in a browser
+    // tab, which has no window to restart.
+    $('setnote').textContent = 'saved, restarting\u2026';
+    try {
+      await callHost('/api/window/restart');
+    } catch (e) {
+      $('setnote').textContent = `saved, restart orchd to apply (${reason(e)})`;
     }
   })();
   return featuresSaving;
