@@ -400,6 +400,12 @@ pub fn checkout_detached(tree: &Path, at: &str) -> Result<()> {
 /// not. Step 3: the branch may have moved on instead, in which case the working
 /// tree the conversation describes is not the one being rebuilt — that comes back
 /// as the tip so the caller can say so.
+///
+/// Only origin is asked when the recorded commit is still local. A branch that was
+/// never pushed is the common way to get here, and searching every remote for it
+/// was a `fetch --all` that could not succeed, 4s on a Mac against a big upstream.
+/// A branch on some other remote then resumes at the recorded commit, which is the
+/// code the conversation ran on anyway.
 pub fn worktree_rebuild(
     main: &Path,
     path: &Path,
@@ -410,11 +416,17 @@ pub fn worktree_rebuild(
     if branch_exists(main, branch) {
         git(main, &["worktree", "add", &path_str, branch])?;
     } else {
+        let reachable = git_ok(main, &["cat-file", "-e", &format!("{recorded}^{{commit}}")]);
         // The head ref lives on the fork; `remote_branch` tries origin first and
         // then any remote, so a fork not named origin still resolves (§6).
-        if let Some(remote) = remote_branch(main, branch) {
+        let remote = if reachable {
+            remote_branch_from(main, branch, Some("origin"))
+        } else {
+            remote_branch(main, branch)
+        };
+        if let Some(remote) = remote {
             git(main, &["worktree", "add", &path_str, "-b", branch, &remote])?;
-        } else if git_ok(main, &["cat-file", "-e", &format!("{recorded}^{{commit}}")]) {
+        } else if reachable {
             // Nothing to track, but the commit the conversation ran on is still
             // reachable, so the branch is recreated where it left off.
             git(

@@ -1931,6 +1931,50 @@ fn reports_the_tip_when_the_branch_moved_on() {
     assert_eq!(moved.as_deref(), Some(tip.as_str()));
 }
 
+/// A repo whose branch `feature` lives only on a remote named `fork`, one commit
+/// past the returned sha, which is reachable locally.
+fn feature_only_on_fork() -> (std::path::PathBuf, std::path::PathBuf, String, String) {
+    let repo = scratch_repo();
+    let fork = repo.join("fork");
+    git(&repo, &["clone", "-q", ".", fork.to_str().unwrap()]).unwrap();
+    git(&fork, &["switch", "-q", "-c", "feature"]).unwrap();
+    git(
+        &fork,
+        &["commit", "-q", "--allow-empty", "-m", "on the fork"],
+    )
+    .unwrap();
+    let tip = git(&fork, &["rev-parse", "HEAD"])
+        .unwrap()
+        .trim()
+        .to_string();
+    git(&repo, &["remote", "add", "fork", fork.to_str().unwrap()]).unwrap();
+    let recorded = git(&repo, &["rev-parse", "HEAD"])
+        .unwrap()
+        .trim()
+        .to_string();
+    (
+        repo.clone(),
+        repo.join(".claude/worktrees/wt"),
+        recorded,
+        tip,
+    )
+}
+
+#[test]
+fn a_reachable_record_resumes_without_searching_every_remote() {
+    let (repo, wt, recorded, _) = feature_only_on_fork();
+    let moved = worktree_rebuild(&repo, &wt, "feature", &recorded).unwrap();
+    assert!(moved.is_none(), "rebuilt at the record, not the fork's tip");
+    assert_eq!(head_sha(&wt).unwrap(), recorded);
+}
+
+#[test]
+fn no_record_still_finds_the_branch_on_any_remote() {
+    let (repo, wt, _, tip) = feature_only_on_fork();
+    let moved = worktree_rebuild(&repo, &wt, "feature", "").unwrap();
+    assert_eq!(moved.as_deref(), Some(tip.as_str()));
+}
+
 #[test]
 fn refuses_when_neither_the_branch_nor_the_commit_survives() {
     let repo = scratch_repo();
