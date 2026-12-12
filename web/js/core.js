@@ -2330,6 +2330,28 @@ export const IS_MAC = window.__ORCH__.platform === 'mac';
 /** The modifier the app's own chords wear: ⌘ on a Mac, Ctrl elsewhere. */
 export const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl';
 
+/** A pane with nothing to list: an icon, a title, one sentence, and at most one
+ *  action, centred. One shape for every empty pane, so "nothing here" and "this
+ *  broke, try again" read as the same kind of answer wherever they appear.
+ *  @param {{ glyph: string[], title: string, text?: string, action?: { label: string, glyph?: string[], run: () => void } }} o */
+export function emptyState({ glyph, title, text, action }) {
+  const box = el('div', 'estate');
+  box.append(icon('estate-ic', 1.4, ...glyph), el('div', 'estate-t', title));
+  if (text) box.append(el('div', 'estate-s', text));
+  if (action) {
+    const b = iconLabel('button', 'dvbtn', action.label, ...(action.glyph ?? []));
+    b.onclick = (e) => { e.stopPropagation(); action.run(); };
+    box.append(b);
+  }
+  return box;
+}
+/** The glyphs those states draw: a page for nothing changed, a circled `!` for a
+ *  fault. */
+export const GLYPH = {
+  page: ['M4 1.75h5.5L12.5 4.75v9.5H4z', 'M9.5 1.75v3h3'],
+  fault: ['M8 1.75a6.25 6.25 0 1 0 0 12.5a6.25 6.25 0 1 0 0-12.5', 'M8 4.8v4', 'M8 11.2h.01'],
+};
+
 /** A name and a chord for an icon button, shown after a short hover.
  *
  *  **For buttons that are only an icon**, which have no visible name: the native

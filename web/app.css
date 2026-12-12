@@ -1582,6 +1582,13 @@ kbd{
    pulsing dot as the empty terminal's "connecting…", so it needs the dot beside
    the words rather than above them. */
 .fempty.counting{display:flex;align-items:center;gap:8px}
+/* The empty state (`emptyState` in core.js): icon, title, one sentence, one
+   action, centred in the pane. */
+.estate{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:40px 16px 24px}
+.estate-ic{display:inline-flex;color:var(--ghost);font-size:calc(20px * var(--fs) / 1.155);margin-bottom:4px}
+.estate-t{font-size:var(--t-body);font-weight:500;color:var(--text)}
+.estate-s{font-size:var(--t-meta);color:var(--faint-solid);max-width:32em;overflow-wrap:anywhere}
+.estate .dvbtn{margin-top:6px}
 /* The empty-terminal hint: a lead line, then the chords that start work. Scoped
    to #termempty so the other empty panes keep their plain one-liner. */
 #termempty .empty-big{display:block;color:var(--dim);font-size:var(--t-body);margin-bottom:11px}

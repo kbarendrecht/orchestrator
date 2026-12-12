@@ -6,7 +6,7 @@
 // knows about strings and nothing about changesets. Three other modules wanted
 // it and none of them wanted a diff.
 
-import { $, FORGE_LABEL, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
+import { $, FORGE_LABEL, emptyState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
 import * as Editor from './editor.js';
 import * as Find from './find.js';
 import * as FileView from './fileview.js';
@@ -437,8 +437,11 @@ function renderFiles() {
         ? (listSum ? el('div', 'fempty', mode === 'head' ? 'Nothing uncommitted.' : 'Nothing to push.') : counting())
         // An omitted list still on its way is not counted yet, not empty.
         : sum || (w.measured && known !== null)
-          ? el('div', 'fempty',
-            w.is_main ? 'Nothing changed in the main checkout.' : 'Nothing changed in this worktree yet.')
+          ? emptyState({
+            glyph: GLYPH.page,
+            title: 'No changes yet',
+            text: w.is_main ? 'Edits in the main checkout show here.' : 'Edits in this worktree show here.',
+          })
           : counting()),
     }]);
   }

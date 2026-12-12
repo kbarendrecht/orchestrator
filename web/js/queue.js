@@ -3,7 +3,7 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, badgesShown, bandOf, call, caret, checkoutBadge, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, badgesShown, bandOf, call, caret, checkoutBadge, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, emptyState, GLYPH, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
 
 /** Above this many, the press asks first.
  *
@@ -80,6 +80,12 @@ function openAllButton(/** @type {import('../repo').Review[]} */ rows) {
   };
   return btn;
 }
+
+/** A clause as a sentence: a capital and a full stop. */
+const sentence = (/** @type {string} */ s) => {
+  const t = s.trim();
+  return t ? `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? '' : '.'}` : '';
+};
 
 let showReviews = true;
 let showBlockedReviews = false;
@@ -227,25 +233,32 @@ function renderReviews() {
        pane explaining that it does not apply is the chrome a fresh install reads as
        a fault. The compiler agrees: `rv.state` cannot be `'off'` here. */
     const pending = !rv || rv.state === 'pending';
-    // Only a real fault gets the red `f`; pending is neutral.
-    const label = pending ? 'polling…' : 'unavailable';
     // `reason` belongs to the degraded variant alone; the others simply have none.
     const why = rv && 'reason' in rv ? rv.reason : '';
     if (drawHead) {
-      count.appendChild(el('span', pending ? null : 'f', label));
+      /* **A fault says so once, in the pane, not in the head as well.** The empty
+         state below names it and offers the retry; the head keeps its age and the
+         raw cause in its tooltip. Pending has no state to show and says so. */
+      if (pending) count.appendChild(el('span', null, 'polling…'));
       /* The failed poll's own age: `reviews_fetched` is stamped on a degraded poll
          too, so this says how long ago it last tried, the same line the PR pane
          and a healthy queue show. Pending has no poll to date. */
-      if (hasAge && !pending) count.appendChild(clock('prage', snap.reviews_age_ms, ' ago', ' · '));
+      if (hasAge && !pending) count.appendChild(clock('prage', snap.reviews_age_ms, ' ago', ''));
       head.appendChild(count);
       head.appendChild(refresh);
       head.title = why;
       head.onclick = () => { showReviews = !showReviews; renderReviews(); };
     }
     if (drawList) {
-      list.appendChild(el('div', 'fempty', pending
-        ? 'waiting for the first poll'
-        : `reviews unavailable\n${why.slice(0, 160)}`));
+      list.appendChild(pending
+        ? el('div', 'fempty', 'waiting for the first poll')
+        : emptyState({
+          glyph: GLYPH.fault,
+          title: 'Reviews unavailable',
+          // The cause's first clause, as a sentence; the whole of it is the head's tooltip.
+          text: sentence(why.split(':')[0]),
+          action: { label: 'Try again', glyph: ['M13.4 8A5.4 5.4 0 1 1 11.7 4', 'M12 1.6V4.3H9.3'], run: () => /** @type {HTMLElement | null} */ (document.querySelector('#rvhead .rvrefresh'))?.click() },
+        }));
     }
     return;
   }
