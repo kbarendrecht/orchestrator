@@ -233,6 +233,10 @@ function renderReviews() {
     const why = rv && 'reason' in rv ? rv.reason : '';
     if (drawHead) {
       count.appendChild(el('span', pending ? null : 'f', label));
+      /* The failed poll's own age: `reviews_fetched` is stamped on a degraded poll
+         too, so this says how long ago it last tried, the same line the PR pane
+         and a healthy queue show. Pending has no poll to date. */
+      if (hasAge && !pending) count.appendChild(clock('prage', snap.reviews_age_ms, ' ago', ' · '));
       head.appendChild(count);
       head.appendChild(refresh);
       head.title = why;
