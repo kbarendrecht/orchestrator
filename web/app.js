@@ -843,6 +843,7 @@ function renderContext() {
   $('brand').title = CHECKOUTS.length === 1
     ? `orchd ${snap.version || ''}\n\n${repoSummary(activeCheckout())}`.trim()
     : `orchd ${snap.version || ''}`.trim();
+  $('ctxcrumb').textContent = (s && checkoutOf(s.id)?.name) || activeCheckout().name || '';
   $('ctxname').textContent = s ? Rail.rowName(s, { id: wsId }) : (wsId || 'no session');
   // The split under a diff or a file (#52) is this same session, so it wears the same name.
   $('agentname').textContent = $('ctxname').textContent;
