@@ -1701,7 +1701,7 @@ export function wordsPr(/** @type {import('../snapshot').SessionView} */ s) {
 
 /** A session whose grill waits on you: the agent sits in `orch wait` and questions
  *  are open (`web/js/grill.js`). Claude Code ends the turn while that wait runs in
- *  the background, so without this the rail read "turn complete" for an agent that
+ *  the background, so without this the rail read "idle" for an agent that
  *  is blocked on you — and "working" before the wait moved to the background. */
 export function grillWaiting(/** @type {import('../snapshot').SessionView} */ s) {
   return !!(s.queue?.waiting && s.grill && !s.grill.finished && s.grill.open > 0);
@@ -1718,11 +1718,11 @@ export function stateLabel(/** @type {import('../snapshot').SessionView} */ s) {
       if (s.state.reason === 'asked_a_question') return 'asked a question';
       if (s.state.reason === 'needs_permission') return 'needs permission';
       if (s.state.reason === 'ready') return 'ready';
-      // Said rather than folded into "turn complete", because it is the opposite
+      // Said rather than folded into "idle", because it is the opposite
       // claim: the turn did not complete, you stopped it, and there is more of it
       // owed. Same word the resume nudge uses about a session it offers to continue.
       if (s.state.reason === 'interrupted') return 'interrupted';
-      return 'turn complete';
+      return 'idle';
     case 'build_failing': return s.state.summary || 'build failing';
     case 'error': return s.state.message || 'error';
     // One word for both: a session whose process ended and one archived by a
