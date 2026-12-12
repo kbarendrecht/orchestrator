@@ -3,7 +3,7 @@
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
 import {
-$, AGENT_LABEL, callFor, checkoutOf, getOn, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
+$, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
 } from './js/core.js';
 import { onThemeChange } from './js/theme.js';
 import { detailEl, symbolAt } from './js/source.js';
@@ -1629,6 +1629,23 @@ for (const dt of document.querySelectorAll('[data-mod]')) {
   const title = dt.getAttribute('title');
   if (title) dt.setAttribute('title', title.replace(/MOD/g, MOD_LABEL));
 }
+/* **The legend's chords as key chips**, after the substitution above so the
+   chips carry the platform's modifier. A `/` between two keys is "or" and stays
+   a word, as does a lower-case word such as `scroll`; a `/` at the end is the
+   key itself (`MOD /`). Dots in the colour legend are left alone. */
+for (const dt of document.querySelectorAll('.keys dt')) {
+  if (dt.children.length) continue;
+  const parts = (dt.textContent ?? '').split(/[\s\u00a0]+/).filter(Boolean);
+  const box = el('span', 'kchips');
+  parts.forEach((k, i) => {
+    const word = (k === '/' && i < parts.length - 1) || /^[a-z]{2,}$/.test(k);
+    box.appendChild(word ? el('span', 'kword', k === '/' ? 'or' : k) : el('kbd', 'kchip', k));
+  });
+  dt.replaceChildren(box);
+}
+tipOn($('gearbtn'), 'Settings');
+tipOn($('keysbtn'), 'Help', 'MOD Shift ?');
+tipOn($('killbtn'), 'End this session');
 // A chord only a Mac has, which is the menu bar's ⌘W; see `orchClose`.
 for (const row of document.querySelectorAll('[data-maconly]')) /** @type {HTMLElement} */ (row).hidden = !IS_MAC;
 $('dcollapse').onclick = () => setDrawerCollapsed(!drawerCollapsed);

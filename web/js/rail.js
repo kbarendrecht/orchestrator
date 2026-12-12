@@ -1390,7 +1390,8 @@ function searchField() {
   field.type = 'button';
   field.title = `Search conversations · ${MOD_LABEL} Shift K`;
   field.append(icon('arcglass', 1.5, ...GLASS),
-    el('span', 'arcq', 'search conversations'), el('span', 'arcn', `${MOD_LABEL} Shift K`));
+    el('span', 'arcq', 'search conversations'), keyChips('MOD Shift K'));
+  /** @type {HTMLElement} */ (field.lastElementChild).classList.add('arcn');
   field.onclick = () => openSearch();
   return field;
 }

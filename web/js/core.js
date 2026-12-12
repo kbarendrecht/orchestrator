@@ -2330,6 +2330,37 @@ export const IS_MAC = window.__ORCH__.platform === 'mac';
 /** The modifier the app's own chords wear: ⌘ on a Mac, Ctrl elsewhere. */
 export const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl';
 
+/** A name and a chord for an icon button, shown after a short hover.
+ *
+ *  **For buttons that are only an icon**, which have no visible name: the native
+ *  `title` takes a second and a half and cannot show a chord as keys. 400ms, so a
+ *  pointer crossing the bar on its way somewhere else does not set one off. The
+ *  `title` is taken off and kept as `aria-label`, or the two would both show. */
+let tipTimer = 0;
+export function tipOn(/** @type {HTMLElement} */ target, /** @type {string} */ label, /** @type {string} */ chord = '') {
+  target.removeAttribute('title');
+  if (!target.getAttribute('aria-label')) target.setAttribute('aria-label', label);
+  const hide = () => { clearTimeout(tipTimer); document.getElementById('tip')?.remove(); };
+  target.addEventListener('pointerenter', () => {
+    hide();
+    tipTimer = window.setTimeout(() => {
+      if (!target.isConnected || !target.matches(':hover')) return;
+      const tip = el('div', 'tip');
+      tip.id = 'tip';
+      tip.setAttribute('role', 'tooltip');
+      tip.append(el('span', null, label));
+      if (chord) tip.append(keyChips(chord));
+      document.body.appendChild(tip);
+      const r = target.getBoundingClientRect();
+      const w = tip.getBoundingClientRect().width;
+      tip.style.left = `${Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6))}px`;
+      tip.style.top = `${r.bottom + 6}px`;
+    }, 400);
+  });
+  target.addEventListener('pointerleave', hide);
+  target.addEventListener('pointerdown', hide);
+}
+
 /** A chord as key chips: `Ctrl Shift N` becomes three small boxed keys.
  *
  *  One component for every chord the board prints, so a chord reads the same in

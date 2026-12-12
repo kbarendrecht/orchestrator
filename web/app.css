@@ -880,13 +880,10 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 /* The chord that opens the palette, in the field that opens it. */
-.arcn{
-  font-family:var(--sans);font-size:var(--t-label);color:var(--faint-solid);
-  white-space:nowrap;flex:0 0 auto;
-}
+.arcn{white-space:nowrap;flex:0 0 auto}
 /* Gone on a narrow rail, where it squeezed the placeholder; the field's tooltip
    still names the chord. */
-@container (max-width:250px){ .arcn{display:none} }
+@container (max-width:250px){ .arcfield .arcn{display:none} }   /* outranks `.kchips` */
 
 /* The settings pane's project colours: a swatch per band, ringed when picked,
    and "auto" for the order's own. `--sw` is the band, set per button. */
@@ -1520,9 +1517,16 @@ button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
    heavier, which is what tells a chord from two stray punctuation marks (#2,
    "a dakje and a backtick next to the Shell name"). One rule, where there were
    three copies of a bordered box drifting apart. */
+/* An icon button's name and chord (`tipOn` in core.js). Floats like a menu. */
+.tip{
+  position:fixed;z-index:120;display:flex;align-items:center;gap:8px;padding:5px 8px;pointer-events:none;
+  font-size:var(--t-meta);color:var(--text);white-space:nowrap;
+  background:var(--raised);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 6px 18px rgba(0,0,0,.45);
+}
 /* A chord as boxed keys (`keyChips` in core.js): the rail's add rows, the search
    field and the tooltips all print a chord this way. */
-.kchips{display:inline-flex;gap:3px;flex:0 0 auto}
+.kchips{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}
+.kword{font-size:var(--t-label);color:var(--faint-solid);margin:0 2px}
 .kchip{
   display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;
   font:500 var(--t-label)/1 var(--sans);color:var(--dim);
