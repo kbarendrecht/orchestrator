@@ -1594,7 +1594,10 @@ kbd{
 .fempty.counting{display:flex;align-items:center;gap:8px}
 /* The empty state (`emptyState` in core.js): icon, title, one sentence, one
    action, centred in the pane. */
-.estate{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:40px 16px 24px}
+/* Centred in the pane's height, not hung from its top: `min-height:100%` resolves
+   against the scrolling pane it is a direct child of, and where that pane only
+   fits its rows (the review queue, not dragged) it falls back to its own height. */
+.estate{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;padding:24px 16px;min-height:100%;box-sizing:border-box}
 .estate-ic{display:inline-flex;color:var(--ghost);font-size:calc(20px * var(--fs) / 1.155);margin-bottom:4px}
 .estate-t{font-size:var(--t-body);font-weight:500;color:var(--text)}
 .estate-s{font-size:var(--t-meta);color:var(--faint-solid);max-width:32em;overflow-wrap:anywhere}
