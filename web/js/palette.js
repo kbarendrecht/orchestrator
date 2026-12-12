@@ -87,7 +87,7 @@ export const MIN_CONTRAST = 4.5;
  *  values `app.css` declares. `tools/check-palette.mjs` asserts that, so the two
  *  cannot drift.
  */
-export const DEFAULT = { bg: '#0A0A0B', panel: '#101012', text: '#E8E8EA' };
+export const DEFAULT = { bg: '#09090C', panel: '#101014', text: '#E8E8EC' };
 
 /* Where each token sits between two of the three inputs.
  *

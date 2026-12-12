@@ -33,19 +33,19 @@
   font-weight:400;font-style:normal;font-display:swap}
 
 :root{
-  --bg:#0A0A0B;
-  --surface:#101012;
-  --raised:#1C1C1E;
+  --bg:#09090C;
+  --surface:#101014;
+  --raised:#1C1C20;
   /* One step below --raised, for a row under the cursor. Selected keeps --raised,
      so hovering a row no longer paints it the same fill as the one you are on. */
-  --hover:#171719;
-  --line:#28282A;
-  --line-soft:#212123;
-  --text:#E8E8EA;
-  --dim:#B8B8BA;
+  --hover:#17171B;
+  --line:#28282C;
+  --line-soft:#212125;
+  --text:#E8E8EC;
+  --dim:#B8B8BC;
   --faint:#00000000;
-  --faint-solid:#9A9A9C;
-  --ghost:#818183;
+  --faint-solid:#9A9A9D;
+  --ghost:#818184;
 
   /* Keyboard focus, kept deliberately off the state palette: one neutral
      near-white signal — a ring on controls, a border on text inputs — so amber

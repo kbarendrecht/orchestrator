@@ -83,13 +83,13 @@ for (const [name, hue] of Object.entries({
    three inputs, and the ground, text and greys here moved with them; the twelve
    hues are the terminal's own and did not. */
 const SHIPPED_TERM = {
-  background: '#0a0a0b', foreground: '#e8e8ea', cursor: '#e8e8ea',
-  black: '#0a0a0b', red: '#c9615a', green: '#5fa97c', yellow: '#e0a244',
-  blue: '#4c9aaf', magenta: '#9a7aa0', cyan: '#3e9aaf', white: '#e8e8ea',
-  brightBlack: '#606061', brightRed: '#d6756e', brightGreen: '#74bb90',
+  background: '#09090c', foreground: '#e8e8ec', cursor: '#e8e8ec',
+  black: '#09090c', red: '#c9615a', green: '#5fa97c', yellow: '#e0a244',
+  blue: '#4c9aaf', magenta: '#9a7aa0', cyan: '#3e9aaf', white: '#e8e8ec',
+  brightBlack: '#5f5f63', brightRed: '#d6756e', brightGreen: '#74bb90',
   brightYellow: '#edb55c', brightBlue: '#63aec2', brightMagenta: '#b08fb6',
   brightCyan: '#57aec2', brightWhite: '#ffffff',
-  selectionBackground: '#2a2a2b',
+  selectionBackground: '#29292c',
 };
 const term = termColours(DEFAULT);
 for (const [name, want] of Object.entries(SHIPPED_TERM)) {
