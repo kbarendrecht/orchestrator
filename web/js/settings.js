@@ -696,7 +696,7 @@ async function saveSettings() {
 }
 
 /** The bundled face each role falls back to when a custom name is cleared. */
-const THEME_DEF_KEY = { ui: 'plexsans', mono: 'plex', code: 'jetbrains' };
+const THEME_DEF_KEY = { ui: 'inter', mono: 'plex', code: 'jetbrains' };
 
 /** What each font role is called in the pane, and which size rides with it. */
 /** @type {{ role: import('./theme.js').Role, size: 'termSize' | 'diffSize' | null, step?: string }[]} */

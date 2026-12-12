@@ -1535,16 +1535,17 @@ export const ZOOM = { key: 'orch.uiZoom', def: 1, min: 0.8, max: 1.5, step: 0.05
  *  three times.** The stored value is still a scale — it has to be, because `--fs`
  *  multiplies every font size in the sheet and the terminal reads it as a ratio —
  *  but "115%" answers a different question from "12px" and the pane was asking both
- *  under one heading. 13px is the body's declared size before `--fs`, so the default
- *  reads as 15px, which is the size a ruler would give you.
+ *  under one heading. `BODY_PX` is the body's declared size before `--fs`, so the
+ *  default reads as 13px, which is the size a ruler would give you.
  */
-const UI_PX_AT = (/** @type {number} */ z) => Math.round(13 * FS_BASE * z);
+const BODY_PX = 11.25;   // `--t-body` in app.css, before `--fs`
+const UI_PX_AT = (/** @type {number} */ z) => Math.round(BODY_PX * FS_BASE * z);
 export const uiPx = () => UI_PX_AT(zoomScale);
 export const UI_PX_MIN = UI_PX_AT(ZOOM.min);
 export const UI_PX_MAX = UI_PX_AT(ZOOM.max);
 
 /** Set the interface size by the px the pane shows. Rounds back to a scale. */
-export const setUiPx = (/** @type {number} */ px) => setZoom(px / (13 * FS_BASE));
+export const setUiPx = (/** @type {number} */ px) => setZoom(px / (BODY_PX * FS_BASE));
 
 /** The user-facing scale, where 1 is the default. */
 export let zoomScale = ZOOM.def;

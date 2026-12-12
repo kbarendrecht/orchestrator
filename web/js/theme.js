@@ -57,7 +57,7 @@ export const FONTS = {
 
 const THEME_DEF = {
   ...Palette.DEFAULT,
-  ui: 'plexsans',
+  ui: 'inter',
   mono: 'plex',
   code: 'jetbrains',
   /** Terminal font size before the interface scale multiplies it — `term.js`'s old
