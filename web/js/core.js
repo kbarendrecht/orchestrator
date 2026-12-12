@@ -2330,6 +2330,18 @@ export const IS_MAC = window.__ORCH__.platform === 'mac';
 /** The modifier the app's own chords wear: ⌘ on a Mac, Ctrl elsewhere. */
 export const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl';
 
+/** A chord as key chips: `Ctrl Shift N` becomes three small boxed keys.
+ *
+ *  One component for every chord the board prints, so a chord reads the same in
+ *  the rail, the search field and a tooltip. Split on spaces; `MOD` is the
+ *  platform's modifier, the same substitution the legend gets at boot. */
+export function keyChips(/** @type {string} */ chord) {
+  const box = el('span', 'kchips');
+  box.setAttribute('aria-hidden', 'true');
+  for (const k of chord.split(' ').filter(Boolean)) box.appendChild(el('kbd', 'kchip', k === 'MOD' ? MOD_LABEL : k));
+  return box;
+}
+
 /**
  * Whether `e` carries the app modifier and nothing that would make it a
  * different chord.

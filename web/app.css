@@ -445,13 +445,13 @@ button.ctx-btn:hover{color:var(--text)}
    which is the header it stands in for, so opening a second project moves the name
    rather than restyling it. */
 .ws-title{
-  display:flex;align-items:center;gap:8px;padding:8px 15px 5px;
+  display:flex;align-items:center;gap:8px;padding:12px 18px 4px;
   position:sticky;top:0;background:var(--panel-ground,var(--surface));z-index:2;
 }
 /* It carries the project's name in the same face the multi-checkout header uses.
    A span rather than that header's button: with one project there is nowhere to
    switch to, so it is a label and must not offer itself as a control. */
-.co-name.solo{cursor:default;color:var(--text)}
+.co-name.solo{cursor:default;color:var(--faint-solid);font-size:var(--t-meta);font-weight:500}
 .ws-count{
   font-family:var(--sans);font-size:var(--t-label);color:var(--faint-solid);
   margin-left:auto;white-space:nowrap;
@@ -474,16 +474,21 @@ button.ctx-btn:hover{color:var(--text)}
    that needs it. Clipping the word was the other answer and it is worse: a control
    reading `archiv` is one nobody can finish reading. `mise run page-check`
    measures both ends. */
-.ws-add{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:7px 15px 11px}
+/* The two add buttons and the archive, a row each, inset like the sessions
+   above them. Rows rather than one wrapping line, so the labels can say what
+   they make and the chords can sit beside them. */
+.ws-add{display:flex;flex-direction:column;align-items:stretch;gap:1px;padding:2px 8px 10px;container-type:inline-size}
 /* Small buttons rather than two words and a dot: a drawn plus, the noun in the
    interface font, and a hover fill that says where the press lands. */
 .addbtn{
-  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px;margin-left:-8px;
+  display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;margin:0;
   font-family:var(--sans);font-size:var(--t-body);color:var(--faint-solid);
   background:none;border:0;border-radius:var(--r);cursor:pointer;
   transition:color .15s,background .15s;flex:0 0 auto;white-space:nowrap;
 }
-.addbtn + .addbtn{margin-left:0}
+.addlbl{flex:1 1 auto;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis}
+/* The chord goes before the label does: a rail dragged narrow keeps the words. */
+@container (max-width:240px){ .ws-add .kchips{display:none} }
 .addbtn:hover:not([disabled]){color:var(--text);background:var(--hover)}
 .addic{display:inline-flex;font-size:var(--t-body)}
 /* Dimmed rather than hidden: main being occupied is the answer to "why can I not
@@ -650,21 +655,27 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .plus:hover:not(:disabled){color:var(--text);background:var(--raised)}
 .plus:disabled{color:#2E2E2E;cursor:not-allowed}
 
+/* **One line per session**: the dot, the name, and the state word right-aligned
+   where the second line used to hold it. 32px, so a laptop screen shows twice the
+   sessions it did. Inset by 8px with a rounded fill, the way the add rows under
+   the list are. Wraps only for the blocked-edits warning, which takes a line of
+   its own. */
 .sess{
-  width:100%;display:block;padding:9px 15px 0;position:relative;text-align:left;
-  border-left:2px solid transparent;transition:background .12s,opacity .18s;
+  display:flex;align-items:center;flex-wrap:wrap;gap:0 10px;width:calc(100% - 16px);margin:1px 8px;
+  min-height:32px;padding:0 10px;position:relative;text-align:left;border-radius:var(--r);
+  transition:background .12s,opacity .18s;
 }
 .sess:hover{background:var(--hover)}
 /* The row a context menu is open on, held until the menu closes: the pointer has
    moved into the menu by then, so hover alone would leave no row marked. */
 .sess[data-menu-open]{background:var(--hover);box-shadow:inset 0 0 0 1px var(--faint-solid)}
 .sess[aria-current="true"][data-menu-open]{background:var(--raised)}
-.sess[aria-current="true"]{background:var(--raised);border-left-color:var(--text)}
+.sess[aria-current="true"]{background:var(--raised)}
 /* Where a dragged session will land: a line on the edge of the row under the
    pointer. An inset shadow rather than a border, so the line moves nothing. */
 .sess.drop-before{box-shadow:inset 0 2px 0 var(--text)}
 .sess.drop-after{box-shadow:inset 0 -2px 0 var(--text)}
-.sess-row{display:flex;align-items:center;gap:8px}
+.sess-row{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;height:32px}
 .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;background:#6B6B6B}
 .dot.blocked{background:var(--attn)}
 /* Handed to a PR: the work is elsewhere now, so it wears a ring rather than a
@@ -740,7 +751,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .sess-name.pending{font-style:italic;color:var(--dim)}
 .sess-name.pending::after{content:'…'}
 .sess-sub{
-  display:flex;align-items:center;gap:13px;padding-left:14px;margin-top:2px;
+  display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;max-width:60%;
   font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid);
   white-space:nowrap;min-width:0;overflow:hidden;
 }
@@ -785,7 +796,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    this row, not asking you to. */
 .sess-restart{color:var(--work);margin-left:6px}
 .sess-state.build{color:var(--bad)}
-.sess-pad{height:11px}
+.sess-pad{display:none}
 .sess-id{font-family:var(--mono);font-size:var(--t-label);color:var(--faint-solid);flex:0 0 auto}
 /* Says a row is a copy of the one above it, and nothing more. Outlined rather
    than filled, and in the faint grey: it explains a duplicate title, it is not a
@@ -821,7 +832,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    alike — what you can add, and what the list is holding back. `margin-left:auto`
    is what claims the gap, the way `.rvcount` does in the review queue's head. */
 .arctoggle{
-  display:inline-flex;align-items:center;gap:6px;margin-left:auto;flex:0 0 auto;height:26px;padding:0 8px;
+  display:flex;align-items:center;gap:10px;width:100%;flex:0 0 auto;height:32px;padding:0 10px;
   font-family:var(--sans);font-size:var(--t-body);color:var(--faint-solid);
   background:none;border:0;border-radius:var(--r);cursor:pointer;transition:color .15s,background .15s;
 }
@@ -983,13 +994,17 @@ body.cpal-sizing{user-select:none}
 
 /* A past conversation. Quieter than a live row, and one line rather than two, so
    twenty of them still read as a list. */
-.sess.arc{padding:6px 15px 7px}
+.sess.arc{display:block;padding:6px 10px 7px}
+/* A past conversation keeps its second line: what it says there is about the
+   tree, not a state, and it has no state word to right-align. */
+.sess.arc .sess-row{height:auto}
+.sess.arc .sess-sub{justify-content:flex-start;max-width:none;padding-left:14px;margin-top:2px}
 /* The PR number on an archived row, in the clock's voice beside it. */
 .sess-pr{font-family:var(--sans);font-size:var(--t-label);color:var(--faint-solid);flex:0 0 auto}
 .sess.arc .sess-name{color:var(--dim)}
 .sess.arc .sess-sub{color:var(--faint-solid);margin-top:0}
 .sess-warn{
-  display:block;padding:0 16px 8px 29px;font-family:var(--sans);
+  display:block;flex-basis:100%;padding:0 0 8px 14px;font-family:var(--sans);
   font-size:var(--t-label);color:var(--bad);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
@@ -1501,6 +1516,14 @@ button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
    heavier, which is what tells a chord from two stray punctuation marks (#2,
    "a dakje and a backtick next to the Shell name"). One rule, where there were
    three copies of a bordered box drifting apart. */
+/* A chord as boxed keys (`keyChips` in core.js): the rail's add rows, the search
+   field and the tooltips all print a chord this way. */
+.kchips{display:inline-flex;gap:3px;flex:0 0 auto}
+.kchip{
+  display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;
+  font:500 var(--t-label)/1 var(--sans);color:var(--dim);
+  background:var(--raised);border:1px solid var(--line);border-radius:4px;box-shadow:none;
+}
 kbd{
   font-family:var(--sans);font-weight:500;font-size:.88em;line-height:1.3;color:var(--dim);
   background:var(--raised);border:1px solid var(--line-soft);border-bottom-color:var(--line);

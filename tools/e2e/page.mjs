@@ -1028,20 +1028,20 @@ try {
 
   /* --- the add row, at every rail width --------------------------------------- */
 
-  /* `+ worktree`, `+ main` and `archived` share one line under the list. They
-     spent a commit on the project header instead, which costs no row — and three
-     labels did not fit: at `COLS.rail.min`, 210px and one drag away, the last of
-     them ran off the right edge, where `.rail`'s `overflow:hidden` swallows it
-     silently. The row has the same arithmetic to answer, so it is measured here
-     rather than reasoned about. */
+  /* The two add buttons and `archived` are a row each under the list. They spent
+     a commit on the project header instead, which costs no row — and three labels
+     did not fit: at `COLS.rail.min`, 210px and one drag away, the last of them ran
+     off the right edge, where `.rail`'s `overflow:hidden` swallows it silently.
+     The rows have the same arithmetic to answer, so it is measured here rather
+     than reasoned about. */
   const { session: doomed } = await t.api('POST', '/api/worktree', { name: 'archive-me' })
   await t.settled(doomed)
   await t.api('POST', `/api/session/${doomed}/kill`)
   await page.waitForFunction(() => !!document.querySelector('#rail .ws-add .arctoggle'),
     null, { timeout: 15_000 })
 
-  const addText = await page.$$eval('#rail .ws-add .addbtn', (b) => b.map((x) => x.textContent))
-  check(addText.join('|') === 'Worktree|Main',
+  const addText = await page.$$eval('#rail .ws-add .addbtn', (b) => b.map((x) => x.querySelector('.addlbl')?.textContent))
+  check(addText.join('|') === 'New worktree session|New main session',
     `the add row carries both verbs, got ${JSON.stringify(addText)}`)
   check(await page.locator('#rail .ws-title .addbtn').count() === 0,
     'and the project header carries none of them')
@@ -1374,11 +1374,11 @@ try {
     const Rail = await import('/js/rail.js')
     const c = core.activeCheckout()
     const real = core.snapshotOf(c.path)
-    const before = [...document.querySelectorAll('#rail .addbtn')].find((b) => b.textContent === 'Worktree')
+    const before = [...document.querySelectorAll('#rail .addbtn')].find((b) => b.querySelector('.addlbl')?.textContent === 'New worktree session')
     if (!real || !before) return 'no add row'
     core.receive(c, { ...real, sessions: real.sessions.map((s, i) => (i === 0 ? { ...s, title: `${s.title ?? ''} renamed` } : s)) })
     Rail.render()
-    const after = [...document.querySelectorAll('#rail .addbtn')].find((b) => b.textContent === 'Worktree')
+    const after = [...document.querySelectorAll('#rail .addbtn')].find((b) => b.querySelector('.addlbl')?.textContent === 'New worktree session')
     core.receive(c, real)
     Rail.render()
     return before === after && before.isConnected

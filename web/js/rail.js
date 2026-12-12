@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, activeCheckout, badgesShown, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, bandOf, byNewest, call, callFor, callHost, callOn, caret, checkoutBadge, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, promptBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getHost, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, terms, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
+import { $, activeCheckout, badgesShown, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, bandOf, byNewest, call, callFor, callHost, callOn, caret, checkoutBadge, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, promptBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getHost, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, terms, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
 import * as Open from './open.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -1909,7 +1909,7 @@ function startingRow() {
   return row;
 }
 
-/** The two ways to start a session and the archive, on one line under the list.
+/** The two ways to start a session and the archive, a row each under the list.
  *
  *  **Under the list, not on the header, and that was tried the other way.** The
  *  verbs spent a commit on `checkoutHead`, which costs no row and puts them beside
@@ -1944,7 +1944,7 @@ function addRow(c, state) {
      dead until a restart. */
   const cutting = creating()
     || (state.sessions.some((/** @type {import('../snapshot').SessionView} */ s) => pending(s) && !isArchived(s)) ? 'creating a worktree' : null);
-  const tree = addButton('Worktree');
+  const tree = addButton('New worktree session', 'MOD N');
   tree.disabled = !!cutting;
   /* Naming a worktree is not a control: it is shift-click and `Shift N`, and it
      stays in this tooltip because that is the only place it is ever discovered. */
@@ -1973,7 +1973,7 @@ function addRow(c, state) {
     ? state.sessions.find((/** @type {import('../snapshot').SessionView} */ s) => s.id === heldBy) ?? { title: null, id: heldBy }
     : null;
   const several = !!state.several_in_main;
-  const inMain = addButton('Main');
+  const inMain = addButton('New main session', 'MOD Shift N');
   // Occupied, or already making something: the second reason is the one that used
   // to be invisible, and pressing through it is how you get two of them.
   inMain.disabled = !main || (!!occupant && !several) || !!creating();
@@ -2000,11 +2000,11 @@ function addRow(c, state) {
   return row;
 }
 
-/** One of the add row's two buttons: a drawn plus and the noun. The chord is in
- *  the tooltip, not on the button, so the button is as wide as its label. */
-function addButton(/** @type {string} */ label) {
+/** One of the add row's two buttons: a drawn plus, what it makes, and its chord
+ *  as key chips. A narrow rail drops the chips before the words. */
+function addButton(/** @type {string} */ label, /** @type {string} */ chord) {
   const b = el('button', 'addbtn');
-  b.append(icon('addic', 1.6, 'M8 3.5v9M3.5 8h9'), label);
+  b.append(icon('addic', 1.6, 'M8 3.5v9M3.5 8h9'), el('span', 'addlbl', label), keyChips(chord));
   return b;
 }
 
