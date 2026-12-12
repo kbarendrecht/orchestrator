@@ -650,7 +650,17 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
   font-family:var(--sans);font-size:var(--t-body);border-radius:var(--r);
   color:var(--faint-solid);cursor:pointer;background:none;border:0;transition:color .15s,background .15s;
 }
-.railbtn.addco:hover{color:var(--text);background:var(--hover)}
+.railbtn.addco:hover,.railbtn.addco[data-menu-open]{color:var(--text);background:var(--hover)}
+/* The menu as Open project's panel (`openPanel` in core.js): the recent projects
+   by name and path, then Browse under a line. */
+.ctxmenu.panel{padding:6px;background:var(--surface);border-color:var(--line);box-shadow:0 16px 40px rgba(0,0,0,.55)}
+.ctxmenu .opgrp{padding:4px 10px 4px;font-size:var(--t-meta);font-weight:500;color:var(--faint-solid)}
+.ctxmenu-item.oprow{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px;font-family:var(--sans);font-size:var(--t-body)}
+.opname2{font-weight:500;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opname2.browse{font-weight:400}
+.oppath2{margin-left:auto;font-family:var(--mono);font-size:var(--t-label);color:var(--faint-solid);
+  flex:0 1 auto;min-width:0;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctxmenu .opsep{height:1px;background:var(--line);margin:5px 4px}
 
 .plus{
   font-family:var(--sans);font-size:var(--t-title);line-height:1;color:var(--ghost);
@@ -967,7 +977,7 @@ body.cpal-sizing{user-select:none}
 
 /* The rail's own foot: `+ open project`, below every project and above the PR
    pane. Outside `.rail-scroll`, so an open archive cannot push it away. */
-.railfoot{flex:0 0 auto;border-top:1px solid var(--line)}
+.railfoot{flex:0 0 auto}
 /* A file held over the terminal: the pane says it will take it. */
 #termwrap.dropping{box-shadow:inset 0 0 0 2px var(--work)}
 /* After a restart, above the sessions: how many it cut off, and Continue. */

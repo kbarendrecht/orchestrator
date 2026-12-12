@@ -2065,9 +2065,46 @@ function menuRow(/** @type {MenuItem} */ [label, cls, handler]) {
 }
 
 export function closeMenu() {
-  $('ctxmenu').hidden = true;
+  const menu = $('ctxmenu');
+  if (!menu.hidden && menuAnchor) closed = { on: menuAnchor, at: performance.now() };
+  menu.hidden = true;
+  // A panel set its own width; a context menu opened next sizes to its items.
+  menu.classList.remove('panel');
+  menu.style.width = '';
   menuAnchor?.removeAttribute('data-menu-open');
   menuAnchor = null;
+}
+
+/** Whether the menu was open on `anchor` a moment ago.
+ *
+ *  A press on the button that opened a panel closes it on `pointerdown`, before
+ *  the button's own click — so without this the click opens it straight back
+ *  up, and the button could never put its own panel away. */
+/** @type {{ on: HTMLElement | null, at: number }} */
+let closed = { on: null, at: 0 };
+export const justClosedOn = (/** @type {HTMLElement} */ anchor) =>
+  closed.on === anchor && performance.now() - closed.at < 400;
+
+/** The menu as a panel over a rail button: `rows` in it, as wide as the rail,
+ *  opening upward from `anchor`.
+ *
+ *  **The menu element, not a second popup**, so every way a menu is dismissed —
+ *  a press outside it, a scroll under it, the window losing focus, Escape —
+ *  dismisses this too, and nothing here has to repeat them. */
+export function openPanel(/** @type {HTMLElement} */ anchor, /** @type {HTMLElement[]} */ rows) {
+  const menu = $('ctxmenu');
+  menuAnchor?.removeAttribute('data-menu-open');
+  menuAnchor = anchor;
+  anchor.setAttribute('data-menu-open', '');
+  menu.replaceChildren(...rows);
+  menu.classList.add('panel');
+  menu.hidden = false;
+  const a = anchor.getBoundingClientRect();
+  // The rail's width less the 8px the rows are inset by, not the button's own.
+  const f = (anchor.closest('.rail') ?? anchor).getBoundingClientRect();
+  menu.style.left = `${f.left + 8}px`;
+  menu.style.width = `${f.width - 16}px`;
+  menu.style.top = `${Math.max(6, a.top - menu.getBoundingClientRect().height - 6)}px`;
 }
 
 /** What the open menu is pointing at, so a scroll can tell "the row this menu

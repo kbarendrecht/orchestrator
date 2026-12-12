@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, activeCheckout, badgesShown, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, bandOf, byNewest, call, callFor, callHost, callOn, caret, checkoutBadge, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, promptBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getHost, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, terms, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
+import { $, activeCheckout, badgesShown, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, bandOf, byNewest, call, callFor, callHost, callOn, caret, checkoutBadge, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, promptBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getHost, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, justClosedOn, keyChips, mainWorkspace, openPanel, closeMenu, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, terms, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
 import * as Open from './open.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -275,9 +275,13 @@ function checkoutItems(/** @type {import('./core.js').Target} */ c, /** @type {i
 function addCheckoutButton() {
   const btn = el('button', 'railbtn addco');
   // A folder, drawn: the verb is opening one, and the `+` it had said "add a row".
-  btn.append(icon('addic', 1.5, 'M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z'), 'Open project');
+  btn.append(icon('addic', 1.5, FOLDER), 'Open project');
   btn.title = 'Open another project beside this one';
-  btn.onclick = async (ev) => {
+  /* **A panel that opens up from the button**, as wide as the rail: each recent
+     project by name with its path beside it, since two checkouts of one repository
+     share a name and differ exactly in the path, then Browse under a line. */
+  btn.onclick = async () => {
+    if (justClosedOn(btn)) return;     // this press put the panel away
     let recent = [];
     try {
       ({ recent } = await getHost('/api/host/recent'));
@@ -285,13 +289,35 @@ function addCheckoutButton() {
       // The list is a convenience; the dialog still works without it.
       toast(reason(e), true);
     }
-    const items = recent.slice(0, 8).map((/** @type {{ path: string, name?: string }} */ r) =>
-      [r.name, null, () => addCheckout(r.path)]);
-    items.push(['browse\u2026', null, browseForCheckout]);
-    openMenu(ev, items);
+    const row = (/** @type {HTMLElement[]} */ parts, /** @type {() => void} */ run) => {
+      const b = el('button', 'ctxmenu-item oprow');
+      b.setAttribute('role', 'menuitem');
+      b.append(...parts);
+      b.onclick = () => { closeMenu(); run(); };
+      return b;
+    };
+    /** @type {HTMLElement[]} */
+    const rows = [];
+    if (recent.length) rows.push(el('div', 'opgrp', 'Recent'));
+    for (const r of recent.slice(0, 8)) {
+      const p = /** @type {{ path: string, name?: string }} */ (r);
+      rows.push(row([el('span', 'opname2', p.name || p.path), el('span', 'oppath2', homeless(p.path), p.path)],
+        () => void addCheckout(p.path)));
+    }
+    if (recent.length) rows.push(el('div', 'opsep'));
+    rows.push(row([icon('addic', 1.5, FOLDER), el('span', 'opname2 browse', 'Browse for a folder\u2026')],
+      () => void browseForCheckout()));
+    openPanel(btn, rows);
   };
   return btn;
 }
+
+/** A folder, drawn: the button's own glyph, and Browse's in its panel. */
+const FOLDER = 'M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z';
+
+/** A path with the home directory as `~`, the way a shell prints it. The page
+ *  cannot ask for `$HOME`, so it is the first two parts of a Linux or macOS home. */
+const homeless = (/** @type {string} */ p) => p.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, '~');
 
 /** Raise the native folder dialog, then review what came back.
  *
@@ -976,11 +1002,11 @@ function fillPrGroup(/** @type {HTMLElement} */ block, /** @type {HTMLElement} *
      place. `snap.pr_poll` earns its place the same way it does in `queue.js` —
      `refreshButton` clears the spinner it started when that counter moves. */
   const hasAge = snap.pr_age_ms != null && !snap.pr_polling;
-  const headSig = paintSig([showPrs, prs, snap.pr_error, snap.pr_poll ?? 0,
+  const headSig = paintSig([showPrs, snap.pr_error, snap.pr_poll ?? 0,
     !!snap.pr_polling, hasAge, band, owner?.name, owner?.colour]);
 
   /** @type {any[]} */
-  const items = [{ key: 'head', sig: headSig, build: () => prHead(prs, owner, band) }];
+  const items = [{ key: 'head', sig: headSig, build: () => prHead(owner, band) }];
   if (!showPrs) {
     reconcile(group, items);
     return;
@@ -1001,12 +1027,11 @@ function fillPrGroup(/** @type {HTMLElement} */ block, /** @type {HTMLElement} *
   reconcile(group, items);
 }
 
-/** The PR pane's head: whose PRs, the count, the poll age and the refresh button.
+/** The PR pane's head: whose PRs, the poll age and the refresh button.
  *
- *  @param {any[]} prs
  *  @param {import('./core.js').Target | null} owner the checkout, with several open
  *  @param {number | null} band */
-function prHead(prs, owner, band) {
+function prHead(owner, band) {
   const head = el('button', 'prgroup-head');
   head.setAttribute('aria-expanded', String(showPrs));
   head.appendChild(caret());
@@ -1019,24 +1044,14 @@ function prHead(prs, owner, band) {
   if (snap.pr_error) {
     count.appendChild(el('b', 'f', 'unavailable'));
     head.title = snap.pr_error;
-  } else {
-    // The total and what is failing. Which PR needs you is on its row's dot and
-    // button, so the head saying it again was a second copy of the same news.
-    const failing = prs.filter(inTrouble).length;
-    const bits = [`${prs.length}`];
-    if (failing) bits.push(`${failing} failing`);
-    count.appendChild(el('b', null, bits.join(' · ')));
-    /* The count ellipsizes at the narrowest rail (#37) — `3 · 2 faili…` — and a
-       hover is then the only way back to the word. The age is deliberately not in
-       here: below 265px it is gone rather than shortened, so promising it in a
-       tooltip would name a number that is not on screen. */
-    count.title = bits.join(' · ');
-    // How long since a poll actually landed. Live-ticked off the snapshot clock
-    // like the rail's other ages, so a poller that is stuck without erroring
-    // reads as stale rather than current. Hidden while a fetch is in flight.
-    if (snap.pr_age_ms != null && !snap.pr_polling) {
-      count.appendChild(clock('prage', snap.pr_age_ms, ' ago', ' · '));
-    }
+  } else if (snap.pr_age_ms != null && !snap.pr_polling) {
+    /* **No count and no "N failing"**: every row says its own state on its dot,
+       and which one needs you is its button, so the head repeating either was a
+       second copy of the same news. What is left is how long since a poll
+       actually landed. Live-ticked off the snapshot clock like the rail's other
+       ages, so a poller that is stuck without erroring reads as stale rather than
+       current. Hidden while a fetch is in flight. */
+    count.appendChild(clock('prage', snap.pr_age_ms, ' ago', ''));
   }
   head.appendChild(count);
   /* No badge for the token's source. It used to carry a `⚠` when the token came
