@@ -426,7 +426,11 @@ button.ctx-btn:hover{color:var(--text)}
 .gear + .helpbtn{margin-left:-6px}
 
 /* ---------- rail ---------- */
-.rail{border-right:1px solid var(--line-soft);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
+/* **Tone, not lines, between the chrome and the terminal.** The rail, the
+   changes pane and the process bar share the panel's fill, and the terminal is
+   the one darker well; the step between the two is the edge, so none of them
+   draws a rule against it. The one hairline left is under the top bar. */
+.rail{background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
 .rail-scroll{flex:1;overflow-y:auto;min-height:0}
 .ws{border-bottom:1px solid var(--line-soft)}
 /* **The one place a second layer is deliberate.** A sticky head has to mask the
@@ -1414,7 +1418,7 @@ button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .pv-sent{font-family:var(--sans);font-size:var(--t-label);color:var(--work)}
 
 /* ---------- process drawer ---------- */
-.drawer{border-top:1px solid var(--line-soft);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;height:var(--drawer);flex:0 0 auto;position:relative}
+.drawer{background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;height:var(--drawer);flex:0 0 auto;position:relative}
 /* `empty` is the no-process bar; `collapsed` is the same shape chosen on purpose,
    with processes still running behind the header. Both drop to just the head. */
 .drawer.empty,.drawer.collapsed{height:auto}
@@ -1538,7 +1542,7 @@ kbd{
 .drawer-body .termhost{inset:6px 10px}
 
 /* ---------- files ---------- */
-.files{border-left:1px solid var(--line-soft);background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
+.files{background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
 #filepanes{flex:1;min-height:0;overflow-y:auto}
 /* The file tree (`tree.js`): flat rows inset from the edge, an outline glyph
    for folder and file, names in the interface font and a dot for a change. */
