@@ -2361,7 +2361,6 @@ function forkBadge(/** @type {import('../snapshot').SessionView} */ s) {
   const mark = icon('sess-fork', 1.4, 'M2.5 3a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
     'M10.5 3a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0', 'M6.5 13a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
     'M4 4.5v1a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-1', 'M8 7.5v4');
-  mark.title = 'A fork of another conversation';
   return mark;
 }
 
@@ -2455,10 +2454,9 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
      moment the agent started working. */
   row.appendChild(el('span', sessionDot(s)));
   const liveName = railName(s, w);
-  row.appendChild(el('span', 'sess-name' + (pending(s) ? ' pending' : ''), liveName,
-    `${liveName}\nstarted ${ageLabel(s.created_ms)} ago`));
+  row.appendChild(el('span', 'sess-name' + (pending(s) ? ' pending' : ''), liveName));
   const forked = forkBadge(s);
-  if (forked) row.appendChild(forked);
+  if (forked) row.appendChild(forked).dataset.fact = s.id;
   /* **Another session changed the same files.** On the row rather than the dot,
      which is already two facts (`docs/traps/ui.md`). Only a file git
      cannot merge gets one: the same file merging cleanly is nothing to act on.
@@ -2481,24 +2479,12 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
      every row would be a column of one repeated word and would spend width the
      name needs. One letter, for the width; the card says what it stands for. */
   if (fromMain) row.appendChild(el('span', 'sess-main', 'M')).dataset.fact = s.id;
-  /* **The creation age is in the tooltip now, not on the row (#37).** Two clocks
+  /* **The creation age is in the card now, not on the row (#37).** Two clocks
      sat at opposite ends of one row — this one and the waiting duration below —
      three characters apart, and only one of them is a number you act on. This one
      also took the width the name was being clipped for, which is the wrong way
-     round: the name is what you scan.
-
-     `title` rather than nothing, because "when did I start this" is a real
-     question, just not one worth a column. The waiting time joined it, for the
-     same reason: the row says *that* it waits, the tooltip says how long.
-
-     Computed on `pointerenter` as well as here: the row is not rebuilt as time
-     passes, so a title set once would show the age the row was built at. */
-  const since = () => {
-    const waiting = isWaiting(s) && s.waiting_ms != null && !handedToPr(s);
-    return (waiting ? `waiting ${ageLabel(s.waiting_ms)} · ` : '') + `started ${ageLabel(s.created_ms)} ago`;
-  };
-  btn.title = since();
-  btn.addEventListener('pointerenter', () => { btn.title = since(); });
+     round: the name is what you scan. The card says how long it waits, too, and
+     neither is a `title` any more: the state word opens the card on every row. */
   btn.appendChild(row);
 
   /* **The state word is always last**, so it sits at the same right edge on every
@@ -2517,10 +2503,9 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   if (s.state.state === 'starting') {
     sub.appendChild(clock('', s.created_ms, '', '', s));
   }
+  // The word opens the row's card, which says it in full.
   const word = sub.appendChild(el('span', 'sess-state ' + stateClass(s), stateLabel(s)));
-  // A PR's word opens the card, which says it in full; any other word is its own tooltip.
-  if (wordsPr(s)) word.dataset.fact = s.id;
-  else word.title = stateLabel(s, true);
+  word.dataset.fact = s.id;
   // A session that opened several PRs names the worst and counts the rest; the
   // pane header draws them all.
   if (wordsPr(s) && s.prs.length > 1) word.appendChild(el('span', 'sess-more', ` +${s.prs.length - 1}`));
@@ -3322,8 +3307,14 @@ const stackLink = (/** @type {import('../snapshot').StackView | null} */ l) => !
   : !l.behind ? 'up to date'
   : `${l.behind} behind${l.conflicts ? `, ${plural(l.conflicts, 'conflict')}` : ''}`;
 
-/** The row's card: one line per fact its marks stand for, and only the ones that
- *  are true. Each line is the whole answer in a few words; the PR line opens the
+/** How long ago `s` started and, when it waits on you, for how long. */
+function sinceLine(/** @type {import('../snapshot').SessionView} */ s) {
+  const waiting = isWaiting(s) && s.waiting_ms != null && !handedToPr(s);
+  return `started ${ageLabel(s.created_ms)} ago` + (waiting ? ` · waiting ${ageLabel(s.waiting_ms)}` : '');
+}
+
+/** The row's card: when it started and how long it waits, then one line per fact
+ *  its marks stand for, and only the ones that are true. Each line is the whole answer in a few words; the PR line opens the
  *  PR, the running line the session, and the Stacked and Conflicts lines turn the
  *  card to their own view, which keeps the ladder, the list and their buttons.
  *  @param {import('../snapshot').Snapshot} state
@@ -3343,13 +3334,13 @@ function fillRowCard(state, s, mine) {
   const partners = [...new Set(mine.overlaps.map((o) => o.with))];
   const sides = [...partners.map(nameOf), ...(mine.upstream_conflicts.length ? [state.upstream_ref] : [])];
   const files = new Set([...mine.overlaps.map((o) => o.path), ...mine.upstream_conflicts]).size;
-  const sig = paintSig(['row', railName(s, mine), stateLabel(s, true), stateClass(s), inMain, running,
-    stack, lower, above.length, sides, files]);
-  if (!inMain && !handed && !running.length && !stack && !above.length && !sides.length) return false;
+  const since = sinceLine(s);
+  const sig = paintSig(['row', railName(s, mine), stateLabel(s, true), stateClass(s), since, inMain, running,
+    !!s.forked_from, stack, lower, above.length, sides, files]);
   if (sig === ovSig) return true;
   ovSig = sig;
   // The PR is said in full on its own line, so the title does not say it twice.
-  const card = cardFrame(railName(s, mine), handed ? '' : stateLabel(s), null);
+  const card = cardFrame(railName(s, mine), handed ? '' : stateLabel(s, true), since);
   const lines = card.appendChild(el('div', 'ovc-facts'));
   /** @param {Element} lead @param {string} text @param {string} right @param {(() => void) | null} press */
   const line = (lead, text, right, press, cls = '') => {
@@ -3361,6 +3352,8 @@ function fillRowCard(state, s, mine) {
     return l;
   };
   if (inMain) line(el('span', 'sess-main', 'M'), 'main checkout', '', null);
+  const fork = forkBadge(s);
+  if (fork) line(fork, 'a fork of another conversation', '', null);
   if (handed) {
     line(el('span', 'ovc-ring'), stateLabel(s, true), 'open',
       () => { closeOverlapCard(); showPr(s.id, handed.number); }, ' sess-state ' + stateClass(s));
@@ -3619,7 +3612,9 @@ function spotlight(/** @type {string | null} */ key) {
       ...(chain ? [...chain.below, ...chain.above].map((x) => x.id) : []),
       ...(kind !== 'stack' ? (w?.overlaps ?? []).map((o) => o.with) : []),
     ]);
-    for (const x of state.sessions) if (x.id === sid || other.has(x.workspace)) lit.add(x.id);
+    // A row's own card with nothing else to point at dims nothing.
+    if (kind === 'row' && !other.size) key = null;
+    else for (const x of state.sessions) if (x.id === sid || other.has(x.workspace)) lit.add(x.id);
   }
   rail.classList.toggle('ov-spot', !!key);
   for (const row of rail.querySelectorAll('.sess')) {

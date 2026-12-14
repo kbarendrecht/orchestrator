@@ -1076,15 +1076,23 @@ try {
 
   /* One clock a row, and it is the waiting one. The creation age used to sit hard
      right on every row, three characters from the waiting duration and taking the
-     width the name was clipped for; it is in the row's tooltip now. `.sess-id` is
-     still the archive's, which is why this asks about a *live* row. */
+     width the name was clipped for; it is in the row's card now, which its state
+     word opens. `.sess-id` is still the archive's, which is why this asks about a
+     *live* row. */
   const liveRow = page.locator('#rail .sess[data-id]').first()
   check(await liveRow.locator('.sess-id').count() === 0,
     'a live row draws no creation age')
-  check(/^(waiting .+ · )?started .+ ago$/.test(await liveRow.getAttribute('title') ?? ''),
-    `and carries it in the tooltip instead, got ${JSON.stringify(await liveRow.getAttribute('title'))}`)
+  check(await liveRow.getAttribute('title') === null, 'and no tooltip either')
+  await liveRow.locator('.sess-state').hover()
+  const since = await page.waitForFunction(() => {
+    const c = document.querySelector('.ovcard:not([hidden])')
+    return c ? c.querySelector('.ovc-sub')?.textContent ?? '' : null
+  }, null, { timeout: 3000 }).then((h) => h.jsonValue()).catch(() => null)
+  check(/^started .+ ago( · waiting .+)?$/.test(since ?? ''),
+    `hovering the state word opens the card, which says when it started, got ${JSON.stringify(since)}`)
+  await page.mouse.move(700, 450)
   /* The waiting duration went the same way: the row says *that* it waits, the
-     tooltip says how long. Only a start keeps a clock on the row. */
+     card says how long. Only a start keeps a clock on the row. */
   const clocked = await page.$$eval('#rail .sess[data-id] .sess-sub', (subs) => subs
     .filter((sub) => sub.querySelector('[data-clock]') && sub.querySelector('.sess-state')?.textContent !== 'starting')
     .length)
