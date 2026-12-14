@@ -61,7 +61,8 @@ static RT: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 /// The replacement is started from the exit path rather than from the command,
 /// because the point of a restart here is the *sessions*: they are this process's
 /// children and they have to be gone before their successors are spawned, or two
-/// `claude` processes share a worktree. `shutdown` is what makes that true.
+/// `claude` processes share a worktree. The replacement waits for this pid, which
+/// exits only after `shutdown` has stopped them.
 static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The build a restart starts in place of this one, set by
@@ -321,24 +322,25 @@ fn main() {
             Stopping the children waits for each checkout's daemon to end its
             sessions and exit, measured at 1.2s for the sessions and 5.8s for the
             process. Waited for here, on the event loop, the window could neither
-            close nor redraw, and the desktop called it not responding. The order
-            the restart depends on is kept: children gone, then the replacement,
-            then the exit. */
+            close nor redraw, and the desktop called it not responding. */
             for window in app_handle.webview_windows().values() {
                 let _ = window.hide();
             }
             let ah = app_handle.clone();
             std::thread::spawn(move || {
-                shutdown();
-                /* **The successor starts here, not on the main thread.** The
-                closure below may never run: once Homebrew has replaced the bundle
-                under a running app, macOS can end the main loop first. A spawn
-                does not need the main thread, and the successor waits for this pid
-                before it takes the lock, so the order holds: children gone, the
-                successor, then the exit. */
+                /* **The successor is spawned before the children are stopped, and
+                waits for this pid.** Spawned after, anything that ends this process
+                during those seconds ends the restart with it: a Quit from the Dock
+                or ⌘Q on a window that has just vanished is answered by AppKit
+                directly, without `ExitRequested`, and once Homebrew has replaced the
+                bundle macOS can end the main loop on its own. The order still holds
+                for sessions: the successor waits for this pid, which exits after
+                `shutdown`, and a checkout whose old daemon outlives an early exit is
+                guarded by that checkout's own lock. */
                 if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
                     relaunch();
                 }
+                shutdown();
                 let main = ah.clone();
                 let ran = ah.run_on_main_thread(move || {
                     main.cleanup_before_exit();
@@ -1455,7 +1457,7 @@ fn relaunch() {
         Err(e) => return tracing::error!("cannot restart, no path to this binary: {e}"),
     };
     // Before the spawn, so a restart that goes wrong names the step it reached.
-    tracing::info!("restart: children stopped, starting {}", exe.display());
+    tracing::info!("restart: starting {}", exe.display());
     let args = handoff_args(std::env::args_os().skip(1), std::process::id());
     match std::process::Command::new(&exe).args(&args).spawn() {
         Ok(child) => tracing::info!(pid = child.id(), "restarting"),
@@ -1860,7 +1862,7 @@ impl WindowControl for TauriWindow {
             // process that will spawn their replacements. So verify there is a
             // binary to come back as *before* committing to the close — a restart
             // that cannot happen must refuse rather than take every live session
-            // with it. `relaunch` runs after `shutdown`, too late to change course.
+            // with it. `relaunch` runs on the exit path, too late to change course.
             WindowCmd::Restart => {
                 request_restart(&self.app, None);
             }
