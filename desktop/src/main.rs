@@ -993,8 +993,17 @@ fn boot_daemon(
                     and a port and 32 hex characters cannot carry a quote. `#splash`
                     tells the board to play the landing, the second half of the
                     splash's motion; the `navigate` fallback below carries no such
-                    mark, so a late hand-off simply opens the board still. */
-                    if let Err(e) = w.eval(format!("location.replace('{url}#splash')")) {
+                    mark, so a late hand-off simply opens the board still.
+
+                    **Two frames after the grow, not in the same turn.** WKWebView
+                    keeps showing the old page's last frame until the new one
+                    paints, and replacing right after `set_size` meant that frame
+                    was the splash centred in 520x340, sitting in the board-sized
+                    window. Two frames let the splash recentre first, so the
+                    landing starts from where the mark actually is. */
+                    if let Err(e) = w.eval(format!(
+                        "requestAnimationFrame(()=>requestAnimationFrame(()=>location.replace('{url}#splash')))"
+                    )) {
                         tracing::warn!("the replace hand-off did not run: {e}");
                     }
                     /* **A hand-off that silently does not happen is a window stuck
