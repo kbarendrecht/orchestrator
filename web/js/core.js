@@ -364,6 +364,24 @@ const badgeListeners = [];
 export const badgesShown = () => alwaysBadges || CHECKOUTS.length > 1;
 export const badgesAlways = () => alwaysBadges;
 export function onBadgesChange(/** @type {() => void} */ fn) { badgeListeners.push(fn); }
+/* Compact rail rows: 28px rather than 34, as a class on the root so the rail's
+ * CSS is the whole of it and nothing re-renders. This browser's, like the badges. */
+const COMPACT_KEY = 'orch.compactRail';
+document.documentElement.classList.toggle('rail-compact', (() => {
+  try {
+    return localStorage.getItem(COMPACT_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+})());
+export const railCompact = () => document.documentElement.classList.contains('rail-compact');
+export function setRailCompact(/** @type {boolean} */ on) {
+  document.documentElement.classList.toggle('rail-compact', on);
+  try {
+    if (on) localStorage.setItem(COMPACT_KEY, '1');
+    else localStorage.removeItem(COMPACT_KEY);
+  } catch (e) { /* kept for this page only */ }
+}
 export function setBadgesAlways(/** @type {boolean} */ on) {
   alwaysBadges = on;
   try {

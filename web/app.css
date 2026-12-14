@@ -111,8 +111,9 @@
   /* **Kept in step with `COLS` in `app.js`**, which is the default a drag resets
      to and the floor a stored width is read against. Two copies of one number,
      and a fresh install takes this one while a reset takes that one. */
-  --rail:320px;
-  --files:326px;
+  --rail:360px;
+  --files:360px;
+  --sess-h:34px;
   --drawer:210px;
   /* The session under a diff or a file, open (#52); split.js stores a dragged one. */
   --split-h:30vh;
@@ -663,15 +664,16 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .plus:disabled{color:#2E2E2E;cursor:not-allowed}
 
 /* **One line per session**: the dot, the name, and the state word right-aligned
-   where the second line used to hold it. 32px, so a laptop screen shows twice the
-   sessions it did. Inset by 8px with a rounded fill, the way the add rows under
+   where the second line used to hold it. `--sess-h` tall: 34px, or 28px with
+   "compact rail rows" ticked, which is `html.rail-compact`. Inset by 8px with a rounded fill, the way the add rows under
    the list are. Wraps only for the blocked-edits warning, which takes a line of
    its own. */
 .sess{
   display:flex;align-items:center;flex-wrap:wrap;gap:0 10px;width:calc(100% - 16px);margin:0 8px;
-  min-height:28px;padding:0 10px;position:relative;text-align:left;border-radius:var(--r);
+  min-height:var(--sess-h);padding:0 10px;position:relative;text-align:left;border-radius:var(--r);
   transition:background .12s,opacity .18s;
 }
+:root.rail-compact{--sess-h:28px}
 .sess:hover{background:var(--hover)}
 /* The row a context menu is open on, held until the menu closes: the pointer has
    moved into the menu by then, so hover alone would leave no row marked. */
@@ -682,7 +684,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    pointer. An inset shadow rather than a border, so the line moves nothing. */
 .sess.drop-before{box-shadow:inset 0 2px 0 var(--text)}
 .sess.drop-after{box-shadow:inset 0 -2px 0 var(--text)}
-.sess-row{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;height:28px}
+.sess-row{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;height:var(--sess-h)}
 .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;background:#6B6B6B}
 .dot.blocked{background:var(--attn)}
 /* Handed to a PR: the work is elsewhere now, so it wears a ring rather than a
@@ -2555,7 +2557,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 /* **A narrow PR pane shows its verbs as icons.** Fix, Handle and Session each
    cost about 70px with their word, and below this width two of them left the title
    a few letters; the word stays on the button's tooltip and its `aria-label`.
-   Under the 320px rail it opens at, so the words show until the rail is dragged
+   Under the 360px rail it opens at, so the words show until the rail is dragged
    narrower: at 400px they were icons at the default width. */
 @container (max-width:280px){
   .prrow :is(.pract,.jump) .ilbl{display:none}

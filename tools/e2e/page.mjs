@@ -1186,7 +1186,7 @@ try {
      that passes is a gate that has quietly stopped asking. The contract is what
      the comparison says: narrowing a pane may shorten its header's text and may
      not grow its header. */
-  const headWide = await headHeight('--files', 326, '#rvhead')
+  const headWide = await headHeight('--files', 360, '#rvhead')
   const headNarrow = await headHeight('--files', 230, '#rvhead')
   check(headWide > 0 && headNarrow === headWide,
     `the review head is no taller at its floor than at its default, got ${headNarrow}px against ${headWide}px`)
