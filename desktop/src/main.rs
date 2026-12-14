@@ -44,12 +44,11 @@ static LINKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Whether the window is showing the board yet.
 ///
-/// **The splash must not be remembered as the window's geometry.** It is 520x340
-/// and centred, and `remember_window` fires on its `Resized`/`Moved` events like
-/// any other — so it wrote that size into `window.json`, and because 520x340 is
-/// below the board's own minimum, the next launch *rejected* the file and fell
-/// back to the default size. The remembered size was being destroyed on every
-/// boot by the loading screen, and the position with it.
+/// **The splash must not be remembered as the window's geometry.**
+/// `remember_window` fires on its `Resized`/`Moved` events like any other, and the
+/// maximise applied while it opens is one: the restored size would be recorded
+/// before anybody touched the window. A splash below the board's minimum once
+/// made the next launch reject `window.json` outright.
 static BOARD_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The async runtime handle, so the first-run page can boot a daemon long after
@@ -598,13 +597,7 @@ fn with_app_menu(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     builder
 }
 
-/// A splash window smaller than the board it grows into. Just big enough for the
-/// wordmark and its dots; `boot_daemon` grows it to the real size when the daemon
-/// is up, so the splash reads as a loading card rather than a full empty window.
-const SPLASH_SIZE: (f64, f64) = (520.0, 340.0);
-
-/// Below this the three-column grid stops being three columns. Applied to the board
-/// and re-applied when the splash grows into it.
+/// Below this the three-column grid stops being three columns.
 const MIN_SIZE: (f64, f64) = (1000.0, 600.0);
 
 /// The size to open the board at: the one you left it, or 20% up on the 1440x900
@@ -623,21 +616,20 @@ fn open(
     main: Option<std::path::PathBuf>,
 ) -> Result<()> {
     let splash = splash_url().context("preparing the splash")?;
-    /* A small, centred splash; `boot_daemon` grows it to `board_size` on hand-off.
-    **Except where the window cannot be moved afterwards.** A compositor that
-    places the window keeps its top-left corner where it put it, so growing a
-    520x340 card into a 1728x1080 board leaves the board hanging down and to
-    the right of the spot the splash was centred on, and nothing may pull it
-    back. Opening at the board's size instead means the one placement the
-    compositor makes is the one the board keeps. The splash page is a centred
-    flex column, so it is a wordmark in the middle of the window rather than a
-    card, which is what a splash looks like anyway. */
-    let (size, min) = if can_place_windows() {
-        (SPLASH_SIZE, SPLASH_SIZE)
-    } else {
-        (board_size(), MIN_SIZE)
-    };
-    build_window(app_handle, WebviewUrl::External(splash), size, min, true)?;
+    /* **The splash opens at the board's size and place, never as a small card.**
+    Growing a card into the board on hand-off took two resizes (the saved size,
+    then the saved maximise) with the splash repainting through both, and where
+    a compositor places the window it left the board hanging off the spot the
+    card was centred on. The splash page is a centred flex column, so it is a
+    wordmark in the middle of the window, which is what a splash looks like
+    anyway. */
+    build_window(
+        app_handle,
+        WebviewUrl::External(splash),
+        board_size(),
+        MIN_SIZE,
+        true,
+    )?;
     boot_daemon(app_handle.clone(), rt.clone(), main);
     Ok(())
 }
@@ -753,16 +745,16 @@ fn build_window(
     // is always (0,0) there, and the rescue is a `center()` that does nothing.
     if can_place_windows() {
         ensure_on_screen(&_window);
-    } else {
-        /* **The state belongs where the size does.** This window already opened at
-        the board's size (see `open`), so there is nothing left for the hand-off
-        to do — and applying the state there instead is what put the splash in a
-        corner: maximising grew the surface under a page that had already
-        painted, and the compositor showed that old frame at the origin of the
-        new one until the document caught up. Applied before anything is drawn,
-        the first frame is the final geometry. */
-        restore_state(&_window, &rec);
     }
+    /* **The state belongs where the size does.** This window already opened at
+    the board's size (see `open`), so there is nothing left for the hand-off to
+    do — and applying the state there instead is what put the splash in a
+    corner: maximising grew the surface under a page that had already painted,
+    and the old frame showed at the origin of the new one until the document
+    caught up. Applied before anything is drawn, the first frame is the final
+    geometry. Last, so a later un-maximise goes back to the size and place set
+    above. */
+    restore_state(&_window, &rec);
     #[cfg(target_os = "linux")]
     {
         wire_session_switch_keys(&_window);
@@ -929,44 +921,14 @@ fn boot_daemon(
                 .unwrap_or_else(poisoned_is_still_usable) = Some(serving);
         }
 
-        /* Grow from the splash to the board, then hand the window over. GTK calls
-        only on the main thread.
-
-        **All of it, only where the splash opened small.** Where the app cannot
-        place a window the splash was already board-sized and already in its
-        final state (see `open` and `build_window`), so every call here would be
-        a no-op or an undo: `set_size` on a maximised window is the one that
-        bites, and applying the state this late is what put the splash in a
-        corner — the surface grew under a page that had painted, and the
-        compositor showed that old frame at the origin of the new one. */
+        /* Hand the window over, on the main thread. No geometry here: the splash
+        already opened at the board's size, place and state (see `open` and
+        `build_window`), and any resize now repaints the splash mid-hand-off. */
         let ah = app_handle.clone();
         let _ = app_handle.run_on_main_thread(move || {
             let Some(w) = ah.get_webview_window("main") else {
                 return;
             };
-            if can_place_windows() {
-                // `set_min_size` first, so the larger size is never clamped.
-                let (bw, bh) = board_size();
-                let _ = w.set_min_size(Some(tauri::LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1)));
-                let _ = w.set_size(tauri::LogicalSize::new(bw, bh));
-                // Back where it was left, and centred only when there is no such
-                // place. Centring unconditionally is what moved the board away from
-                // the splash — and on a multi-head desktop, onto the seam between
-                // two monitors.
-                let rec = orchd::store::load_window().unwrap_or_default();
-                match rec.pos() {
-                    Some((x, y)) => {
-                        let _ = w.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
-                    }
-                    None => {
-                        let _ = w.center();
-                    }
-                }
-                ensure_on_screen(&w);
-                // Last, so it grows over the size and place it would otherwise have
-                // had: leaving the state then puts the window back where it was.
-                restore_state(&w, &rec);
-            }
             // From here the geometry is the board's, so it is worth remembering.
             BOARD_UP.store(true, std::sync::atomic::Ordering::SeqCst);
             match url.parse::<tauri::Url>() {
@@ -993,17 +955,8 @@ fn boot_daemon(
                     and a port and 32 hex characters cannot carry a quote. `#splash`
                     tells the board to play the landing, the second half of the
                     splash's motion; the `navigate` fallback below carries no such
-                    mark, so a late hand-off simply opens the board still.
-
-                    **Two frames after the grow, not in the same turn.** WKWebView
-                    keeps showing the old page's last frame until the new one
-                    paints, and replacing right after `set_size` meant that frame
-                    was the splash centred in 520x340, sitting in the board-sized
-                    window. Two frames let the splash recentre first, so the
-                    landing starts from where the mark actually is. */
-                    if let Err(e) = w.eval(format!(
-                        "requestAnimationFrame(()=>requestAnimationFrame(()=>location.replace('{url}#splash')))"
-                    )) {
+                    mark, so a late hand-off simply opens the board still. */
+                    if let Err(e) = w.eval(format!("location.replace('{url}#splash')")) {
                         tracing::warn!("the replace hand-off did not run: {e}");
                     }
                     /* **A hand-off that silently does not happen is a window stuck
