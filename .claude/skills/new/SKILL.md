@@ -42,9 +42,9 @@ not ask again.
    never runs:
 
    ```
-   cd <checkout> && setsid nohup sh -c '
+   cd <checkout> && nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c '
      kill -TERM <app>
-     for i in $(seq 1 20); do ps -p <app>,<child>,... >/dev/null || break; timeout 1 tail -f /dev/null; done
+     for i in $(seq 1 20); do ps -p <app>,<child>,... >/dev/null || break; perl -e "sleep 1"; done
      if ps -p <app>,<child>,... >/dev/null; then
        ps -p <app>,<child>,... -o pid= > /tmp/orchd-new-stuck; exit 1
      fi
@@ -57,8 +57,12 @@ not ask again.
    `ORCHD_CONFIG_DIR`, and an app started with it uses that checkout's directory
    as the host's: it finds no `host.json` there and opens only one project.
 
-   It waits up to about 20 seconds (foreground `sleep` is blocked, hence the
-   `timeout 1 tail -f /dev/null`). If something is still alive after that it
+   perl, not `setsid` and `timeout`: macOS has neither, and a missing `timeout`
+   made the wait loop spin through in no time, so the script gave up on children
+   that were a second from exiting and never started the build. perl is on
+   macOS and Linux both.
+
+   It waits up to about 20 seconds. If something is still alive after that it
    does not start, and writes the pids left to `/tmp/orchd-new-stuck`. Do not
    `kill -9`. A child that still holds its checkout's lock makes the new app
    refuse that project. A start while another app runs only hands over to that
