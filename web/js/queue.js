@@ -98,6 +98,12 @@ let requestedOnly = false;
  *  tree before the session exists, seconds with nothing on the rail, so the row
  *  says so until the daemon answers. */
 const starting = new Set();
+/** The PRs whose review session exists but whose agent has not said anything
+ *  yet. The start above returns once the tree is cut, and the agent takes another
+ *  ten seconds to boot: the row keeps spinning through both. */
+const booting = () => snap.sessions
+  .filter((s) => s.pass?.command === 'review' && s.state.state === 'starting')
+  .map((s) => s.pass?.pr);
 try {
   requestedOnly = localStorage.getItem(REQUESTED_KEY) === '1';
 } catch (e) { /* no storage: the queue opens on every PR */ }
@@ -203,7 +209,8 @@ function renderReviews() {
   const hasAge = snap.reviews_age_ms != null && !snap.reviews_polling;
   const drawHead = !unchanged(headDrawn, [showReviews, rv,
     snap.reviews_poll ?? 0, !!snap.reviews_polling, hasAge, requestedOnly, owner && badgeKey(owner)]);
-  const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...starting]]);
+  const spinning = new Set([...starting, ...booting()]);
+  const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...spinning]]);
   if (!drawHead && !drawList) return;
   if (drawHead) head.replaceChildren();
   if (drawList) list.replaceChildren();
@@ -336,7 +343,7 @@ function renderReviews() {
        review's pick; which one it is stays on the tooltip. */
     // A review being started spins where the dot was, and says nothing more: the
     // row's own words stay put.
-    if (starting.has(r.number)) {
+    if (spinning.has(r.number)) {
       const spin = el('span', 'rvspin');
       spin.title = 'starting review';
       spin.setAttribute('aria-label', 'starting review');

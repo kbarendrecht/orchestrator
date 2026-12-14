@@ -2633,7 +2633,10 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .rvrefresh.spin:hover{color:var(--dim);background:none}
 .rvrefresh.spin svg{animation:rvspin .8s linear infinite}
 @keyframes rvspin{to{transform:rotate(360deg)}}
-.rvrow{display:flex;text-decoration:none;color:inherit;cursor:pointer;align-items:center;
+/* Not selectable: a right-click on text selects the word under it in WebKit,
+   which painted the row as picked while its menu was open. The number is in
+   that menu, and the title is on the PR the row opens. */
+.rvrow{display:flex;text-decoration:none;color:inherit;cursor:pointer;align-items:center;-webkit-user-select:none;user-select:none;
   gap:8px;padding:4px 16px;width:100%;position:relative}
 .rvrow:hover{background:var(--hover)}
 .rvrow.dim{opacity:.5}
