@@ -74,7 +74,8 @@ band: number | null,
 colour: string | null, 
 /**
  * The badge style you picked, or `None` for auto: the project's image when
- * [`Checkout::image`] has one, the gradient when it does not. From [`Label`].
+ * [`Checkout::image`] has one, else its GitHub owner's avatar, else the
+ * gradient. From [`Label`].
  */
 icon: IconStyle | null, 
 /**
@@ -153,10 +154,10 @@ label: string,
 source: string, };
 
 /**
- * A badge drawn from the project's path rather than from an image.
+ * A badge drawn from the project's name rather than from an image.
  *
- * Both are generated in the page from a hash of the path, so a folder with no
- * repo gets one too, and a rename keeps it.
+ * Both are generated in the page from a hash of the name, so a project with no
+ * image of its own gets one too.
  */
 export type IconStyle = "gradient" | "identicon";
 

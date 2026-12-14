@@ -3,7 +3,7 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, badgesShown, call, caret, checkoutBadge, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, emptyState, GLYPH, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, badgeKey, badgesShown, call, caret, checkoutBadge, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, emptyState, GLYPH, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
 
 /** Above this many, the press asks first.
  *
@@ -202,7 +202,7 @@ function renderReviews() {
      started when that counter moves, and it can only do that when it is built. */
   const hasAge = snap.reviews_age_ms != null && !snap.reviews_polling;
   const drawHead = !unchanged(headDrawn, [showReviews, rv,
-    snap.reviews_poll ?? 0, !!snap.reviews_polling, hasAge, requestedOnly, owner?.name, owner?.colour, owner?.band, owner?.icon, owner?.image]);
+    snap.reviews_poll ?? 0, !!snap.reviews_polling, hasAge, requestedOnly, owner && badgeKey(owner)]);
   const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...starting]]);
   if (!drawHead && !drawList) return;
   if (drawHead) head.replaceChildren();

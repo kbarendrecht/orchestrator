@@ -424,13 +424,63 @@ function hueOf(/** @type {string} */ hex) {
 }
 
 /** The hue you gave a checkout, a colour of your own or a band you picked, or
- *  `null` for one drawn from its path. The order's band is not a pick, so it
- *  leaves the hash alone. */
+ *  `null` for one drawn from its name. */
 function pickedHue(/** @type {Target} */ c) {
   if (c.colour) return hueOf(c.colour);
   if (!c.band) return null;
   const band = getComputedStyle(document.documentElement).getPropertyValue(`--co-${c.band}`).trim();
   return /^#[0-9a-f]{6}$/i.test(band) ? hueOf(band) : null;
+}
+
+/** How far apart two drawn hues have to be to read as two projects. */
+const HUE_CLEARANCE = 60;
+
+/** Each open checkout's badge hue, by path.
+ *
+ *  **Drawn from the name, then moved out of the way.** A hash alone gave scienta's
+ *  picked orange and orchestrator's hashed one 7 degrees apart, and two badges a
+ *  glance cannot tell apart are no badges. So a drawn hue steps round the wheel,
+ *  30 degrees at a time, until it clears every picked hue and every drawn hue
+ *  before it in the rail's order. A picked hue never moves: that one is yours.
+ *  The same name keeps its hue unless it would clash with another open project.
+ */
+function badgeHues() {
+  /** @type {Map<string, number>} */
+  const hues = new Map();
+  const picked = CHECKOUTS.map(pickedHue).filter((h) => h !== null);
+  const apart = (/** @type {number} */ a, /** @type {number} */ b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  for (const c of CHECKOUTS) {
+    const own = pickedHue(c);
+    if (own !== null) {
+      hues.set(c.path, own);
+      continue;
+    }
+    const taken = [...picked, ...hues.values()];
+    const gap = (/** @type {number} */ h) => Math.min(360, ...taken.map((t) => apart(h, t)));
+    const start = Math.floor(seeded(c.name)() * 360);
+    let best = start;
+    for (let i = 0; i < 12; i++) {
+      const h = (start + i * 30) % 360;
+      if (gap(h) >= HUE_CLEARANCE) {
+        best = h;
+        break;
+      }
+      if (gap(h) > gap(best)) best = h;
+    }
+    hues.set(c.path, best);
+  }
+  return hues;
+}
+
+/** One checkout's badge hue; see [`badgeHues`]. */
+function badgeHue(/** @type {Target} */ c) {
+  return badgeHues().get(c.path) ?? pickedHue(c) ?? Math.floor(seeded(c.name)() * 360);
+}
+
+/** Everything a checkout's badge draws from, for a pane's paint signature: the
+ *  hue moves when another project opens, so the row alone does not say. */
+export function badgeKey(/** @type {Target} */ c) {
+  return [c.name, c.icon, c.image, c.repo, badgeHue(c)];
 }
 
 /** A gradient badge's two stops, its angle and where its light sits.
@@ -440,13 +490,14 @@ function pickedHue(/** @type {Target} */ c) {
  *  hues of any lightness: a yellow stop goes olive rather than leave the letter
  *  unreadable. Exported for the e2e flow, which checks that over every hue.
  *
- *  @param {string} path
- *  @param {number | null} hue
+ *  @param {string} seed the project's name
+ *  @param {number} hue
  */
-export function gradientStops(path, hue) {
-  const next = seeded(path);
-  const h1 = hue ?? Math.floor(next() * 360);
-  const h2 = Math.round(h1 + 35 + next() * 80) % 360;
+export function gradientStops(seed, hue) {
+  const next = seeded(seed);
+  const turn = (35 + next() * 80) * (next() < 0.5 ? -1 : 1);
+  const h2 = Math.round(hue + turn + 360) % 360;
+  const h1 = hue;
   const stop = (/** @type {number} */ h, /** @type {number} */ s, /** @type {number} */ l) => {
     while (l > 0 && whiteContrast(hslRgb(h, s, l)) < 4.5) l -= 1;
     return { h, s, l };
@@ -473,7 +524,7 @@ let svgIds = 0;
 
 /** Two hues, a soft light and the initial. Auto's fallback as well as a style. */
 function gradientBadge(/** @type {Target} */ c) {
-  const { from, to, angle, light } = gradientStops(c.path, pickedHue(c));
+  const { from, to, angle, light } = gradientStops(c.name, badgeHue(c));
   const id = `cob${svgIds++}`;
   const initial = (c.name.replace(/^[^\p{L}\p{N}]+/u, '')[0] ?? '?').toUpperCase();
   return svgNode('svg', { viewBox: '0 0 24 24' }, [
@@ -495,9 +546,8 @@ function gradientBadge(/** @type {Target} */ c) {
 
 /** A mirrored 5x5 grid in one hue, no letters: the pattern is the name. */
 function identiconBadge(/** @type {Target} */ c) {
-  const next = seeded(c.path);
-  const drawn = Math.floor(next() * 360);
-  const hue = pickedHue(c) ?? drawn;
+  const next = seeded(c.name);
+  const hue = badgeHue(c);
   /** @type {Element[]} */
   const cells = [];
   for (let y = 0; y < 5; y++) {
@@ -514,24 +564,36 @@ function identiconBadge(/** @type {Target} */ c) {
   ]);
 }
 
-/** A checkout's badge: its own image, or one drawn from its path.
+/** The GitHub owner's avatar for a checkout's repository, or `null` without one.
+ *  GitHub has no icon per repository; the owner's avatar is what it shows. */
+function ownerAvatar(/** @type {Target} */ c) {
+  const owner = c.repo?.split('/')[0] ?? '';
+  return /^[A-Za-z0-9-]+$/.test(owner) ? `https://avatars.githubusercontent.com/${owner}?s=64` : null;
+}
+
+/** A checkout's badge: an image of its own, or one drawn from its name.
  *
- *  **Auto is the image when the host found or was given one, the gradient when
- *  not**, and a style you picked wins over the image. Drawn from the path rather
- *  than the name so a folder with no repo gets one, and a rename keeps it. The
- *  colour you picked sets the hue; with none, the path does. An image that fails
- *  to load falls back to the gradient rather than leaving a hole.
+ *  **Auto is a chain**: the image the host found or was given, then the GitHub
+ *  owner's avatar, then the gradient. Each image that fails to load, offline or
+ *  gone, hands over to the next rather than leaving a hole. A style you picked
+ *  wins over all of it. The colour you picked sets the hue; with none, the name
+ *  does ([`badgeHues`]).
  *
  *  @param {Target} c
  */
 export function checkoutBadge(c) {
   const node = el('span', 'co-badge');
   node.title = c.name;
-  if (!c.icon && c.image) {
+  const images = c.icon ? [] : [c.image, ownerAvatar(c)].filter((src) => src !== null);
+  if (images.length) {
     const img = node.appendChild(el('img'));
     img.alt = '';
-    img.src = c.image;
-    img.onerror = () => node.replaceChildren(gradientBadge(c));
+    img.src = /** @type {string} */ (images.shift());
+    img.onerror = () => {
+      const next = images.shift();
+      if (next) img.src = next;
+      else node.replaceChildren(gradientBadge(c));
+    };
     return node;
   }
   node.appendChild(c.icon === 'identicon' ? identiconBadge(c) : gradientBadge(c));

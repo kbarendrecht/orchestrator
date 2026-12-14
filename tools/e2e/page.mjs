@@ -762,7 +762,7 @@ try {
     }
     const bad = []
     for (let hue = 0; hue < 360; hue += 5) {
-      const { from, to } = gradientStops(`/p/${hue}`, hue)
+      const { from, to } = gradientStops(`project-${hue}`, hue)
       if (contrast(from) < 4.5 || contrast(to) < 4.5) bad.push(hue)
     }
     return bad

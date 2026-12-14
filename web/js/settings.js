@@ -121,12 +121,14 @@ function renderProjectColours() {
  */
 function renderProjectIcon(c, label) {
   const row = el('div', 'settings-row');
-  const from = c.icon || !c.image ? 'drawn from its path'
-    : c.icon_file ? (c.icon_file.split('/').pop() ?? c.icon_file) : 'found in the project';
+  const from = c.icon ? 'drawn from its name'
+    : c.icon_file ? (c.icon_file.split('/').pop() ?? c.icon_file)
+      : c.image ? 'found in the project'
+        : c.repo ? 'its GitHub owner\'s avatar' : 'drawn from its name';
   row.appendChild(el('span', 'settings-k', from, c.icon_file ?? undefined));
   const choices = row.appendChild(el('span', 'settings-step cosw'));
   for (const [style, title] of [
-    ['auto', `${c.name}'s own image, or the gradient when it has none`],
+    ['auto', `${c.name}'s own image, else its GitHub owner's avatar, else the gradient`],
     ['gradient', 'two hues and the initial'],
     ['identicon', 'a pattern, no letters'],
   ]) {

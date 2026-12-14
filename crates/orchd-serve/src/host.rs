@@ -111,7 +111,8 @@ pub struct Checkout {
     /// from it the way the bands' were mixed.
     pub colour: Option<String>,
     /// The badge style you picked, or `None` for auto: the project's image when
-    /// [`Checkout::image`] has one, the gradient when it does not. From [`Label`].
+    /// [`Checkout::image`] has one, else its GitHub owner's avatar, else the
+    /// gradient. From [`Label`].
     pub icon: Option<IconStyle>,
     /// Where the page loads the project's image, when one was picked or found in
     /// the checkout ([`find_image`]). Carries the file's mtime, so a changed logo
@@ -121,10 +122,10 @@ pub struct Checkout {
     pub icon_file: Option<String>,
 }
 
-/// A badge drawn from the project's path rather than from an image.
+/// A badge drawn from the project's name rather than from an image.
 ///
-/// Both are generated in the page from a hash of the path, so a folder with no
-/// repo gets one too, and a rename keeps it.
+/// Both are generated in the page from a hash of the name, so a project with no
+/// image of its own gets one too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(
