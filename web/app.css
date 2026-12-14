@@ -309,7 +309,7 @@ body[data-chrome="custom"] .resizers{display:block}
    it is the worktree and branch, which are names from the filesystem. */
 .top-c .ctx-name{font-family:var(--sans);font-size:var(--t-body);font-weight:550}
 /* `fork` and the agent are facts about the session, so a chip beside its path. The
-   rail row keeps its own small `.forked` mark. */
+   rail row draws a fork instead, `.sess-fork`. */
 .top-c .forked{font-family:var(--sans);font-size:var(--t-meta);letter-spacing:0;text-transform:none;
   color:var(--dim);background:var(--raised);border-color:var(--line);border-radius:99px;padding:0 8px;opacity:1}
 /* The worktree reads before its branch and a step brighter: it is where you are,
@@ -464,19 +464,16 @@ button.ctx-btn:hover{color:var(--text)}
    that needs it. Clipping the word was the other answer and it is worse: a control
    reading `archiv` is one nobody can finish reading. `mise run page-check`
    measures both ends. */
-/* The two add buttons and the archive, a row each, inset like the sessions
-   above them. Rows rather than one wrapping line, so the labels can say what
-   they make and the chords can sit beside them. */
-.ws-add{display:flex;flex-direction:column;align-items:stretch;gap:1px;padding:2px 8px 10px;container-type:inline-size}
+.ws-add{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:2px 8px 10px;container-type:inline-size}
 /* Small buttons rather than two words and a dot: a drawn plus, the noun in the
    interface font, and a hover fill that says where the press lands. */
 .addbtn{
-  display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;margin:0;
+  display:flex;align-items:center;gap:6px;height:30px;padding:0 8px;margin:0;
   font-family:var(--sans);font-size:var(--t-body);color:var(--faint-solid);
   background:none;border:0;border-radius:var(--r);cursor:pointer;
   transition:color .15s,background .15s;flex:0 0 auto;white-space:nowrap;
 }
-.addlbl{flex:1 1 auto;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.addlbl{flex:0 0 auto}
 /* The chord goes before the label does: a rail dragged narrow keeps the words. */
 @container (max-width:240px){ .ws-add .kchips{display:none} }
 .addbtn:hover:not([disabled]){color:var(--text);background:var(--hover)}
@@ -746,7 +743,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .sess-name.pending{font-style:italic;color:var(--dim)}
 .sess-name.pending::after{content:'…'}
 .sess-sub{
-  display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;max-width:60%;
+  display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;max-width:42%;
   font-family:var(--sans);font-size:var(--t-meta);color:var(--ghost);
   white-space:nowrap;min-width:0;overflow:hidden;
 }
@@ -756,11 +753,8 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    gives way, to an ellipsis, with the whole of it in its tooltip. */
 .sess-sub>*{flex:0 0 auto}
 .sess-sub>.sess-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
-/* Which pass a session is running, in the one accent nothing else uses — the
-   command is the only thing on the row that is not about state. */
-.sess-cmd{color:var(--auto)}
 .sess-state{color:var(--faint-solid)}
-/* A running process: a slow grey arc on a faint track, then its name. Grey because
+/* A running process: a slow grey arc on a faint track, its name in the tooltip. Grey because
    it is not a state, and slow (one turn in 12s, `ARC_TURN_MS` in rail.js) so a rail
    of them reads as texture, not as something asking for you. A transform, so it
    moves on the compositor and never rebuilds the row. */
@@ -789,7 +783,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .sess-more{color:var(--faint-solid)}
 /* A restart waiting on the turn: the work colour, because it is about to act on
    this row, not asking you to. */
-.sess-restart{color:var(--work);margin-left:6px}
+.sess-note{color:var(--work)}
 .sess-state.build{color:var(--bad)}
 .sess-pad{display:none}
 .sess-id{font-family:var(--mono);font-size:var(--t-label);color:var(--faint-solid);flex:0 0 auto}
@@ -806,6 +800,10 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 /* No author `display` above, and this keeps it that way: one has beaten
    `[hidden]` three times in this file already. */
 .forked[hidden]{display:none}
+/* The rail's fork mark: a drawn fork, grey like the overlap marks, because it
+   explains a duplicate title and is not a state. */
+.sess-fork{flex:none;display:inline-flex;color:var(--faint-solid)}
+.sess-fork svg{display:block}
 /* Queued prompts are the normal case of a busy agent, so faint text rather than
    a chip; still a button, because a turn stopped with Escape never sends them. */
 .ctx-queued{display:inline-flex;align-items:center;gap:5px;padding:0 4px;font-size:var(--t-meta);color:var(--faint-solid)}
@@ -827,7 +825,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    alike — what you can add, and what the list is holding back. `margin-left:auto`
    is what claims the gap, the way `.rvcount` does in the review queue's head. */
 .arctoggle{
-  display:flex;align-items:center;gap:10px;width:100%;flex:0 0 auto;height:32px;padding:0 10px;
+  display:flex;align-items:center;gap:6px;flex:0 0 auto;margin-left:auto;height:30px;padding:0 8px;
   font-family:var(--sans);font-size:var(--t-body);color:var(--faint-solid);
   background:none;border:0;border-radius:var(--r);cursor:pointer;transition:color .15s,background .15s;
 }
@@ -995,11 +993,12 @@ body.cpal-sizing{user-select:none}
 .sess-pr{font-family:var(--sans);font-size:var(--t-label);color:var(--faint-solid);flex:0 0 auto}
 .sess.arc .sess-name{color:var(--dim)}
 .sess.arc .sess-sub{color:var(--faint-solid);margin-top:0}
-.sess-warn{
-  display:block;flex-basis:100%;padding:0 0 8px 14px;font-family:var(--sans);
-  font-size:var(--t-label);color:var(--bad);
+.sess-warn,.sess-note{
+  display:block;flex-basis:100%;padding:0 0 6px 14px;margin-top:-2px;line-height:1.25;
+  font-family:var(--sans);font-size:var(--t-label);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
+.sess-warn{color:var(--bad)}
 
 /* A line of rail text that is not a control: an empty state, a poller's error.
    Nothing here is clickable, so nothing here lights up under the cursor. */

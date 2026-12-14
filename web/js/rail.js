@@ -1958,7 +1958,7 @@ function addRow(c, state) {
      dead until a restart. */
   const cutting = creating()
     || (state.sessions.some((/** @type {import('../snapshot').SessionView} */ s) => pending(s) && !isArchived(s)) ? 'creating a worktree' : null);
-  const tree = addButton('New worktree session', 'MOD N');
+  const tree = addButton('Worktree', 'MOD N');
   tree.disabled = !!cutting;
   /* Naming a worktree is not a control: it is shift-click and `Shift N`, and it
      stays in this tooltip because that is the only place it is ever discovered. */
@@ -1987,7 +1987,9 @@ function addRow(c, state) {
     ? state.sessions.find((/** @type {import('../snapshot').SessionView} */ s) => s.id === heldBy) ?? { title: null, id: heldBy }
     : null;
   const several = !!state.several_in_main;
-  const inMain = addButton('New main session', 'MOD Shift N');
+  /* No chips on this one: both chords on one line left no room for the archive,
+     and this chord is the rarer of the two. The tooltip still says it. */
+  const inMain = addButton('Main', null);
   // Occupied, or already making something: the second reason is the one that used
   // to be invisible, and pressing through it is how you get two of them.
   inMain.disabled = !main || (!!occupant && !several) || !!creating();
@@ -2015,10 +2017,11 @@ function addRow(c, state) {
 }
 
 /** One of the add row's two buttons: a drawn plus, what it makes, and its chord
- *  as key chips. A narrow rail drops the chips before the words. */
-function addButton(/** @type {string} */ label, /** @type {string} */ chord) {
+ *  as key chips when it has one. A narrow rail drops the chips before the words. */
+function addButton(/** @type {string} */ label, /** @type {string | null} */ chord) {
   const b = el('button', 'addbtn');
-  b.append(icon('addic', 1.6, 'M8 3.5v9M3.5 8h9'), el('span', 'addlbl', label), keyChips(chord));
+  b.append(icon('addic', 1.6, 'M8 3.5v9M3.5 8h9'), el('span', 'addlbl', label));
+  if (chord) b.append(keyChips(chord));
   return b;
 }
 
@@ -2306,11 +2309,15 @@ function railName(/** @type {import('../snapshot').SessionView} */ s, /** @type 
  *  thing telling them apart is an eight-character id. This says which is the
  *  copy, and the title says what it is a copy of.
  *
- *  The word is `fork`, not `forked`: this row *is* the fork, and a past participle
- *  on it reads as "forked from", which points at the other row. A noun for the
- *  thing the row is has no direction to get wrong. */
+ *  A drawn fork rather than the word: the word was a chip as wide as a short name,
+ *  on a line where the name is what you scan. */
 function forkBadge(/** @type {import('../snapshot').SessionView} */ s) {
-  return s.forked_from ? el('span', 'forked', 'fork') : null;
+  if (!s.forked_from) return null;
+  const mark = icon('sess-fork', 1.4, 'M2.5 3a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
+    'M10.5 3a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0', 'M6.5 13a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
+    'M4 4.5v1a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-1', 'M8 7.5v4');
+  mark.title = 'A fork of another conversation';
+  return mark;
 }
 
 /** The stack mark: sheets, one per level, so the mark says where the branch sits
@@ -2371,19 +2378,18 @@ function runningOf(state, s) {
 /** One turn of the process arc, in ms; the CSS animation says the same. */
 const ARC_TURN_MS = 12000;
 
-/** A running process on the state line: a slow grey arc and its name.
+/** A running process on the state line: a slow grey arc, its name in the tooltip.
  *
  *  **The arc keeps its angle across a rebuild.** A row is rebuilt whenever what it
  *  draws changes, and a CSS animation restarts with the node, so every rebuild
  *  would snap the arc back to twelve o'clock. A negative delay taken from the wall
  *  clock puts it where it would have been had it never stopped.
  *
- *  @param {string} name @param {string} title */
-function processArc(name, title) {
+ *  @param {string} title */
+function processArc(title) {
   const mark = el('span', 'sess-proc');
   const arc = mark.appendChild(icon('sess-arc', 2.3, 'M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12', 'M8 2a6 6 0 0 1 6 6'));
   arc.style.animationDelay = `-${Date.now() % ARC_TURN_MS}ms`;
-  mark.appendChild(el('span', null, name));
   mark.title = title;
   return mark;
 }
@@ -2434,9 +2440,9 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
      the unusual one — nearly every session is a worktree session, so a tag on
      every row would be a column of one repeated word and would spend width the
      name needs. It carries the title as well as the word, because "no tag means
-     worktree" is a thing you have to be told once. */
+     worktree" is a thing you have to be told once. One letter, for the width. */
   if (fromMain) {
-    row.appendChild(el('span', 'sess-main', 'main',
+    row.appendChild(el('span', 'sess-main', 'M',
       'In the main checkout · every other session is in a worktree'));
   }
   /* **The creation age is in the tooltip now, not on the row (#37).** Two clocks
@@ -2459,27 +2465,15 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   btn.addEventListener('pointerenter', () => { btn.title = since(); });
   btn.appendChild(row);
 
+  /* **The state word is always last**, so it sits at the same right edge on every
+     row and the eye can run down one column of them. What comes before it is marks
+     with their words in tooltips. The pass (`fix-pr`, `handle-review`) is not on
+     the row: the name already says which PR. */
   const sub = el('div', 'sess-sub');
-  // Which pass it is. The name above says which PR, and `fix-pr` and
-  // `handle-review` do very different things to it.
-  if (s.pass) sub.appendChild(el('span', 'sess-cmd', s.pass.command));
-  const word = sub.appendChild(el('span', 'sess-state ' + stateClass(s), stateLabel(s)));
-  // The whole of it, for when one line cuts it short.
-  word.title = stateLabel(s);
-  // A session that opened several PRs names the worst and counts the rest; the
-  // pane header draws them all.
-  if (wordsPr(s) && s.prs.length > 1) word.appendChild(el('span', 'sess-more', ` +${s.prs.length - 1}`));
-  /* **Said on the row, because the restart is deferred.** A session queued
-     mid-turn respawns the moment its turn ends, and without this the pane you are
-     watching clears and reattaches for no reason you can see. */
-  if (s.restart_queued) {
-    const q = sub.appendChild(el('span', 'sess-restart', 'restarts when idle'));
-    q.title = `Respawns on the installed ${AGENT_LABEL[s.agent]} once this turn ends — cancel it from the menu`;
-  }
   /* What runs for this row, so a dev server you forgot, or a release the agent left
      running, shows without opening the session. Grey and never red: a failing
      process opens the drawer by itself, and the row only says that something runs. */
-  for (const { name, title } of running) sub.appendChild(processArc(name, title));
+  for (const { title } of running) sub.appendChild(processArc(title));
   /* The waiting duration is in the tooltip; the start clock stays on the row. The
      daemon cuts the worktree and runs the repo's create and link hooks before the
      agent says anything, which is ten seconds of nothing, and a number that moves
@@ -2487,6 +2481,11 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   if (s.state.state === 'starting') {
     sub.appendChild(clock('', s.created_ms, '', '', s));
   }
+  const word = sub.appendChild(el('span', 'sess-state ' + stateClass(s), stateLabel(s)));
+  word.title = stateLabel(s, true);
+  // A session that opened several PRs names the worst and counts the rest; the
+  // pane header draws them all.
+  if (wordsPr(s) && s.prs.length > 1) word.appendChild(el('span', 'sess-more', ` +${s.prs.length - 1}`));
   btn.appendChild(sub);
 
   // An agent editing outside its worktree is a prompt problem worth seeing,
@@ -2495,6 +2494,14 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
     const warn = btn.appendChild(el('span', 'sess-warn',
       `${s.boundary_violations.length} blocked edit(s) outside the worktree`));
     warn.title = warn.textContent ?? '';
+  }
+  /* **Said on the row, because the restart is deferred.** A session queued
+     mid-turn respawns the moment its turn ends, and without this the pane you are
+     watching clears and reattaches for no reason you can see. A line of its own,
+     like the blocked edits, so it never takes width from the name. */
+  if (s.restart_queued) {
+    const q = btn.appendChild(el('span', 'sess-note', 'restarts when idle'));
+    q.title = `Respawns on the installed ${AGENT_LABEL[s.agent]} once this turn ends — cancel it from the menu`;
   }
 
   btn.appendChild(el('div', 'sess-pad'));

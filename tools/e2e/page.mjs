@@ -1043,7 +1043,7 @@ try {
     null, { timeout: 15_000 })
 
   const addText = await page.$$eval('#rail .ws-add .addbtn', (b) => b.map((x) => x.querySelector('.addlbl')?.textContent))
-  check(addText.join('|') === 'New worktree session|New main session',
+  check(addText.join('|') === 'Worktree|Main',
     `the add row carries both verbs, got ${JSON.stringify(addText)}`)
   check(await page.locator('#rail .ws-title .addbtn').count() === 0,
     'and the project header carries none of them')
@@ -1376,11 +1376,11 @@ try {
     const Rail = await import('/js/rail.js')
     const c = core.activeCheckout()
     const real = core.snapshotOf(c.path)
-    const before = [...document.querySelectorAll('#rail .addbtn')].find((b) => b.querySelector('.addlbl')?.textContent === 'New worktree session')
+    const before = [...document.querySelectorAll('#rail .addbtn')].find((b) => b.querySelector('.addlbl')?.textContent === 'Worktree')
     if (!real || !before) return 'no add row'
     core.receive(c, { ...real, sessions: real.sessions.map((s, i) => (i === 0 ? { ...s, title: `${s.title ?? ''} renamed` } : s)) })
     Rail.render()
-    const after = [...document.querySelectorAll('#rail .addbtn')].find((b) => b.querySelector('.addlbl')?.textContent === 'New worktree session')
+    const after = [...document.querySelectorAll('#rail .addbtn')].find((b) => b.querySelector('.addlbl')?.textContent === 'Worktree')
     core.receive(c, real)
     Rail.render()
     return before === after && before.isConnected
@@ -2829,7 +2829,7 @@ try {
      seconds, so the command outlasts two asks and the waits allow for both. */
   const shellMarked = (/** @type {boolean} */ want, /** @type {number} */ timeout) => page.waitForFunction(
     ([id, on]) => [...document.querySelectorAll(`#rail .sess[data-id="${id}"] .sess-proc`)]
-      .some((m) => m.textContent === 'shell') === on,
+      .some((m) => m.title === 'shell is running in the drawer') === on,
     [session, want], { timeout }).then(() => true, () => false)
   const idle = await shellMarked(false, 3000)
   await page.keyboard.type('sleep 5')

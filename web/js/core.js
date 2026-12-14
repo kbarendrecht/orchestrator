@@ -1828,16 +1828,26 @@ export function grillWaiting(/** @type {import('../snapshot').SessionView} */ s)
   return !!(s.queue?.waiting && s.grill && !s.grill.finished && s.grill.open > 0);
 }
 
-export function stateLabel(/** @type {import('../snapshot').SessionView} */ s) {
+/** What a session is doing, in the rail's words.
+ *
+ *  **Short by default, because the name is what you scan.** The state sits on the
+ *  name's line and every word of it is width the name loses, so the rail says
+ *  `question`, not `asked a question`, and a PR that is merely open or waiting on
+ *  its checks is just its number: the ring already says PR, and only a state you
+ *  act on earns words. `full` is the sentence, for the tooltip. */
+export function stateLabel(/** @type {import('../snapshot').SessionView} */ s, full = false) {
   if (grillWaiting(s)) return `grill · ${s.grill?.open} open`;
   const handed = wordsPr(s);
-  if (handed) return `#${handed.number} ${prState(handed)}`;
+  if (handed) {
+    const pr = prState(handed);
+    return full || (pr !== 'open' && pr !== 'checks running') ? `#${handed.number} ${pr}` : `#${handed.number}`;
+  }
   switch (s.state.state) {
     case 'starting': return 'starting';
     case 'working': return 'working';
     case 'your_turn':
-      if (s.state.reason === 'asked_a_question') return 'asked a question';
-      if (s.state.reason === 'needs_permission') return 'needs permission';
+      if (s.state.reason === 'asked_a_question') return full ? 'asked a question' : 'question';
+      if (s.state.reason === 'needs_permission') return full ? 'needs permission' : 'permission';
       if (s.state.reason === 'ready') return 'ready';
       // Said rather than folded into "idle", because it is the opposite
       // claim: the turn did not complete, you stopped it, and there is more of it
