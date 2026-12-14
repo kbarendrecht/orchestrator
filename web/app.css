@@ -852,7 +852,7 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 
 
 /* The search field's strip, over the scroller: one for every open project. */
-.railsearch{flex:0 0 auto;padding:8px 10px;border-bottom:1px solid var(--line-soft);container-type:inline-size}
+.railsearch{flex:0 0 auto;padding:8px 10px;container-type:inline-size}
 .railsearch:empty{display:none}
 .arcfield{
   display:flex;align-items:center;gap:7px;width:100%;height:32px;padding:0 9px;cursor:pointer;
