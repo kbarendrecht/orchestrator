@@ -2495,7 +2495,7 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   /* What runs for this row, so a dev server you forgot, or a release the agent left
      running, shows without opening the session. Grey and never red: a failing
      process opens the drawer by itself, and the row only says that something runs. */
-  for (let i = 0; i < running.length; i++) sub.appendChild(processArc()).dataset.fact = s.id;
+  for (let i = 0; i < running.length; i++) sub.appendChild(processArc());
   /* The waiting duration is in the tooltip; the start clock stays on the row. The
      daemon cuts the worktree and runs the repo's create and link hooks before the
      agent says anything, which is ten seconds of nothing, and a number that moves
@@ -2503,9 +2503,11 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   if (s.state.state === 'starting') {
     sub.appendChild(clock('', s.created_ms, '', '', s));
   }
-  // The word opens the row's card, which says it in full.
+  /* **The whole right side opens the row's card**, not the word: a word's own box
+     is a line of text in a taller row, and a hover just above or beside it did
+     nothing. `.sess-sub` stretches to the row's height for this. */
+  sub.dataset.fact = s.id;
   const word = sub.appendChild(el('span', 'sess-state ' + stateClass(s), stateLabel(s)));
-  word.dataset.fact = s.id;
   // A session that opened several PRs names the worst and counts the rest; the
   // pane header draws them all.
   if (wordsPr(s) && s.prs.length > 1) word.appendChild(el('span', 'sess-more', ` +${s.prs.length - 1}`));

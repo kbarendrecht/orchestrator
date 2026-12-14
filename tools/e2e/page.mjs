@@ -1083,13 +1083,17 @@ try {
   check(await liveRow.locator('.sess-id').count() === 0,
     'a live row draws no creation age')
   check(await liveRow.getAttribute('title') === null, 'and no tooltip either')
-  await liveRow.locator('.sess-state').hover()
+  /* A few pixels above the word, not on it: the whole right side of the row
+     opens the card, and a word's own box is shorter than the row. */
+  const word = await liveRow.locator('.sess-state').boundingBox()
+  const rowBox = await liveRow.boundingBox()
+  if (word && rowBox) await page.mouse.move(word.x + word.width / 2, rowBox.y + 3)
   const since = await page.waitForFunction(() => {
     const c = document.querySelector('.ovcard:not([hidden])')
     return c ? c.querySelector('.ovc-sub')?.textContent ?? '' : null
   }, null, { timeout: 3000 }).then((h) => h.jsonValue()).catch(() => null)
   check(/^started .+ ago( · waiting .+)?$/.test(since ?? ''),
-    `hovering the state word opens the card, which says when it started, got ${JSON.stringify(since)}`)
+    `hovering above the state word opens the card, which says when it started, got ${JSON.stringify(since)}`)
   await page.mouse.move(700, 450)
   /* The waiting duration went the same way: the row says *that* it waits, the
      card says how long. Only a start keeps a clock on the row. */

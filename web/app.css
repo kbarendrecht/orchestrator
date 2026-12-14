@@ -764,6 +764,8 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
   display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;max-width:42%;
   font-family:var(--sans);font-size:var(--t-meta);color:var(--ghost);
   white-space:nowrap;min-width:0;overflow:hidden;
+  /* The full row's height, because the whole of it opens the row's card. */
+  align-self:stretch;
 }
 /* **One line, always.** A long state ("#36751 checks failing") wrapped inside its
    own span and a narrow rail grew the row to three lines. The pass, the restart
