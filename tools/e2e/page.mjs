@@ -730,8 +730,12 @@ try {
     return core.CHECKOUTS[0]?.band === 5 && pressed === 'true' || null
   }, null, { timeout: 5000 }).then(() => true, () => false)
   check(bandPicked, 'picking rose stores band 5 for the project and shows it pressed')
-  /* A colour of your own replaces the band, and the badges wear it. The picker is
-     the platform's, so the test sets the input's value the way it would. */
+  /* A colour of your own replaces the band, and a drawn badge wears it. Gradient
+     first, because on auto a checkout with a GitHub remote shows its owner's
+     avatar and has no hue at all. The picker is the platform's, so the test sets
+     the input's value the way it would. */
+  await page.click('#seticon .opsegb:nth-child(2)')
+  await page.waitForFunction(async () => (await import('/js/core.js')).CHECKOUTS[0]?.icon === 'gradient', null, { timeout: 5000 }).catch(() => {})
   await page.$eval('#setcolour .settings-row:first-child .cosw-own', (i) => {
     const input = /** @type {HTMLInputElement} */ (i)
     input.value = '#3366cc'
@@ -740,7 +744,7 @@ try {
   const ownPicked = await page.waitForFunction(async () => {
     const core = await import('/js/core.js')
     const own = document.querySelector('#setcolour .settings-row:first-child .cosw-own')
-    const badge = document.querySelector('#setcolour .settings-row:first-child .co-badge')
+    const badge = document.querySelector('#setbadge .co-badge')
     const stop = badge?.querySelector('linearGradient stop')?.getAttribute('stop-color') ?? ''
     return core.CHECKOUTS[0]?.colour === '#3366cc' && !core.CHECKOUTS[0]?.band
       && own?.classList.contains('on') && stop.startsWith('hsl(220 ') || null
@@ -769,7 +773,11 @@ try {
   })
   check(!unreadable.length, `a badge's initial reads on every hue, got ${unreadable.length} below 4.5: ${unreadable.slice(0, 6).join(' ')}`)
   await page.click('#setcolour .settings-row:first-child .cosw-auto')
-  await page.waitForFunction(async () => !(await import('/js/core.js')).CHECKOUTS[0]?.band, null, { timeout: 5000 }).catch(() => {})
+  await page.click('#seticon .opsegb:first-child')
+  await page.waitForFunction(async () => {
+    const c = (await import('/js/core.js')).CHECKOUTS[0]
+    return !c?.band && !c?.icon || null
+  }, null, { timeout: 5000 }).catch(() => {})
   await page.click('#setclose')
   await page.waitForTimeout(300)
   /* The rail header's "colour and icon…" lands on that page. One project draws no header to

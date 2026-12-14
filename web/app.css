@@ -896,7 +896,15 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 
 /* The settings pane's project colours: a swatch per band, ringed when picked,
    and "auto" for the order's own. `--sw` is the band, set per button. */
-.cosw-name{display:flex;align-items:center;gap:8px}
+/* The project page's preview: the badge at a size you can judge, its name, and
+   what it is showing. */
+.settings-badge{display:flex;align-items:center;gap:14px;padding:6px 0 18px}
+.settings-badge .co-badge{width:44px;height:44px}
+.settings-badge b{display:block;font-size:var(--t-title);font-weight:600;color:var(--text)}
+.settings-badge span{font-size:var(--t-meta);color:var(--faint-solid)}
+/* A row whose setting does nothing right now: still pickable, for when it will. */
+.settings-off{opacity:.45}
+.settings-sub{display:block;font-size:var(--t-meta);color:var(--ghost)}
 .cosw{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .cosw-b{width:18px;height:18px;border-radius:50%;background:var(--sw);border:0;padding:0;cursor:pointer;
   box-shadow:0 0 0 2px var(--surface);transition:box-shadow .12s}

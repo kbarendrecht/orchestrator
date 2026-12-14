@@ -807,13 +807,15 @@
          than to the pane: the appearance half above applies the moment you touch it
          and is this browser's, so a theme change marking the config unsaved would
          both cry wolf and stop the pane ever re-reading the config. -->
-    <!-- The project's own page, opened from its heading: its colour, which is the
-         host's and applies as you pick it, unlike the config tabs under it. -->
+    <!-- The project's own page, opened from its heading: its badge, which is the
+         host's and applies as you pick it, unlike the config tabs under it. What the
+         badge shows comes first, because whether the colour matters depends on it. -->
     <section class="settings-sec" data-tab="project">
+      <div id="setbadge"></div>
+      <div class="settings-group">Badge</div>
+      <div id="seticon"></div>
       <div class="settings-group">Colour</div>
       <div id="setcolour"></div>
-      <div class="settings-group">Icon</div>
-      <div id="seticon"></div>
     </section>
 
     <section class="settings-sec" data-config data-tab="tracker">

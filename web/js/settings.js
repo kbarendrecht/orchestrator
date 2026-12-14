@@ -1,7 +1,7 @@
 // The settings panel. The zoom control it offers lives in core, because the
 // terminals read the scale too.
 
-import { AGENT_LABEL, badgesAlways, badgesShown, setBadgesAlways, BAND_NAMES, CHECKOUTS, activeCheckout, checkoutBadge, callOn, getOn, snapshotOf, ctl, $, WHEEL, ZOOM, borrowFocus, callHost, getHost, caret, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, loadWheel, saveWheel, saveZoom, setWheel, setZoom, snap, uiScale, wheelSpeed } from './core.js';
+import { AGENT_LABEL, badgesAlways, badgesShown, setBadgesAlways, BAND_NAMES, CHECKOUTS, activeCheckout, checkoutBadge, ownerAvatar, callOn, getOn, snapshotOf, ctl, $, WHEEL, ZOOM, borrowFocus, callHost, getHost, caret, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, loadWheel, saveWheel, saveZoom, setWheel, setZoom, snap, uiScale, wheelSpeed } from './core.js';
 import { currentPreset, detectedFonts, FONTS, fontStack, onThemeChange, PRESETS, resetTheme, SEE_THROUGH, setTheme, SIZE_MAX, SIZE_MIN, theme, validFontName } from './theme.js';
 /* The arithmetic, for reading a typed hex back. A leaf with no imports of its own,
    so the module graph stays the DAG `dependency-cruiser` insists on — and the same
@@ -57,30 +57,32 @@ function renderProjects() {
   $('setprojects').replaceChildren(...nodes);
 }
 
-/** The project page's colour: eight swatches, a colour of your own, and "auto".
+/** The project page: a preview of the badge, what it shows, and its colour.
  *
- *  On the project's own page because it is that project's setting, and the
- *  rail's "colour and icon…" lands here. Written to
- *  the host at once; the host sends the new list back, and `refreshProjects`
- *  draws it. */
+ *  **What it shows comes first**, because whether the colour does anything
+ *  depends on it: a badge showing an image has no hue. On the project's own page
+ *  because it is that project's setting, and the rail's "colour and icon…" lands
+ *  here. Written to the host at once; the host sends the new list back, and
+ *  `refreshProjects` draws it. */
 function renderProjectColours() {
   const c = CHECKOUTS.find((x) => x.path === target().path);
   if (!c) {
-    $('setcolour').replaceChildren();
-    $('seticon').replaceChildren();
+    for (const id of ['setbadge', 'seticon', 'setcolour']) $(id).replaceChildren();
     return;
   }
-  const row = el('div', 'settings-row');
-  const k = row.appendChild(el('span', 'settings-k cosw-name'));
-  const badge = checkoutBadge(c);
-  badge.setAttribute('aria-hidden', 'true');
-  k.append(badge, c.name);
-  const swatches = row.appendChild(el('span', 'settings-step cosw'));
   const label = (/** @type {{ band?: number, colour?: string, icon?: string, icon_file?: string }} */ change) => {
     void callHost('/api/host/checkout/label', { path: c.path, ...change }).catch((e) => {
       $('setnote').textContent = reason(e);
     });
   };
+  const shown = badgeSource(c);
+  renderBadgePreview(c, shown.says);
+  renderProjectIcon(c, label);
+
+  const row = el('div', `settings-row${shown.image ? ' settings-off' : ''}`);
+  const k = row.appendChild(el('span', 'settings-k', 'Hue of the gradient or pattern'));
+  if (shown.image) k.appendChild(el('span', 'settings-sub', 'not used while the badge shows an image'));
+  const swatches = row.appendChild(el('span', 'settings-step cosw'));
   const pick = (/** @type {number} */ band) => label({ band });
   BAND_NAMES.forEach((name, i) => {
     const b = swatches.appendChild(el('button', 'cosw-b'));
@@ -101,17 +103,44 @@ function renderProjectColours() {
     label({ colour: own.value });
     $('setnote').textContent = nearState(own.value);
   };
-  const auto = swatches.appendChild(el('button', 'cosw-auto', 'auto'));
+  const auto = swatches.appendChild(el('button', 'cosw-auto', 'from name'));
   auto.type = 'button';
-  auto.title = `${c.name} takes a colour drawn from its path`;
+  auto.title = `${c.name} takes a hue drawn from its name, kept clear of the other projects`;
   auto.setAttribute('aria-pressed', String(!c.band && !c.colour));
   auto.onclick = () => pick(0);
   $('setcolour').replaceChildren(row);
-  renderProjectIcon(c, label);
 }
 
-/** What the badge draws: auto (the project's image, else the gradient), or a
- *  style picked over it, and the image file auto shows.
+/** What a checkout's badge is showing and why, in the order `checkoutBadge`
+ *  tries: a picked style, a picked file, an image in the project, the GitHub
+ *  owner's avatar, the gradient. An image that fails to load is not knowable here,
+ *  so a broken one still reads as the image it was meant to be.
+ *
+ *  @param {import('./core.js').Target} c
+ *  @returns {{ says: string, image: boolean }}
+ */
+function badgeSource(c) {
+  if (c.icon === 'identicon') return { says: 'a pattern drawn from its name', image: false };
+  if (c.icon === 'gradient') return { says: 'a gradient drawn from its name', image: false };
+  if (c.icon_file) return { says: `${c.icon_file.split('/').pop()}, the file you picked`, image: true };
+  if (c.image) return { says: 'an image found in the project', image: true };
+  if (ownerAvatar(c)) return { says: `its GitHub owner's avatar, ${c.repo?.split('/')[0]}`, image: true };
+  return { says: 'a gradient drawn from its name: it has no image of its own', image: false };
+}
+
+/** The badge as it looks, large, with the name and the one line that says why
+ *  it looks that way. */
+function renderBadgePreview(/** @type {import('./core.js').Target} */ c, /** @type {string} */ says) {
+  const head = el('div', 'settings-badge');
+  const badge = checkoutBadge(c);
+  badge.setAttribute('aria-hidden', 'true');
+  const words = el('div');
+  words.append(el('b', '', c.name), el('span', '', says));
+  head.append(badge, words);
+  $('setbadge').replaceChildren(head);
+}
+
+/** What the badge shows: auto, a gradient, a pattern, or an image file.
  *
  *  The file comes from the native dialog, starting in the project. A browser tab
  *  has no dialog, so there it is a path typed into the app's own prompt.
@@ -121,27 +150,25 @@ function renderProjectColours() {
  */
 function renderProjectIcon(c, label) {
   const row = el('div', 'settings-row');
-  const from = c.icon ? 'drawn from its name'
-    : c.icon_file ? (c.icon_file.split('/').pop() ?? c.icon_file)
-      : c.image ? 'found in the project'
-        : c.repo ? 'its GitHub owner\'s avatar' : 'drawn from its name';
-  row.appendChild(el('span', 'settings-k', from, c.icon_file ?? undefined));
-  const choices = row.appendChild(el('span', 'settings-step cosw'));
-  for (const [style, title] of [
-    ['auto', `${c.name}'s own image, else its GitHub owner's avatar, else the gradient`],
-    ['gradient', 'two hues and the initial'],
-    ['identicon', 'a pattern, no letters'],
-  ]) {
-    const b = choices.appendChild(el('button', 'cosw-auto', style));
+  row.appendChild(el('span', 'settings-k', 'Shows'));
+  const step = row.appendChild(el('span', 'settings-step'));
+  const seg = step.appendChild(el('span', 'opseg'));
+  const fileShown = !c.icon && !!c.icon_file;
+  /** @type {[string, string, boolean, () => void][]} */
+  const choices = [
+    ['Auto', `${c.name}'s own image, else its GitHub owner's avatar, else a gradient`, !c.icon && !c.icon_file, () => label({ icon: 'auto', icon_file: '' })],
+    ['Gradient', 'two hues and the initial', c.icon === 'gradient', () => label({ icon: 'gradient' })],
+    ['Pattern', 'a pattern drawn from the name, no letters', c.icon === 'identicon', () => label({ icon: 'identicon' })],
+    [fileShown ? (c.icon_file?.split('/').pop() ?? 'Image file…') : 'Image file…', c.icon_file ?? 'an image of your own: svg, png, ico, webp or jpg', fileShown, () => void pickFile()],
+  ];
+  for (const [text, title, on, act] of choices) {
+    const b = seg.appendChild(el('button', `opsegb${on ? ' sel' : ''}`, text));
     b.type = 'button';
     b.title = title;
-    b.setAttribute('aria-pressed', String((c.icon ?? 'auto') === style));
-    b.onclick = () => label({ icon: style });
+    b.setAttribute('aria-pressed', String(on));
+    b.onclick = act;
   }
-  const file = choices.appendChild(el('button', 'cosw-auto', c.icon_file ? 'other file…' : 'choose file…'));
-  file.type = 'button';
-  file.title = c.icon_file ?? `an image for ${c.name}: svg, png, ico, webp or jpg`;
-  file.onclick = async () => {
+  const pickFile = async () => {
     const picked = await callHost('/api/host/checkout/pick-icon', { path: c.path })
       .then((/** @type {{ path: string | null }} */ r) => r.path)
       .catch((/** @type {unknown} */ e) => {
@@ -154,12 +181,13 @@ function renderProjectIcon(c, label) {
     if (picked) label({ icon_file: picked, icon: 'auto' });
   };
   if (c.icon_file) {
-    const clear = choices.appendChild(el('button', 'cosw-auto', 'clear file'));
+    const clear = step.appendChild(el('button', 'cosw-auto', 'clear file'));
     clear.type = 'button';
     clear.title = `stop using ${c.icon_file}`;
     clear.onclick = () => label({ icon_file: '' });
   }
-  $('seticon').replaceChildren(row);
+  const help = el('p', 'settings-help', 'Auto shows the project\'s own image, then its GitHub owner\'s avatar, then a gradient.');
+  $('seticon').replaceChildren(row, help);
 }
 
 /** A warning when a picked colour is close to amber or red, which the rail uses to
@@ -866,7 +894,7 @@ function showTheme() {
 
 /** What each tab is, and the one line that says how its settings apply. */
 const TABS = {
-  project: 'This checkout\'s colour, for its badge in the rail and the panes. Applies the moment you pick it.',
+  project: 'This checkout\'s badge in the rail and the panes. Applies the moment you pick it.',
   theme: 'How this window looks. Applies the moment you touch it, and is kept in this browser.',
   git: 'This checkout\'s config. A draft until Save; the upstream ref and the remote also restart the daemon.',
   tracker: 'This checkout\'s config. A draft until Save.',

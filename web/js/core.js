@@ -565,10 +565,14 @@ function identiconBadge(/** @type {Target} */ c) {
 }
 
 /** The GitHub owner's avatar for a checkout's repository, or `null` without one.
- *  GitHub has no icon per repository; the owner's avatar is what it shows. */
-function ownerAvatar(/** @type {Target} */ c) {
+ *  GitHub has no icon per repository; the owner's avatar is what it shows.
+ *
+ *  **The profile route, not the avatar host by login.** `avatars.githubusercontent.com/<login>`
+ *  answers an organisation with a placeholder octocat; `github.com/<login>.png`
+ *  redirects to the real avatar for users and organisations alike. */
+export function ownerAvatar(/** @type {Target} */ c) {
   const owner = c.repo?.split('/')[0] ?? '';
-  return /^[A-Za-z0-9-]+$/.test(owner) ? `https://avatars.githubusercontent.com/${owner}?s=64` : null;
+  return /^[A-Za-z0-9-]+$/.test(owner) ? `https://github.com/${owner}.png?size=64` : null;
 }
 
 /** A checkout's badge: an image of its own, or one drawn from its name.
