@@ -44,6 +44,7 @@ export const FONTS = {
   martian: { label: 'Martian Mono', stack: "'Martian Mono',ui-monospace,monospace", mono: true },
   system: { label: 'System monospace', stack: 'ui-monospace,monospace', mono: true },
   plexsans: { label: 'IBM Plex Sans', stack: "'IBM Plex Sans',system-ui,sans-serif", mono: false },
+  geist: { label: 'Geist', stack: "'Geist',system-ui,sans-serif", mono: false },
   inter: { label: 'Inter', stack: "'Inter',system-ui,sans-serif", mono: false },
   sans: { label: 'System sans', stack: 'system-ui,sans-serif', mono: false },
 };
@@ -57,7 +58,7 @@ export const FONTS = {
 
 const THEME_DEF = {
   ...Palette.DEFAULT,
-  ui: 'inter',
+  ui: 'geist',
   mono: 'plex',
   code: 'jetbrains',
   /** Terminal font size before the interface scale multiplies it — `term.js`'s old
