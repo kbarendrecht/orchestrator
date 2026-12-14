@@ -3,9 +3,32 @@
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
 import {
-$, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
+$, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, onBadgesChange, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, setZoom, setUiPx, uiPx, saveZoom, onScaleChange, onNoFocusBack, ZOOM, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick,
 } from './js/core.js';
 import { onThemeChange } from './js/theme.js';
+
+/* **An error in the page goes into the daemon's log.** A packaged app has no
+   console, so a pane that stops updating because its render threw left nothing to
+   read afterwards: the rail froze once and the logs said nothing. Each message
+   once a minute, because a render that throws does so on every frame. */
+const ERROR_EVERY_MS = 60_000;
+/** @type {Map<string, number>} */
+const errorSaid = new Map();
+function logError(/** @type {string} */ kind, /** @type {unknown} */ e) {
+  const err = e instanceof Error ? e : null;
+  const what = err ? `${err.name}: ${err.message}` : String(e);
+  const now = Date.now();
+  if (now - (errorSaid.get(what) ?? -Infinity) < ERROR_EVERY_MS) return;
+  errorSaid.set(what, now);
+  // The first frames say where; the daemon cuts the line at 300 characters anyway.
+  const at = (err?.stack ?? '').split('\n').map((l) => l.trim()).filter((l) => /\.js/.test(l)).slice(0, 3)
+    .map((l) => l.replace(/^at /, '').replace(/https?:\/\/[^/]+\//, '')).join(' < ');
+  note(`${kind} ${what}${at ? ` at ${at}` : ''}`);
+}
+window.addEventListener('error', (ev) => logError('error', ev.error ?? `${ev.message} at ${ev.filename}:${ev.lineno}`));
+window.addEventListener('unhandledrejection', (ev) => logError('rejection', ev.reason));
+/** A rail render this slow is a stall worth a line, thrown or not. */
+const SLOW_RAIL_MS = 250;
 import { detailEl, symbolAt } from './js/source.js';
 
 // The daemon owns all state. This SPA is stateless and disposable: closing the
@@ -156,7 +179,10 @@ function render() {
   // answering about another is the failure being avoided.
   Find.syncToSession();
   FileView.syncToSession();
+  const railAt = performance.now();
   Rail.render();
+  const railMs = performance.now() - railAt;
+  if (railMs > SLOW_RAIL_MS) logError('slow', `rail render took ${Math.round(railMs)}ms`);
   // The create in flight reports through the snapshot, so its overlay is redrawn
   // with everything else rather than only when the press changed.
   renderStarting();
