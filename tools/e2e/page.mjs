@@ -2826,10 +2826,10 @@ try {
   /* **A shell shows on its session's row while a command runs in it**, so a
      command you forgot is visible without opening the session; open at its
      prompt it does nothing, and shows nothing. The daemon asks every two
-     seconds, so the command outlasts two asks and the waits allow for both. */
+     seconds, so the command outlasts two asks and the waits allow for both.
+     The shell is the only process here, so any arc on the row is its. */
   const shellMarked = (/** @type {boolean} */ want, /** @type {number} */ timeout) => page.waitForFunction(
-    ([id, on]) => [...document.querySelectorAll(`#rail .sess[data-id="${id}"] .sess-proc`)]
-      .some((m) => m.title === 'shell is running in the drawer') === on,
+    ([id, on]) => !!document.querySelector(`#rail .sess[data-id="${id}"] .sess-proc`) === on,
     [session, want], { timeout }).then(() => true, () => false)
   const idle = await shellMarked(false, 3000)
   await page.keyboard.type('sleep 5')
@@ -4353,8 +4353,8 @@ try {
 
   /* **The same new file in two worktrees is marked on both rails**, amber because
      two new files at one path are an add/add conflict, and hovering the mark opens
-     a card that names the file and the other session. The daemon half is flow 51;
-     this is the half only a page can show. */
+     the row's card, whose conflict line turns it to the one that names the other
+     session. The daemon half is flow 51; this is the half only a page can show. */
   const pageWs = (await t.session(session)).workspace
   for (const at of [tree, leftTree]) fs.writeFileSync(path.join(at, 'both-made.txt'), `made in ${at}\n`)
   for (const ws of [pageWs, leftWs]) await t.api('POST', `/api/workspace/${ws}/reconcile`)
@@ -4375,6 +4375,13 @@ try {
     return [a, b].every((id) => rail.querySelector(`.sess[data-id="${id}"]`)?.classList.contains('ov-lit'))
   }, [leftSession, session], { timeout: 5000 }).then(() => true).catch(() => false)
   check(lit, 'hovering the mark spotlights both sides of the conflict')
+  const fact = await page.waitForFunction(() => {
+    const c = document.querySelector('.ovcard:not([hidden])')
+    const l = c && [...c.querySelectorAll('button.ovc-fact')].find((b) => b.querySelector('.ovc-ic')?.textContent === '\u21c4')
+    return l ? l.querySelector('.ovc-state')?.textContent ?? '' : null
+  }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
+  check(fact === '1 file', `hovering the mark opens the row's card with a conflict line counting the file, got ${JSON.stringify(fact)}`)
+  await page.click('.ovcard button.ovc-fact:last-child')
   const card = await page.waitForFunction(() => {
     const c = document.querySelector('.ovcard:not([hidden])')
     if (!c) return null
@@ -4388,7 +4395,7 @@ try {
     }
   }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
   check(!!card && card.title === 'Conflicts' && card.who === 1 && card.rows[0] === '1 file',
-    `hovering the mark opens the Conflicts card with one row for the other session and its file count, got ${JSON.stringify(card)}`)
+    `and pressing that line turns it to the Conflicts card, one row for the other session and its file count, got ${JSON.stringify(card)}`)
   check(card?.now === 'Tell them now', `and it offers to tell them now, got ${JSON.stringify(card?.now)}`)
   check(card?.count === '1 file', `and counts the files in its title, got ${JSON.stringify(card?.count)}`)
   check(!!card?.tip?.includes('when it pushes'), `and the button says on hover what it does, got ${JSON.stringify(card?.tip)}`)

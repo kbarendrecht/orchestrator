@@ -2378,19 +2378,16 @@ function runningOf(state, s) {
 /** One turn of the process arc, in ms; the CSS animation says the same. */
 const ARC_TURN_MS = 12000;
 
-/** A running process on the state line: a slow grey arc, its name in the tooltip.
+/** A running process on the state line: a slow grey arc, its name in the row's card.
  *
  *  **The arc keeps its angle across a rebuild.** A row is rebuilt whenever what it
  *  draws changes, and a CSS animation restarts with the node, so every rebuild
  *  would snap the arc back to twelve o'clock. A negative delay taken from the wall
- *  clock puts it where it would have been had it never stopped.
- *
- *  @param {string} title */
-function processArc(title) {
+ *  clock puts it where it would have been had it never stopped. */
+function processArc() {
   const mark = el('span', 'sess-proc');
   const arc = mark.appendChild(icon('sess-arc', 2.3, 'M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12', 'M8 2a6 6 0 0 1 6 6'));
   arc.style.animationDelay = `-${Date.now() % ARC_TURN_MS}ms`;
-  mark.title = title;
   return mark;
 }
 
@@ -2420,31 +2417,25 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   /* **Another session changed the same files.** On the row rather than the dot,
      which is already two facts (`docs/traps/ui.md`). Only a file git
      cannot merge gets one: the same file merging cleanly is nothing to act on.
-     No `title`: the card below says which files and with whom, and a native
-     tooltip on top of it would be a second answer arriving a second later. */
+
+     **Every mark opens one card, the row's** (`fillRowCard`), so none of them
+     carries a `title`: a native tooltip on top of the card would be a second
+     answer arriving a second later. `data-fact` is what the hover looks for. */
   /* **A stack is not a conflict**, so it wears its own mark: layers, for
      "built on another branch". Grey like the conflict mark: neither is a state. A row that
      is both gets both, the stack first: which branch it is built on can matter
-     more than a conflict with a third one. Each opens a card of its own. */
+     more than a conflict with a third one. */
   if (overlap?.level) {
-    const up = row.appendChild(icon('sess-overlap stack', 1.6, ...LAYERS[Math.min(overlap.level, 3) - 1]));
-    up.dataset.session = s.id;
-    up.dataset.kind = 'stack';
+    row.appendChild(icon('sess-overlap stack', 1.6, ...LAYERS[Math.min(overlap.level, 3) - 1])).dataset.fact = s.id;
   }
   if (overlap?.conflict) {
-    const mark = row.appendChild(el('span', 'sess-overlap conflict', '\u21c4'));
-    mark.dataset.session = s.id;
-    mark.dataset.kind = 'conflict';
+    row.appendChild(el('span', 'sess-overlap conflict', '\u21c4')).dataset.fact = s.id;
   }
   /* **Only the exception is marked.** This row is in the main checkout, which is
      the unusual one — nearly every session is a worktree session, so a tag on
      every row would be a column of one repeated word and would spend width the
-     name needs. It carries the title as well as the word, because "no tag means
-     worktree" is a thing you have to be told once. One letter, for the width. */
-  if (fromMain) {
-    row.appendChild(el('span', 'sess-main', 'M',
-      'In the main checkout · every other session is in a worktree'));
-  }
+     name needs. One letter, for the width; the card says what it stands for. */
+  if (fromMain) row.appendChild(el('span', 'sess-main', 'M')).dataset.fact = s.id;
   /* **The creation age is in the tooltip now, not on the row (#37).** Two clocks
      sat at opposite ends of one row — this one and the waiting duration below —
      three characters apart, and only one of them is a number you act on. This one
@@ -2473,7 +2464,7 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   /* What runs for this row, so a dev server you forgot, or a release the agent left
      running, shows without opening the session. Grey and never red: a failing
      process opens the drawer by itself, and the row only says that something runs. */
-  for (const { title } of running) sub.appendChild(processArc(title));
+  for (let i = 0; i < running.length; i++) sub.appendChild(processArc()).dataset.fact = s.id;
   /* The waiting duration is in the tooltip; the start clock stays on the row. The
      daemon cuts the worktree and runs the repo's create and link hooks before the
      agent says anything, which is ten seconds of nothing, and a number that moves
@@ -2482,7 +2473,9 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
     sub.appendChild(clock('', s.created_ms, '', '', s));
   }
   const word = sub.appendChild(el('span', 'sess-state ' + stateClass(s), stateLabel(s)));
-  word.title = stateLabel(s, true);
+  // A PR's word opens the card, which says it in full; any other word is its own tooltip.
+  if (wordsPr(s)) word.dataset.fact = s.id;
+  else word.title = stateLabel(s, true);
   // A session that opened several PRs names the worst and counts the rest; the
   // pane header draws them all.
   if (wordsPr(s) && s.prs.length > 1) word.appendChild(el('span', 'sess-more', ` +${s.prs.length - 1}`));
@@ -3149,6 +3142,10 @@ async function nudgeAll(/** @type {any} */ c) {
    not say which file. The card lists each other session with its state, and the
    shared files under it; a session goes there, a file opens its diff here.
 
+   **One card for every mark on a row** (`fillRowCard`): the M, a process, the
+   layers, the ⇄ and a PR's state word each open the same list of what is true of
+   the row, so there is one place to look rather than a tooltip per mark.
+
    **On `document.body`, not in the rail.** The rail rebuilds rows under the
    pointer, and a card inside one would go with it.
 
@@ -3163,8 +3160,9 @@ const OV_OPEN_MS = 150;
 const OV_CLOSE_MS = 200;
 /** @type {HTMLElement | null} */
 let ovCard = null;
-/** The mark the card is about, as `<session>|stack` or `<session>|conflict`
- *  ([`markKey`]), or null when it is closed. */
+/** What the card shows, as `<session>|row`, `<session>|stack` or
+ *  `<session>|conflict`, or null when it is closed. A mark opens `row`; its
+ *  Stacked and Conflicts lines turn the same card to the other two. */
 /** @type {string | null} */
 let ovFor = null;
 let ovSig = '';
@@ -3187,20 +3185,30 @@ function overlapCard() {
 const showPr = (/** @type {string} */ sid, /** @type {number} */ n) =>
   void callFor(sid, '/api/open/ref', { ref: `#${n}` }).catch((/** @type {unknown} */ e) => toast(reason(e), true));
 
-/** The session and the kind of a mark key. */
+/** The session and the view of a card key. */
 const keyParts = (/** @type {string} */ key) => {
   const [sid, kind] = key.split('|');
-  return { sid, kind: kind === 'stack' ? 'stack' : 'conflict' };
+  return { sid, kind: kind === 'stack' || kind === 'conflict' ? kind : 'row' };
 };
 
-/** Fill the card for the mark `key`, or say there is nothing to show. */
+/** Fill the card for `key`, or say there is nothing to show. */
 function fillOverlapCard(/** @type {string} */ key) {
   const { sid, kind } = keyParts(key);
   const state = snapshotFor(sid);
   const s = state.sessions.find((x) => x.id === sid);
   const mine = s ? state.workspaces.find((w) => w.id === s.workspace) : undefined;
   if (!s || !mine) return false;
+  if (kind === 'row') return fillRowCard(state, s, mine);
   return kind === 'stack' ? fillStackCard(state, s, mine) : fillConflictCard(state, s, mine);
+}
+
+/** Turn the open card to another view of the same session, in place. */
+function turnCard(/** @type {string} */ key) {
+  ovFor = key;
+  ovSig = '';
+  if (!fillOverlapCard(key)) { closeOverlapCard(); return; }
+  spotlight(key);
+  clampOverlapCard();
 }
 
 /** The live sessions in workspace `ws`. */
@@ -3234,15 +3242,15 @@ function stackChain(state, ws) {
   return { below, above };
 }
 
-/** The frame both cards share, in three bands: the title with a count, one
- *  status line, then the list the caller adds. Both are drawn alike on purpose,
- *  so the two marks read as one feature. */
-function cardFrame(/** @type {string} */ title, /** @type {string} */ count, /** @type {string} */ status) {
+/** The frame every view shares, in three bands: the title with a count, one
+ *  status line when there is one, then the list the caller adds. All drawn alike
+ *  on purpose, so the views read as one card. */
+function cardFrame(/** @type {string} */ title, /** @type {string} */ count, /** @type {string | null} */ status) {
   const card = overlapCard();
   card.replaceChildren();
   const head = card.appendChild(el('div', 'ovc-title'));
   head.append(el('b', '', title), el('span', 'ovc-meta', count));
-  card.appendChild(el('div', 'ovc-sub', status));
+  if (status) card.appendChild(el('div', 'ovc-sub', status));
   return card;
 }
 
@@ -3262,6 +3270,68 @@ function cardBar(card, actions) {
 }
 
 const plural = (/** @type {number} */ k, /** @type {string} */ word) => `${k} ${word}${k === 1 ? '' : 's'}`;
+
+/** How a branch stands on the one under it, in a few words. */
+const stackLink = (/** @type {import('../snapshot').StackView | null} */ l) => !l ? ''
+  : l.stale ? `older copy, ${plural(l.conflicts, 'file')} differ`
+  : !l.behind ? 'up to date'
+  : `${l.behind} behind${l.conflicts ? `, ${plural(l.conflicts, 'conflict')}` : ''}`;
+
+/** The row's card: one line per fact its marks stand for, and only the ones that
+ *  are true. Each line is the whole answer in a few words; the PR line opens the
+ *  PR, the running line the session, and the Stacked and Conflicts lines turn the
+ *  card to their own view, which keeps the ladder, the list and their buttons.
+ *  @param {import('../snapshot').Snapshot} state
+ *  @param {import('../snapshot').SessionView} s
+ *  @param {import('../snapshot').WorkspaceView} mine */
+function fillRowCard(state, s, mine) {
+  const inMain = s.workspace === mainWorkspace(state)?.id;
+  const handed = wordsPr(s);
+  const running = runningOf(state, s);
+  const stack = mine.stacked_on;
+  const { above } = stackChain(state, mine.id);
+  const nameOf = (/** @type {string} */ ws) => {
+    const who = liveIn(state, ws)[0];
+    return who ? railName(who, { id: ws }) : (state.workspaces.find((w) => w.id === ws)?.branch ?? ws);
+  };
+  const lower = stack ? nameOf(stack.on) : '';
+  const partners = [...new Set(mine.overlaps.map((o) => o.with))];
+  const sides = [...partners.map(nameOf), ...(mine.upstream_conflicts.length ? [state.upstream_ref] : [])];
+  const files = new Set([...mine.overlaps.map((o) => o.path), ...mine.upstream_conflicts]).size;
+  const sig = paintSig(['row', railName(s, mine), stateLabel(s, true), stateClass(s), inMain, running,
+    stack, lower, above.length, sides, files]);
+  if (!inMain && !handed && !running.length && !stack && !above.length && !sides.length) return false;
+  if (sig === ovSig) return true;
+  ovSig = sig;
+  // The PR is said in full on its own line, so the title does not say it twice.
+  const card = cardFrame(railName(s, mine), handed ? '' : stateLabel(s), null);
+  const lines = card.appendChild(el('div', 'ovc-facts'));
+  /** @param {Element} lead @param {string} text @param {string} right @param {(() => void) | null} press */
+  const line = (lead, text, right, press, cls = '') => {
+    const l = lines.appendChild(el(press ? 'button' : 'div', 'ovc-fact'));
+    const ic = el('span', 'ovc-ic');
+    ic.appendChild(lead);
+    l.append(ic, el('span', 'ovc-name' + cls, text), el('span', 'ovc-state', right));
+    if (press && l instanceof HTMLButtonElement) { l.type = 'button'; l.onclick = press; }
+    return l;
+  };
+  if (inMain) line(el('span', 'sess-main', 'M'), 'main checkout', '', null);
+  if (handed) {
+    line(el('span', 'ovc-ring'), stateLabel(s, true), 'open',
+      () => { closeOverlapCard(); showPr(s.id, handed.number); }, ' sess-state ' + stateClass(s));
+  }
+  if (running.length) {
+    line(processArc(), running.map((r) => r.name).join(', '), '',
+      () => { closeOverlapCard(); setSelected(s.id); }).title = running.map((r) => r.title).join('\n');
+  }
+  if (stack || above.length) {
+    line(icon('', 1.6, ...LAYERS[Math.min(mine.stack_level || 1, 3) - 1]),
+      stack ? `on ${lower}` : `base for ${above.length === 1 ? '1 branch' : `${above.length} branches`}`,
+      stackLink(stack), () => turnCard(`${s.id}|stack`));
+  }
+  if (sides.length) line(el('span', '', '\u21c4'), sides.join(', '), plural(files, 'file'), () => turnCard(`${s.id}|conflict`));
+  return true;
+}
 
 /** The Stacked card: the whole stack as a ladder, bottom first in merge order,
  *  this branch lit, and the link that moved drawn dashed. */
@@ -3292,11 +3362,6 @@ function fillStackCard(
   // A stack is two branches at least, so the word is always plural.
   const card = cardFrame('Stacked', `${rows.length} branches`, status);
   const ladder = card.appendChild(el('div', 'ovc-ladder'));
-  // How a branch stands on the one under it, said on its own row.
-  const link = (/** @type {import('../snapshot').StackView | null} */ l) => !l ? ''
-    : l.stale ? `older copy, ${plural(l.conflicts, 'file')} differ`
-    : !l.behind ? 'up to date'
-    : `${l.behind} behind${l.conflicts ? `, ${plural(l.conflicts, 'conflict')}` : ''}`;
   for (const w of rows) {
     const who = liveIn(state, w.id)[0];
     const pr = prOf(w.id);
@@ -3308,7 +3373,7 @@ function fillStackCard(
     const name = r.appendChild(el('button', 'ovc-rname'));
     name.type = 'button';
     name.append(el('span', 'ovc-node' + (me ? ' fill' : '')), el('span', 'ovc-name', who ? railName(who, { id: w.id }) : w.id),
-      el('span', 'ovc-state' + (moved ? ' behind' : ''), link(w.stacked_on)));
+      el('span', 'ovc-state' + (moved ? ' behind' : ''), stackLink(w.stacked_on)));
     name.onclick = () => {
       closeOverlapCard();
       if (who) setSelected(who.id);
@@ -3452,8 +3517,8 @@ function fillConflictCard(
 
 function openOverlapCard(/** @type {string} */ key) {
   ovOpenT = 0;
-  const { sid, kind } = keyParts(key);
-  const mark = document.querySelector(`#rail .sess-overlap[data-session="${sid}"][data-kind="${kind}"]`);
+  const { sid } = keyParts(key);
+  const mark = document.querySelector(`#rail .sess[data-id="${sid}"]`);
   if (!mark) return;
   clearTimeout(ovCloseT);
   ovFor = key;
@@ -3461,7 +3526,7 @@ function openOverlapCard(/** @type {string} */ key) {
   if (!fillOverlapCard(key)) { closeOverlapCard(); return; }
   const card = overlapCard();
   card.hidden = false;
-  // Beside the mark: the rail is the left edge, so it opens over the centre pane.
+  // Beside the row: the rail is the left edge, so it opens over the centre pane.
   const at = mark.getBoundingClientRect();
   card.style.left = `${at.right + 8}px`;
   card.style.top = `${at.top - 10}px`;
@@ -3498,15 +3563,17 @@ function spotlight(/** @type {string | null} */ key) {
   const rail = $('rail');
   const lit = new Set();
   if (key) {
-    // Only the rows the card is about: the stack, or the other sides of a conflict.
+    // Only the rows the card is about: the stack, the other sides of a conflict,
+    // or on the row's own view both.
     const { sid, kind } = keyParts(key);
     const state = snapshotFor(sid);
     const s = state.sessions.find((x) => x.id === sid);
     const w = s && state.workspaces.find((x) => x.id === s.workspace);
-    const chain = w && kind === 'stack' ? stackChain(state, w.id) : null;
-    const other = new Set(chain
-      ? [...chain.below, ...chain.above].map((x) => x.id)
-      : (w?.overlaps ?? []).map((o) => o.with));
+    const chain = w && kind !== 'conflict' ? stackChain(state, w.id) : null;
+    const other = new Set([
+      ...(chain ? [...chain.below, ...chain.above].map((x) => x.id) : []),
+      ...(kind !== 'stack' ? (w?.overlaps ?? []).map((o) => o.with) : []),
+    ]);
     for (const x of state.sessions) if (x.id === sid || other.has(x.workspace)) lit.add(x.id);
   }
   rail.classList.toggle('ov-spot', !!key);
@@ -3515,18 +3582,22 @@ function spotlight(/** @type {string | null} */ key) {
   }
 }
 
-/** The key of the mark under `t` (`<session>|<kind>`), if `t` is on one. */
+/** The card key a mark under `t` opens (`<session>|row`), if `t` is on one. */
 const markKey = (/** @type {EventTarget | null} */ t) => {
-  const m = t instanceof Element ? /** @type {HTMLElement | null} */ (t.closest('#rail .sess-overlap')) : null;
-  return m?.dataset.session ? `${m.dataset.session}|${m.dataset.kind ?? 'conflict'}` : null;
+  const m = t instanceof Element ? /** @type {HTMLElement | null} */ (t.closest('#rail [data-fact]')) : null;
+  return m?.dataset.fact ? `${m.dataset.fact}|row` : null;
 };
+/** Whether two card keys are about the same session, whatever their view. */
+const sameSession = (/** @type {string | null} */ a, /** @type {string | null} */ b) =>
+  a !== null && b !== null && keyParts(a).sid === keyParts(b).sid;
 
 document.addEventListener('pointerover', (ev) => {
   const sid = markKey(ev.target);
   if (sid === null) return;
+  // Back on a mark of the card that is open: it stays, on whichever view it is.
+  if (sameSession(sid, ovFor)) { clearTimeout(ovCloseT); ovCloseT = 0; return; }
   // At once, not after the card's delay: the spotlight is the quick answer.
   if (spotFor !== sid) spotlight(sid);
-  if (sid === ovFor) { clearTimeout(ovCloseT); ovCloseT = 0; return; }
   clearTimeout(ovOpenT);
   ovOpenT = setTimeout(() => openOverlapCard(sid), OV_OPEN_MS);
 });
@@ -3536,7 +3607,7 @@ document.addEventListener('pointermove', (ev) => {
   // Left the mark before the card opened: it never opens, and the light goes.
   if (ovOpenT && sid === null) { clearTimeout(ovOpenT); ovOpenT = 0; if (ovFor === null) spotlight(null); }
   if (ovFor === null) return;
-  const on = sid === ovFor || (ev.target instanceof Node && !!ovCard?.contains(ev.target));
+  const on = sameSession(sid, ovFor) || (ev.target instanceof Node && !!ovCard?.contains(ev.target));
   if (on) { clearTimeout(ovCloseT); ovCloseT = 0; } else if (!ovCloseT) ovCloseT = setTimeout(closeOverlapCard, OV_CLOSE_MS);
 });
 // The card is placed once, so a scroll that moves its mark closes it. Only one

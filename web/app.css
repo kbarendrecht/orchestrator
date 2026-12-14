@@ -501,15 +501,23 @@ button.ctx-btn:hover{color:var(--text)}
 /* The spotlight while the pointer is on a mark (`spotlight` in rail.js): the two
    sides stay lit, every other row steps back. */
 #rail.ov-spot .sess:not(.ov-lit){opacity:.3}
-/* What the two marks open (`fillOverlapCard` in rail.js): the Stacked card for
-   the layers mark, the Conflicts card for ⇄. Floats like `.ctxmenu`, so it wears its fill,
-   border and corner; fixed, because it lives on the body and not in the rail. */
+/* What a row's marks open (`fillOverlapCard` in rail.js): the row's facts, and
+   from there the Stacked or Conflicts view. Fill and shadow, no border, like the
+   rail it comes out of; fixed, because it lives on the body and not in the rail. */
 .ovcard{
   position:fixed;z-index:90;width:300px;max-width:calc(100vw - 12px);padding:6px 0;
   max-height:calc(100vh - 12px);overflow-y:auto;
-  background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);
+  background:var(--raised);border-radius:var(--r-lg);
   box-shadow:0 6px 18px rgba(0,0,0,.45);
 }
+/* The row's view: an icon the row already wears, the fact, a detail in grey. */
+.ovc-facts{display:flex;flex-direction:column;padding:2px 0}
+.ovc-fact{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:0 6px;
+  padding:5px 12px 5px 8px;text-align:left;font-size:var(--t-body);color:var(--text)}
+button.ovc-fact:hover{background:var(--hover)}
+.ovc-ic{display:flex;justify-content:center;color:var(--faint-solid)}
+.ovc-ic svg{display:block}
+.ovc-ring{width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor}
 /* Both cards in three bands: the title and its count, one status line, the
    list, and a bar of buttons. Drawn alike so the two marks read as one feature;
    the count is as grey in both, the colour is kept for what needs you. */
