@@ -62,8 +62,8 @@ repo: string | null,
  */
 clash: string | null, 
 /**
- * The band colour you picked for it, 1 to [`BANDS`], or `None` for the one the page
- * assigns by order. From [`Label`].
+ * The band colour you picked for it, 1 to [`BANDS`], or `None` for a hue the
+ * page draws from the path. From [`Label`].
  */
 band: number | null, 
 /**
@@ -71,7 +71,22 @@ band: number | null,
  * place of a band. From [`Label`]; the page mixes the badge's fill and ink
  * from it the way the bands' were mixed.
  */
-colour: string | null, };
+colour: string | null, 
+/**
+ * The badge style you picked, or `None` for auto: the project's image when
+ * [`Checkout::image`] has one, the gradient when it does not. From [`Label`].
+ */
+icon: IconStyle | null, 
+/**
+ * Where the page loads the project's image, when one was picked or found in
+ * the checkout ([`find_image`]). Carries the file's mtime, so a changed logo
+ * is a new URL rather than a stale cache.
+ */
+image: string | null, 
+/**
+ * The image file you picked, for the settings page to name. From [`Label`].
+ */
+icon_file: string | null, };
 
 /**
  * What orchd worked out about a chosen checkout, for the review step to confirm.
@@ -136,6 +151,14 @@ label: string,
  * The file it was inferred from, shown so a wrong guess is obvious.
  */
 source: string, };
+
+/**
+ * A badge drawn from the project's path rather than from an image.
+ *
+ * Both are generated in the page from a hash of the path, so a folder with no
+ * repo gets one too, and a rename keeps it.
+ */
+export type IconStyle = "gradient" | "identicon";
 
 /**
  * A project opened before, newest first. The path is absolute; the name is its

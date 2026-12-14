@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, activeCheckout, badgesShown, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, bandOf, byNewest, call, callFor, callHost, callOn, caret, checkoutBadge, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, promptBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getHost, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, justClosedOn, keyChips, mainWorkspace, openPanel, closeMenu, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, terms, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
+import { $, activeCheckout, badgesShown, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callHost, callOn, caret, checkoutBadge, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, promptBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getHost, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, justClosedOn, keyChips, mainWorkspace, openPanel, closeMenu, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, terms, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
 import * as Open from './open.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -670,7 +670,7 @@ function checkoutHead(c) {
   head.ondblclick = () => setFolded(c.path, !shut);
 
   /* Hidden from a screen reader: the name beside it says the same, in full. */
-  const badge = checkoutBadge(c, bandOf(c.path));
+  const badge = checkoutBadge(c);
   badge.setAttribute('aria-hidden', 'true');
   head.appendChild(badge);
 
@@ -701,7 +701,7 @@ function checkoutHead(c) {
     // to reopen.
     ['reopen', null, c.live ? null : () => reopenCheckout(c)],
     ['rename\u2026', null, () => void renameCheckout(c)],
-    ['colour…', null, () => Settings.openProject(c.path)],
+    ['colour and icon…', null, () => Settings.openProject(c.path)],
     ['close', 'bad', () => closeCheckout(c)],
   ]);
 
@@ -995,7 +995,6 @@ function fillPrGroup(/** @type {HTMLElement} */ block, /** @type {HTMLElement} *
      Its own head wears the badge instead. Only with several checkouts open, like
      every other piece of this chrome. */
   const owner = badgesShown() ? activeCheckout() : null;
-  const band = owner ? bandOf(owner.path) : null;
 
   /* Whether there is an age to show, not what it says: `paintSig` drops every
      `_ms` field, because the text is a `data-clock` node `tick` rewrites in
@@ -1003,10 +1002,10 @@ function fillPrGroup(/** @type {HTMLElement} */ block, /** @type {HTMLElement} *
      `refreshButton` clears the spinner it started when that counter moves. */
   const hasAge = snap.pr_age_ms != null && !snap.pr_polling;
   const headSig = paintSig([showPrs, snap.pr_error, snap.pr_poll ?? 0,
-    !!snap.pr_polling, hasAge, band, owner?.name, owner?.colour]);
+    !!snap.pr_polling, hasAge, owner?.name, owner?.colour, owner?.band, owner?.icon, owner?.image]);
 
   /** @type {any[]} */
-  const items = [{ key: 'head', sig: headSig, build: () => prHead(owner, band) }];
+  const items = [{ key: 'head', sig: headSig, build: () => prHead(owner) }];
   if (!showPrs) {
     reconcile(group, items);
     return;
@@ -1029,14 +1028,13 @@ function fillPrGroup(/** @type {HTMLElement} */ block, /** @type {HTMLElement} *
 
 /** The PR pane's head: whose PRs, the poll age and the refresh button.
  *
- *  @param {import('./core.js').Target | null} owner the checkout, with several open
- *  @param {number | null} band */
-function prHead(owner, band) {
+ *  @param {import('./core.js').Target | null} owner the checkout, with several open */
+function prHead(owner) {
   const head = el('button', 'prgroup-head');
   head.setAttribute('aria-expanded', String(showPrs));
   head.appendChild(caret());
   head.appendChild(el('span', 'eyebrow', 'PRs'));
-  if (owner) head.appendChild(checkoutBadge(owner, band));
+  if (owner) head.appendChild(checkoutBadge(owner));
 
   // The summary sits where the detail already is, rather than duplicated at
   // the top of the rail (§9).
@@ -1559,7 +1557,7 @@ export function openPalette(/** @type {import('./core.js').Target} */ c, /** @ty
   const several = CHECKOUTS.filter((x) => x.path).length > 1;
   scope.hidden = !several;
   if (several) {
-    const badge = checkoutBadge(c, bandOf(c.path));
+    const badge = checkoutBadge(c);
     badge.setAttribute('aria-hidden', 'true');
     scope.replaceChildren(badge, c.name);
     scope.title = `Searching ${c.name}, press for the next project`;

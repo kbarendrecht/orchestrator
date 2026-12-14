@@ -741,36 +741,38 @@ try {
     const core = await import('/js/core.js')
     const own = document.querySelector('#setcolour .settings-row:first-child .cosw-own')
     const badge = document.querySelector('#setcolour .settings-row:first-child .co-badge')
+    const stop = badge?.querySelector('linearGradient stop')?.getAttribute('stop-color') ?? ''
     return core.CHECKOUTS[0]?.colour === '#3366cc' && !core.CHECKOUTS[0]?.band
-      && own?.classList.contains('on') && badge?.getAttribute('data-band') === 'custom' || null
+      && own?.classList.contains('on') && stop.startsWith('hsl(220 ') || null
   }, null, { timeout: 5000 }).then(() => true, () => false)
-  check(ownPicked, 'a picked colour replaces the band, and the badge wears it')
-  /* Any colour you pick gets letters that read on it: the dark shade the bands
-     use, or a light one on a dark colour. 4.5 is WCAG's bar for small text. */
+  check(ownPicked, 'a picked colour replaces the band, and the badge takes its hue')
+  /* The gradient's initial is white, so every stop it can draw is darkened until
+     white reads on it, whatever hue a path or a pick gives. 4.5 is WCAG's bar for
+     small text. */
   const unreadable = await page.evaluate(async () => {
-    const { badgeShades } = await import('/js/core.js')
-    const lum = (/** @type {string} */ css) => {
-      const [r, g, b] = (css.match(/\d+/g) ?? []).map(Number).map((x) => {
-        const c = x / 255
+    const { gradientStops } = await import('/js/core.js')
+    const contrast = (/** @type {{ h: number, s: number, l: number }} */ { h, s, l }) => {
+      const a = (s / 100) * Math.min(l / 100, 1 - l / 100)
+      const f = (/** @type {number} */ n) => {
+        const k = (n + h / 30) % 12
+        const c = l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))
         return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-      })
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      return 1.05 / (0.2126 * f(0) + 0.7152 * f(8) + 0.0722 * f(4) + 0.05)
     }
     const bad = []
-    for (let r = 0; r < 256; r += 51) for (let g = 0; g < 256; g += 51) for (let b = 0; b < 256; b += 51) {
-      const hex = `#${[r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('')}`
-      const { fill, ink } = badgeShades(hex)
-      const [x, y] = [lum(fill), lum(ink)].sort((m, n) => n - m)
-      if ((x + 0.05) / (y + 0.05) < 4.5) bad.push(hex)
+    for (let hue = 0; hue < 360; hue += 5) {
+      const { from, to } = gradientStops(`/p/${hue}`, hue)
+      if (contrast(from) < 4.5 || contrast(to) < 4.5) bad.push(hue)
     }
     return bad
   })
-  check(!unreadable.length, `a badge's letters read on every colour, got ${unreadable.length} below 4.5: ${unreadable.slice(0, 6).join(' ')}`)
+  check(!unreadable.length, `a badge's initial reads on every hue, got ${unreadable.length} below 4.5: ${unreadable.slice(0, 6).join(' ')}`)
   await page.click('#setcolour .settings-row:first-child .cosw-auto')
   await page.waitForFunction(async () => !(await import('/js/core.js')).CHECKOUTS[0]?.band, null, { timeout: 5000 }).catch(() => {})
   await page.click('#setclose')
   await page.waitForTimeout(300)
-  /* The rail header's "colour…" lands on that page. One project draws no header to
+  /* The rail header's "colour and icon…" lands on that page. One project draws no header to
      right-click, so this asks the function the menu item calls. */
   const fromRail = await page.evaluate(async () => {
     const core = await import('/js/core.js')

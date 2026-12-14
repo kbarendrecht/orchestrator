@@ -646,6 +646,17 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     // because one process serves both; a child daemon mints its own and reports
     // them, which is why `Checkout` carries both rather than the page assuming.
     let host = crate::host::Host::new(app.token.clone(), app.cfg.port, opts.chrome);
+    {
+        let host = host.clone();
+        let path = app.cfg.main_checkout.to_string_lossy().into_owned();
+        if let Err(e) = orchd::proc::run_blocking("finding the project icon", move || {
+            host.refresh_image(&path)
+        })
+        .await
+        {
+            tracing::warn!("could not look for the project icon: {e:#}");
+        }
+    }
     host.record(crate::host::Checkout {
         path: app.cfg.main_checkout.to_string_lossy().into_owned(),
         name: cfg_name.clone(),
@@ -657,6 +668,9 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
         clash: None,
         band: None,
         colour: None,
+        icon: None,
+        image: None,
+        icon_file: None,
     });
     // **A daemon a host spawned does not serve the page.** Its own host would be a
     // second page server nobody visits, on a port whose only caller is the parent,

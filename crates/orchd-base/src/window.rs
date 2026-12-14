@@ -112,6 +112,14 @@ pub trait WindowControl: Send + Sync {
     fn pick_folder(&self) -> Option<std::path::PathBuf> {
         None
     }
+
+    /// Raise the native file dialog for an image, starting in `start`, and wait.
+    /// Same terms as [`Self::pick_folder`]: `None` for a cancel and for a browser
+    /// tab, blocking, from a blocking context.
+    fn pick_image(&self, start: &std::path::Path) -> Option<std::path::PathBuf> {
+        let _ = start;
+        None
+    }
 }
 
 /// How the window wants its chrome drawn, handed to the SPA at page load.

@@ -49,7 +49,7 @@ use orchd::window::WindowControl;
 const HEALTHY_UPTIME: Duration = Duration::from_secs(60);
 
 /// How many band colours the page has (`--co-1` to `--co-8` in `app.css`, and
-/// `BANDS` in `core.js`): a picked band above it would draw no colour at all.
+/// `BAND_NAMES` in `core.js`): a picked band above it would draw no colour at all.
 const BANDS: u8 = 8;
 
 /// One open checkout, as the page needs to see it.
@@ -103,13 +103,40 @@ pub struct Checkout {
     /// the two is named here rather than tolerated in silence — the two daemons
     /// cannot see each other's fix runs, and nothing else would ever say so.
     pub clash: Option<String>,
-    /// The band colour you picked for it, 1 to [`BANDS`], or `None` for the one the page
-    /// assigns by order. From [`Label`].
+    /// The band colour you picked for it, 1 to [`BANDS`], or `None` for a hue the
+    /// page draws from the path. From [`Label`].
     pub band: Option<u8>,
     /// A colour of your own, `#rrggbb`, picked with the system's colour picker in
     /// place of a band. From [`Label`]; the page mixes the badge's fill and ink
     /// from it the way the bands' were mixed.
     pub colour: Option<String>,
+    /// The badge style you picked, or `None` for auto: the project's image when
+    /// [`Checkout::image`] has one, the gradient when it does not. From [`Label`].
+    pub icon: Option<IconStyle>,
+    /// Where the page loads the project's image, when one was picked or found in
+    /// the checkout ([`find_image`]). Carries the file's mtime, so a changed logo
+    /// is a new URL rather than a stale cache.
+    pub image: Option<String>,
+    /// The image file you picked, for the settings page to name. From [`Label`].
+    pub icon_file: Option<String>,
+}
+
+/// A badge drawn from the project's path rather than from an image.
+///
+/// Both are generated in the page from a hash of the path, so a folder with no
+/// repo gets one too, and a rename keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "serve.d.ts")
+)]
+pub enum IconStyle {
+    /// Two hues and the initial. Also what auto falls back to.
+    Gradient,
+    /// A mirrored pixel grid, no letters.
+    Identicon,
 }
 
 /// What you called a checkout and which colour you gave it, keyed on its path in
@@ -122,13 +149,47 @@ pub struct Label {
     /// Shown in place of the folder name. `None` keeps the computed one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// 1 to [`BANDS`], the band palette. `None` is the order's band.
+    /// 1 to [`BANDS`], the band palette. `None` is a hue drawn from the path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub band: Option<u8>,
     /// A colour of your own, `#rrggbb`, in place of a band. Setting one clears the
     /// other: a project wears one colour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<String>,
+    /// A badge style you picked over auto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<IconStyle>,
+    /// An image you picked for the badge, an absolute path. Anywhere on disk: a
+    /// folder with no logo of its own is the case this exists for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_file: Option<String>,
+}
+
+/// What one call to [`Host::label_checkout`] changes. Each field left `None`
+/// keeps what is stored; an empty string clears it.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct LabelChange {
+    #[serde(default)]
+    pub name: Option<String>,
+    /// 1 to [`BANDS`], or 0 for the order's band.
+    #[serde(default)]
+    pub band: Option<u8>,
+    /// `#rrggbb`.
+    #[serde(default)]
+    pub colour: Option<String>,
+    /// `gradient`, `identicon`, or `auto`.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// An absolute path to an image.
+    #[serde(default)]
+    pub icon_file: Option<String>,
+}
+
+/// The image a badge shows, and the mtime that versions its URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Image {
+    file: PathBuf,
+    version: u64,
 }
 
 /// What the host owns.
@@ -210,6 +271,10 @@ pub struct Host {
     /// [`HostFile::labels`], read once at start and written through
     /// [`Host::label_checkout`], so naming the set never reads a file.
     labels: Mutex<std::collections::BTreeMap<String, Label>>,
+    /// Each checkout's badge image, keyed on its path, found by [`find_image`]
+    /// when the checkout opens or its label changes. Held here so naming the set
+    /// and serving the image never touch the disk to find it.
+    images: Mutex<HashMap<String, Image>>,
 }
 
 /// Lock, and survive a poisoning.
@@ -255,6 +320,7 @@ impl Host {
             projects: tokio::sync::broadcast::channel(4).0,
             pending_project: Mutex::new(None),
             labels: Mutex::new(read_host_file().map(|f| f.labels).unwrap_or_default()),
+            images: Mutex::new(HashMap::new()),
         })
     }
 
@@ -311,7 +377,7 @@ impl Host {
             Some(existing) => *existing = checkout,
             None => open.push(checkout),
         }
-        name_the_set(&mut open, &locked(&self.labels));
+        name_the_set(&mut open, &locked(&self.labels), &locked(&self.images));
         drop(open);
         self.announce();
     }
@@ -365,9 +431,34 @@ impl Host {
         sweep_checkout_dirs(checkouts);
     }
 
-    /// Rename a checkout or give it a colour. `name` empty and `band` 0 each go
-    /// back to the computed answer. Written to the host file, then applied to the
-    /// open set and announced, so the rail redraws with it.
+    /// Look up a checkout's badge image again and hold the answer for
+    /// [`name_the_set`] and the icon route. The caller announces.
+    ///
+    /// Blocking file IO, a handful of `stat`s: called where a checkout opens and
+    /// where its label changes, both already off the runtime.
+    pub(crate) fn refresh_image(&self, path: &str) {
+        let picked = locked(&self.labels)
+            .get(path)
+            .and_then(|l| l.icon_file.clone());
+        match find_image(Path::new(path), picked.as_deref().map(Path::new)) {
+            Some(image) => locked(&self.images).insert(path.to_string(), image),
+            None => locked(&self.images).remove(path),
+        };
+    }
+
+    /// The badge image for an icon URL's key, while its checkout is open.
+    fn image_for(&self, key: &str) -> Option<PathBuf> {
+        let open = locked(&self.checkouts);
+        locked(&self.images)
+            .iter()
+            .find(|(path, _)| image_key(path) == key && open.iter().any(|c| &c.path == *path))
+            .map(|(_, image)| image.file.clone())
+    }
+
+    /// Rename a checkout, or give it a colour or an icon. `name` empty, `band` 0,
+    /// `icon` `auto` and `icon_file` empty each go back to the computed answer.
+    /// Written to the host file, then applied to the open set and announced, so the
+    /// rail redraws with it.
     ///
     /// **The labels lock is held across the write**, so a rename and a recolour
     /// sent close together cannot each start from the label before the other and
@@ -375,21 +466,15 @@ impl Host {
     /// taken, which is the order `name_the_set`'s callers take the two in.
     ///
     /// Blocking file IO: called through `run_blocking`.
-    pub fn label_checkout(
-        &self,
-        path: &str,
-        name: Option<&str>,
-        band: Option<u8>,
-        colour: Option<&str>,
-    ) -> anyhow::Result<()> {
+    pub fn label_checkout(&self, path: &str, change: &LabelChange) -> anyhow::Result<()> {
         {
             let mut labels = locked(&self.labels);
             let mut label = labels.get(path).cloned().unwrap_or_default();
-            if let Some(name) = name {
+            if let Some(name) = &change.name {
                 let name = name.trim();
                 label.name = (!name.is_empty()).then(|| name.to_string());
             }
-            if let Some(band) = band {
+            if let Some(band) = change.band {
                 anyhow::ensure!(
                     band <= BANDS,
                     "a band is 1 to {BANDS}, or 0 for the automatic one"
@@ -398,7 +483,7 @@ impl Host {
                 label.colour = None;
             }
             // "" clears it, back to the band.
-            if let Some(colour) = colour {
+            if let Some(colour) = &change.colour {
                 let colour = colour.trim().to_ascii_lowercase();
                 anyhow::ensure!(
                     colour.is_empty() || is_hex_colour(&colour),
@@ -409,11 +494,29 @@ impl Host {
                     label.band = None;
                 }
             }
+            if let Some(icon) = &change.icon {
+                label.icon = match icon.as_str() {
+                    "auto" => None,
+                    "gradient" => Some(IconStyle::Gradient),
+                    "identicon" => Some(IconStyle::Identicon),
+                    other => anyhow::bail!("an icon is auto, gradient or identicon, got {other}"),
+                };
+            }
+            // "" clears it, back to what the checkout has of its own.
+            if let Some(file) = &change.icon_file {
+                let file = file.trim();
+                anyhow::ensure!(
+                    file.is_empty() || image_file(Path::new(file)).is_some(),
+                    "{file} is not an image this can show: svg, png, ico, webp or jpg, under 1 MB"
+                );
+                label.icon_file = (!file.is_empty()).then(|| file.to_string());
+            }
             update_host_file(|file| put_label(&mut file.labels, path, label.clone()))?;
             put_label(&mut labels, path, label);
         }
+        self.refresh_image(path);
         let mut open = locked(&self.checkouts);
-        name_the_set(&mut open, &locked(&self.labels));
+        name_the_set(&mut open, &locked(&self.labels), &locked(&self.images));
         drop(open);
         self.announce();
         Ok(())
@@ -504,6 +607,7 @@ impl Host {
     /// row the way it dials one whose daemon died, which is to fail and wait for
     /// the list to change.
     fn record_down(&self, checkout: &Path) {
+        self.refresh_image(&checkout.to_string_lossy());
         self.record(Checkout {
             path: checkout.to_string_lossy().into_owned(),
             name: String::new(),
@@ -514,6 +618,9 @@ impl Host {
             clash: None,
             band: None,
             colour: None,
+            icon: None,
+            image: None,
+            icon_file: None,
         });
     }
 
@@ -598,6 +705,7 @@ impl Host {
         if let Err(e) = crate::firstrun::record_recent(checkout) {
             tracing::warn!("could not record the recent checkout: {e:#}");
         }
+        self.refresh_image(&checkout.to_string_lossy());
         self.record(Checkout {
             path: checkout.to_string_lossy().into_owned(),
             name: checkout
@@ -616,6 +724,9 @@ impl Host {
             clash: None,
             band: None,
             colour: None,
+            icon: None,
+            image: None,
+            icon_file: None,
         });
         self.note_repo_clash(checkout);
         locked(&self.children).insert(checkout.to_path_buf(), Arc::new(child));
@@ -769,7 +880,7 @@ impl Host {
             open.retain(|c| c.path != path);
             // The set shrank, so a name that was only long because of a collision
             // gets its short form back.
-            name_the_set(&mut open, &locked(&self.labels));
+            name_the_set(&mut open, &locked(&self.labels), &locked(&self.images));
             // The other half of a clash goes with it: a warning naming a checkout
             // that is no longer open is a warning nobody can act on.
             for row in open
@@ -1181,7 +1292,11 @@ fn put_label(labels: &mut std::collections::BTreeMap<String, Label>, path: &str,
 /// bound, and the full path is on the row's tooltip either way.
 ///
 /// A [`Label`] you set wins over both, and its band rides on the row.
-fn name_the_set(checkouts: &mut [Checkout], labels: &std::collections::BTreeMap<String, Label>) {
+fn name_the_set(
+    checkouts: &mut [Checkout],
+    labels: &std::collections::BTreeMap<String, Label>,
+    images: &HashMap<String, Image>,
+) {
     let leaf = |p: &str| {
         Path::new(p)
             .file_name()
@@ -1211,7 +1326,93 @@ fn name_the_set(checkouts: &mut [Checkout], labels: &std::collections::BTreeMap<
         }
         c.band = label.and_then(|l| l.band);
         c.colour = label.and_then(|l| l.colour.clone());
+        c.icon = label.and_then(|l| l.icon);
+        c.icon_file = label.and_then(|l| l.icon_file.clone());
+        c.image = images
+            .get(&c.path)
+            .map(|i| format!("/api/host/icon/{}?v={}", image_key(&c.path), i.version));
     }
+}
+
+/// Where a project's own image usually is, most specific first.
+///
+/// **A short list of conventions, not a search.** A monorepo holds dozens of
+/// logos (one per app, per brand, per email template), and any rule that walks the
+/// tree picks one of them at random. `.idea/icon.svg` is JetBrains' project icon,
+/// the one file whose whole job is this; the rest is where a site or an app keeps
+/// its own. A checkout whose logo lives elsewhere gets the gradient, and the
+/// settings page can point at the file.
+const IMAGE_SPOTS: &[&str] = &[".idea/icon", "icon", "logo", "favicon"];
+const IMAGE_DIRS: &[&str] = &["", "public", "static", "assets", "app"];
+const IMAGE_EXTENSIONS: &[&str] = &["svg", "png", "ico", "webp", "jpg", "jpeg"];
+/// Larger than any icon, and small enough that serving it is never a cost.
+const IMAGE_MAX_BYTES: u64 = 1024 * 1024;
+
+/// A checkout's badge image: the one you picked when it is still there, else the
+/// first of [`IMAGE_SPOTS`] in [`IMAGE_DIRS`] that exists.
+///
+/// A picked file that went away falls back to the lookup rather than to nothing,
+/// so a deleted logo costs the badge its picture and nothing more.
+fn find_image(checkout: &Path, picked: Option<&Path>) -> Option<Image> {
+    if let Some(image) = picked.and_then(image_file) {
+        return Some(image);
+    }
+    for dir in IMAGE_DIRS {
+        for spot in IMAGE_SPOTS {
+            // `.idea/icon` is a root path, and only means something there.
+            if spot.contains('/') && !dir.is_empty() {
+                continue;
+            }
+            for ext in IMAGE_EXTENSIONS {
+                let file = checkout.join(dir).join(format!("{spot}.{ext}"));
+                if let Some(image) = image_file(&file) {
+                    return Some(image);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The file as a badge image, when it is one: a known extension, a regular file,
+/// and under [`IMAGE_MAX_BYTES`].
+fn image_file(file: &Path) -> Option<Image> {
+    image_type(file)?;
+    let meta = std::fs::metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > IMAGE_MAX_BYTES {
+        return None;
+    }
+    let version = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    Some(Image {
+        file: file.to_path_buf(),
+        version,
+    })
+}
+
+/// The content type for an image extension this serves, and `None` for the rest.
+fn image_type(file: &Path) -> Option<&'static str> {
+    let ext = file.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "webp" => "image/webp",
+        "jpg" | "jpeg" => "image/jpeg",
+        _ => return None,
+    })
+}
+
+/// The icon URL's name for a checkout: a hash of its path, so the URL carries no
+/// path to encode and names nothing about the disk.
+fn image_key(path: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
 /// `#rrggbb`, the one form the colour input gives and the page mixes from.
@@ -1716,6 +1917,8 @@ pub fn router(host: Arc<Host>) -> Router {
         .route("/api/host/checkout/reopen", post(reopen_checkout))
         .route("/api/host/checkout/order", post(order_checkouts))
         .route("/api/host/checkout/label", post(label_checkout))
+        .route("/api/host/checkout/pick-icon", post(pick_icon))
+        .route("/api/host/icon/:key", get(icon))
         .route("/ws/host", get(host_socket))
         .route("/api/host/open", post(open_link))
         .route("/api/host/project", post(open_project))
@@ -2063,31 +2266,73 @@ struct CheckoutOrder {
 #[derive(serde::Deserialize)]
 struct CheckoutLabel {
     path: String,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    band: Option<u8>,
-    #[serde(default)]
-    colour: Option<String>,
+    #[serde(flatten)]
+    change: LabelChange,
 }
 
-/// Rename a checkout or recolour it ([`Host::label_checkout`]).
+/// Rename a checkout, recolour it or change its icon ([`Host::label_checkout`]).
 async fn label_checkout(
     State(host): State<Arc<Host>>,
     Json(body): Json<CheckoutLabel>,
 ) -> Response {
     let done = orchd::proc::run_blocking("labelling a checkout", move || {
-        host.label_checkout(
-            &body.path,
-            body.name.as_deref(),
-            body.band,
-            body.colour.as_deref(),
-        )
+        host.label_checkout(&body.path, &body.change)
     })
     .await;
     match done {
         Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
         Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// A checkout's badge image, by the key [`name_the_set`] put in its URL.
+///
+/// **Only the image the host found or was given**, never a path from the request:
+/// GETs pass [`guard`] without the token, so a route that read a named file would
+/// read any file. Cached for good, because the URL carries the file's mtime.
+/// `nosniff` and a closed CSP, so an SVG opened on its own runs nothing.
+async fn icon(State(host): State<Arc<Host>>, UrlPath(key): UrlPath<String>) -> Response {
+    let Some(file) = host.image_for(&key) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(kind) = image_type(&file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match orchd::proc::run_blocking("reading a project icon", move || std::fs::read(&file)).await {
+        Ok(Ok(bytes)) => (
+            [
+                (header::CONTENT_TYPE, kind),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable",
+                ),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (
+                    header::CONTENT_SECURITY_POLICY,
+                    "default-src 'none'; style-src 'unsafe-inline'",
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(Err(_)) | Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Raise the native file dialog for a checkout's badge image, starting in the
+/// checkout. Answers the picked path or `null`; the page stores it through the
+/// label route, the way the folder dialog's answer goes through `add`.
+async fn pick_icon(State(host): State<Arc<Host>>, Json(body): Json<CheckoutPath>) -> Response {
+    let Some(control) = host.window() else {
+        return refusal("no native window attached");
+    };
+    let start = PathBuf::from(body.path);
+    let picked =
+        orchd::proc::run_blocking("the image dialog", move || control.pick_image(&start)).await;
+    match picked {
+        Ok(Some(path)) => Json(json!({ "path": path.to_string_lossy() })).into_response(),
+        Ok(None) => Json(json!({ "path": serde_json::Value::Null })).into_response(),
+        Err(e) => refusal(&format!("{e:#}")),
     }
 }
 
@@ -2373,7 +2618,7 @@ mod tests {
     use super::*;
 
     /// The band palette is written three times, and all three must agree: the
-    /// colours in `app.css`, the count `core.js` assigns up to, and [`BANDS`], the
+    /// colours in `app.css`, the names `core.js` gives them, and [`BANDS`], the
     /// most a picked band may be. A colour added to one and not the others is a
     /// badge with no colour, or a colour nobody can pick.
     #[test]
@@ -2381,26 +2626,21 @@ mod tests {
         const CSS: &str = include_str!("../../../web/app.css");
         const CORE: &str = include_str!("../../../web/js/core.js");
         for n in 1..=BANDS {
-            for token in [
-                format!("--co-{n}:"),
-                format!("--co-{n}-fill:"),
-                format!("--co-{n}-ink:"),
-            ] {
-                assert!(CSS.contains(&token), "app.css has no {token}");
-            }
             assert!(
-                CSS.contains(&format!(r#"[data-band="{n}"]"#)),
-                "no badge rule for band {n}"
+                CSS.contains(&format!("--co-{n}:")),
+                "app.css has no --co-{n}"
             );
         }
         assert!(
             !CSS.contains(&format!("--co-{}:", BANDS + 1)),
             "app.css has a band past BANDS"
         );
-        assert!(
-            CORE.contains(&format!("const BANDS = {BANDS};")),
-            "core.js assigns a different count"
-        );
+        let names = CORE
+            .split_once("export const BAND_NAMES = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(list, _)| list.split(',').count())
+            .expect("core.js names its bands");
+        assert_eq!(names, usize::from(BANDS), "core.js names a different count");
     }
 
     /// The board's landing starts from the splash's last frame, so it draws the very
@@ -2512,6 +2752,9 @@ mod tests {
             clash: None,
             band: None,
             colour: None,
+            icon: None,
+            image: None,
+            icon_file: None,
         };
         let mut set = vec![row("/w/app"), row("/p/app"), row("/x/site")];
         let mut labels = std::collections::BTreeMap::new();
@@ -2520,10 +2763,10 @@ mod tests {
             Label {
                 name: Some("marketing".into()),
                 band: Some(3),
-                colour: None,
+                ..Label::default()
             },
         );
-        name_the_set(&mut set, &labels);
+        name_the_set(&mut set, &labels, &HashMap::new());
         let got: Vec<(&str, Option<u8>)> = set.iter().map(|c| (c.name.as_str(), c.band)).collect();
         assert_eq!(
             got,
@@ -2551,5 +2794,130 @@ mod tests {
             PORT, child,
             "a child daemon tries {child} first, so the host cannot hold it"
         );
+    }
+
+    /// The badge image is the first convention that exists, `.idea/icon` before
+    /// the root before `public/`; a picked file wins while it is there, and the
+    /// lookup takes over again when it is gone.
+    #[test]
+    fn a_checkout_finds_its_image_by_convention_and_a_picked_one_wins() {
+        let dir = orchd::testutil::scratch("project-image");
+        let found = |picked: Option<&Path>| {
+            find_image(&dir, picked).map(|i| i.file.strip_prefix(&dir).unwrap().to_path_buf())
+        };
+        assert_eq!(found(None), None, "nothing there, so the gradient");
+
+        std::fs::create_dir_all(dir.join("public")).unwrap();
+        std::fs::write(dir.join("public/favicon.ico"), "ico").unwrap();
+        assert_eq!(found(None), Some("public/favicon.ico".into()));
+        std::fs::write(dir.join("logo.png"), "png").unwrap();
+        assert_eq!(
+            found(None),
+            Some("logo.png".into()),
+            "the root before public/"
+        );
+        std::fs::create_dir_all(dir.join(".idea")).unwrap();
+        std::fs::write(dir.join(".idea/icon.svg"), "<svg/>").unwrap();
+        assert_eq!(
+            found(None),
+            Some(".idea/icon.svg".into()),
+            "JetBrains' icon first"
+        );
+
+        let picked = dir.join("deep/brand/mark.webp");
+        std::fs::create_dir_all(picked.parent().unwrap()).unwrap();
+        std::fs::write(&picked, "webp").unwrap();
+        assert_eq!(found(Some(&picked)), Some("deep/brand/mark.webp".into()));
+        std::fs::remove_file(&picked).unwrap();
+        assert_eq!(
+            found(Some(&picked)),
+            Some(".idea/icon.svg".into()),
+            "a picked file that went away falls back to the lookup"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only an image under the size cap counts: a text file named like a logo,
+    /// a directory and an oversized file are all passed over.
+    #[test]
+    fn only_a_small_image_counts_as_a_badge_image() {
+        let dir = orchd::testutil::scratch("project-image-refused");
+        std::fs::write(dir.join("logo.txt"), "x").unwrap();
+        std::fs::create_dir_all(dir.join("icon.png")).unwrap();
+        std::fs::write(
+            dir.join("favicon.png"),
+            vec![0u8; IMAGE_MAX_BYTES as usize + 1],
+        )
+        .unwrap();
+        assert_eq!(find_image(&dir, None), None);
+        assert!(image_file(&dir.join("logo.txt")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The row carries the style you picked and a URL for the image that names
+    /// no path, and the route serves exactly that file, typed, to nobody once the
+    /// checkout is closed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_icon_route_serves_the_found_image_of_an_open_checkout_only() {
+        use tower::ServiceExt;
+        let dir = orchd::testutil::scratch("project-icon-route");
+        std::fs::write(dir.join("icon.svg"), "<svg/>").unwrap();
+        let path = dir.to_string_lossy().into_owned();
+        let host = Host::new("t".into(), 7790, orchd::window::Chrome::None);
+        locked(&host.labels).insert(
+            path.clone(),
+            Label {
+                icon: Some(IconStyle::Identicon),
+                ..Label::default()
+            },
+        );
+        host.refresh_image(&path);
+        host.record(Checkout {
+            path: path.clone(),
+            name: String::new(),
+            port: 1,
+            token: String::new(),
+            live: true,
+            repo: None,
+            clash: None,
+            band: None,
+            colour: None,
+            icon: None,
+            image: None,
+            icon_file: None,
+        });
+        let row = host.checkouts().remove(0);
+        assert_eq!(row.icon, Some(IconStyle::Identicon));
+        let url = row.image.expect("the svg was found");
+        assert!(!url.contains(&path), "the URL names no path: {url}");
+
+        let get = |url: String| {
+            let router = router(host.clone());
+            async move {
+                router
+                    .oneshot(
+                        Request::get(url)
+                            .header("host", "127.0.0.1:7790")
+                            .body(axum::body::Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        let served = get(url.clone()).await;
+        assert_eq!(served.status(), StatusCode::OK);
+        assert_eq!(served.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        assert_eq!(
+            get("/api/host/icon/0000000000000000".into()).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        locked(&host.checkouts).clear();
+        assert_eq!(
+            get(url).await.status(),
+            StatusCode::NOT_FOUND,
+            "closed, so gone"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

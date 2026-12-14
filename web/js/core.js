@@ -279,7 +279,7 @@ export function setCheckouts(next) {
  *  @type {Target}
  */
 const PAGE_ONLY = {
-  path: '', name: '', port: Number(location.port) || 0, live: true, repo: null, clash: null, band: null, colour: null,
+  path: '', name: '', port: Number(location.port) || 0, live: true, repo: null, clash: null, band: null, colour: null, icon: null, image: null, icon_file: null,
   base: '', wsBase: `ws://${location.host}`, token: window.__ORCH__.token,
 };
 
@@ -340,21 +340,6 @@ export function activeCheckout() {
 /** @type {string | null} */
 let lastCheckout = null;
 
-/* Which band each checkout wears, by path.
- *
- * **Assigned on first sight and kept**, rather than computed from the position in
- * the list. Closing a checkout would otherwise re-colour every one after it, which
- * is the colour changing to mean something that did not happen. Assigning in order
- * also makes collisions impossible up to the palette length, where a hash would
- * need a probe to say the same thing.
- *
- * There are eight (`--co-1` to `--co-8`, and the host's `BANDS`); past that a
- * checkout gets no band rather than a repeat, because two blocks sharing a colour
- * is worse than one having none. Four ran out with a team that keeps more
- * projects open than that. */
-const bands = new Map();
-const BANDS = 8;
-
 /** What each band is called, in band order (`--co-1` is blue): the rail header's
  *  colour menu and the settings pane's Projects group both name them from here. */
 export const BAND_NAMES = ['blue', 'green', 'purple', 'sand', 'rose', 'teal', 'olive', 'indigo'];
@@ -388,94 +373,168 @@ export function setBadgesAlways(/** @type {boolean} */ on) {
   for (const fn of badgeListeners) fn();
 }
 
-/** The band number for a checkout, or `null` past the palette.
+/** A string's 32-bit FNV-1a hash: a badge's seed, the same on every launch. */
+function hashOf(/** @type {string} */ text) {
+  let h = 2166136261;
+  for (const ch of text) {
+    h ^= /** @type {number} */ (ch.codePointAt(0));
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Numbers in [0, 1) from a seed, mulberry32: a badge draws its whole shape
+ *  from one of these, so the same path always draws the same badge. */
+function seeded(/** @type {string} */ seed) {
+  let a = hashOf(seed);
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** `hsl()` as `[r, g, b]` in 0..255. */
+function hslRgb(/** @type {number} */ h, /** @type {number} */ s, /** @type {number} */ l) {
+  const a = (s / 100) * Math.min(l / 100, 1 - l / 100);
+  const f = (/** @type {number} */ n) => {
+    const k = (n + h / 30) % 12;
+    return (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255;
+  };
+  return [f(0), f(8), f(4)];
+}
+
+/** White's contrast against a colour, WCAG's formula. */
+function whiteContrast(/** @type {number[]} */ rgb) {
+  const [r, g, b] = rgb.map((x) => {
+    const c = x / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+}
+
+/** The hue of a `#rrggbb`, for a badge whose colour you picked. */
+function hueOf(/** @type {string} */ hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  if (!d) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round(h * 60 + 360) % 360;
+}
+
+/** The hue you gave a checkout, a colour of your own or a band you picked, or
+ *  `null` for one drawn from its path. The order's band is not a pick, so it
+ *  leaves the hash alone. */
+function pickedHue(/** @type {Target} */ c) {
+  if (c.colour) return hueOf(c.colour);
+  if (!c.band) return null;
+  const band = getComputedStyle(document.documentElement).getPropertyValue(`--co-${c.band}`).trim();
+  return /^#[0-9a-f]{6}$/i.test(band) ? hueOf(band) : null;
+}
+
+/** A gradient badge's two stops, its angle and where its light sits.
+ *
+ *  **Each stop is darkened until white clears 4.5 on it**, WCAG's bar for small
+ *  text, because the initial is white and one letter colour cannot read on two
+ *  hues of any lightness: a yellow stop goes olive rather than leave the letter
+ *  unreadable. Exported for the e2e flow, which checks that over every hue.
  *
  *  @param {string} path
+ *  @param {number | null} hue
  */
-export function bandOf(path) {
-  // A colour you picked wins. It can repeat another checkout's: that is yours to
-  // choose, and the name beside the band still says which is which.
-  const picked = CHECKOUTS.find((c) => c.path === path)?.band;
-  if (picked) return picked;
-  if (!bands.has(path)) bands.set(path, bands.size);
-  const n = bands.get(path);
-  return n < BANDS ? n + 1 : null;
+export function gradientStops(path, hue) {
+  const next = seeded(path);
+  const h1 = hue ?? Math.floor(next() * 360);
+  const h2 = Math.round(h1 + 35 + next() * 80) % 360;
+  const stop = (/** @type {number} */ h, /** @type {number} */ s, /** @type {number} */ l) => {
+    while (l > 0 && whiteContrast(hslRgb(h, s, l)) < 4.5) l -= 1;
+    return { h, s, l };
+  };
+  return {
+    from: stop(h1, 68, 56),
+    to: stop(h2, 62, 42),
+    angle: Math.floor(next() * 360),
+    light: [0.15 + next() * 0.65, 0.15 + next() * 0.4],
+  };
 }
 
-/** Two letters for a checkout: the first of each of its first two words, or its
- *  first two letters when it is one word — `inventory-api` is IA, `orchestrator`
- *  OR. Read from the name you see, so a rename moves the badge with it.
- *
- *  @param {string} name
- */
-export function badgeText(name) {
-  const words = name.split(/[-_.\s]+/).filter(Boolean);
-  const two = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? name).slice(0, 2);
-  return two.toUpperCase();
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** An SVG element with its attributes, node by node like the rest of the SPA. */
+function svgNode(/** @type {string} */ tag, /** @type {Record<string, string | number>} */ attrs = {}, /** @type {Element[]} */ kids = []) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  n.append(...kids);
+  return n;
 }
+const css = (/** @type {{ h: number, s: number, l: number }} */ c) => `hsl(${c.h} ${c.s}% ${c.l}%)`;
+/** Gradient ids have to be unique across the document, and badges are rebuilt. */
+let svgIds = 0;
 
-/** A picked colour's badge fill and letters, as `rgb()`.
- *
- *  The fill is mixed the way the bands' `--co-N-fill` were, 86% over the default
- *  ground, so a picked colour sits beside the presets as one of them.
- *  **The letters are whichever of two shades reads better on it**: a dark shade
- *  of the same hue, the bands' own answer, or a light one, and nearer black or
- *  white when neither tint reads: a dark colour needs light letters, and a mid
- *  tone needs nearly black or white. `palette.js` has the same sums, and this floor imports
- *  nothing.
- *
- *  @param {string} hex `#rrggbb`
- */
-export function badgeShades(hex) {
-  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  const fill = rgb.map((x, i) => x + ([10, 10, 11][i] - x) * 0.14);
-  const lum = (/** @type {number[]} */ v) => {
-    const [r, g, b] = v.map((x) => {
-      const c = x / 255;
-      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  const contrast = (/** @type {number[]} */ a, /** @type {number[]} */ b) => {
-    const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
-    return (x + 0.05) / (y + 0.05);
-  };
-  const css = (/** @type {number[]} */ v) => `rgb(${v.map(Math.round).join(',')})`;
-  /* Tinted first, deeper only when a tint does not reach 4.5, WCAG's bar for
-     small text. A mid tone needs nearly black or white, and pure black or white
-     clears 4.5 on any fill, so the last two always settle it. */
-  const shades = [0.2, 0.1, 0].flatMap((t) => [
-    rgb.map((x) => x * t),
-    rgb.map((x) => x + (255 - x) * (1 - t * 0.6)),
+/** Two hues, a soft light and the initial. Auto's fallback as well as a style. */
+function gradientBadge(/** @type {Target} */ c) {
+  const { from, to, angle, light } = gradientStops(c.path, pickedHue(c));
+  const id = `cob${svgIds++}`;
+  const initial = (c.name.replace(/^[^\p{L}\p{N}]+/u, '')[0] ?? '?').toUpperCase();
+  return svgNode('svg', { viewBox: '0 0 24 24' }, [
+    svgNode('defs', {}, [
+      svgNode('linearGradient', { id: `${id}a`, gradientTransform: `rotate(${angle} .5 .5)` }, [
+        svgNode('stop', { offset: 0, 'stop-color': css(from) }),
+        svgNode('stop', { offset: 1, 'stop-color': css(to) }),
+      ]),
+      svgNode('radialGradient', { id: `${id}b`, cx: light[0], cy: light[1], r: 0.7 }, [
+        svgNode('stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': 0.22 }),
+        svgNode('stop', { offset: 1, 'stop-color': '#fff', 'stop-opacity': 0 }),
+      ]),
+    ]),
+    svgNode('rect', { width: 24, height: 24, rx: 6.5, fill: `url(#${id}a)` }),
+    svgNode('rect', { width: 24, height: 24, rx: 6.5, fill: `url(#${id}b)` }),
+    Object.assign(svgNode('text', { x: 12, y: 16.6, 'text-anchor': 'middle', fill: '#fff' }), { textContent: initial }),
   ]);
-  const ink = shades.find((v) => contrast(fill, v) >= 4.5)
-    ?? shades.reduce((a, v) => (contrast(fill, v) > contrast(fill, a) ? v : a));
-  return { fill: css(fill), ink: css(ink) };
 }
 
-/** A checkout's badge: its initials on its colour.
+/** A mirrored 5x5 grid in one hue, no letters: the pattern is the name. */
+function identiconBadge(/** @type {Target} */ c) {
+  const next = seeded(c.path);
+  const drawn = Math.floor(next() * 360);
+  const hue = pickedHue(c) ?? drawn;
+  /** @type {Element[]} */
+  const cells = [];
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 3; x++) {
+      if (next() <= 0.5) continue;
+      for (const col of x === 2 ? [2] : [x, 4 - x]) {
+        cells.push(svgNode('rect', { x: 2 + col * 4, y: 2 + y * 4, width: 4, height: 4 }));
+      }
+    }
+  }
+  return svgNode('svg', { viewBox: '0 0 24 24' }, [
+    svgNode('rect', { width: 24, height: 24, rx: 5, fill: `hsl(${hue} 30% 16%)` }),
+    svgNode('g', { fill: `hsl(${hue} 60% 66%)` }, cells),
+  ]);
+}
+
+/** A checkout's badge: its own image, or one drawn from its path.
  *
- *  **A badge, where this was a band.** A 3px edge on the rail header, the PR pane
- *  and the review queue said "this colour is this checkout" only to someone who had
- *  already matched the colours up; the initials say which on their own, and the
- *  colour reinforces them rather than standing in for them. Past the palette the
- *  badge is grey rather than absent: the band was left off there because two
- *  checkouts sharing a colour is worse than one having none, and grey repeats
- *  nobody's colour while keeping the letters.
+ *  **Auto is the image when the host found or was given one, the gradient when
+ *  not**, and a style you picked wins over the image. Drawn from the path rather
+ *  than the name so a folder with no repo gets one, and a rename keeps it. The
+ *  colour you picked sets the hue; with none, the path does. An image that fails
+ *  to load falls back to the gradient rather than leaving a hole.
  *
  *  @param {Target} c
- *  @param {number | null} band
  */
-export function checkoutBadge(c, band) {
-  const node = el('span', 'co-badge', badgeText(c.name));
-  const colour = c.colour;
-  if (colour) {
-    const { fill, ink } = badgeShades(colour);
-    node.dataset.band = 'custom';
-    node.style.setProperty('--cf', fill);
-    node.style.setProperty('--ci', ink);
-  } else if (band) node.dataset.band = String(band);
+export function checkoutBadge(c) {
+  const node = el('span', 'co-badge');
   node.title = c.name;
+  if (!c.icon && c.image) {
+    const img = node.appendChild(el('img'));
+    img.alt = '';
+    img.src = c.image;
+    img.onerror = () => node.replaceChildren(gradientBadge(c));
+    return node;
+  }
+  node.appendChild(c.icon === 'identicon' ? identiconBadge(c) : gradientBadge(c));
   return node;
 }
 

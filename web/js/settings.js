@@ -1,7 +1,7 @@
 // The settings panel. The zoom control it offers lives in core, because the
 // terminals read the scale too.
 
-import { AGENT_LABEL, badgesAlways, badgesShown, setBadgesAlways, BAND_NAMES, CHECKOUTS, activeCheckout, bandOf, checkoutBadge, callOn, getOn, snapshotOf, ctl, $, WHEEL, ZOOM, borrowFocus, callHost, getHost, caret, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, closeLegend, el, MOD_LABEL, onSelection, reason, returnFocus, loadWheel, saveWheel, saveZoom, setWheel, setZoom, snap, uiScale, wheelSpeed } from './core.js';
+import { AGENT_LABEL, badgesAlways, badgesShown, setBadgesAlways, BAND_NAMES, CHECKOUTS, activeCheckout, checkoutBadge, callOn, getOn, snapshotOf, ctl, $, WHEEL, ZOOM, borrowFocus, callHost, getHost, caret, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, loadWheel, saveWheel, saveZoom, setWheel, setZoom, snap, uiScale, wheelSpeed } from './core.js';
 import { currentPreset, detectedFonts, FONTS, fontStack, onThemeChange, PRESETS, resetTheme, SEE_THROUGH, setTheme, SIZE_MAX, SIZE_MIN, theme, validFontName } from './theme.js';
 /* The arithmetic, for reading a typed hex back. A leaf with no imports of its own,
    so the module graph stays the DAG `dependency-cruiser` insists on — and the same
@@ -44,7 +44,7 @@ function renderProjects() {
       head.setAttribute('aria-selected', String(currentTab() === 'project'));
     }
     if (several) {
-      const badge = checkoutBadge(c, bandOf(c.path));
+      const badge = checkoutBadge(c);
       badge.setAttribute('aria-hidden', 'true');
       head.appendChild(badge);
     }
@@ -60,22 +60,23 @@ function renderProjects() {
 /** The project page's colour: eight swatches, a colour of your own, and "auto".
  *
  *  On the project's own page because it is that project's setting, and the
- *  rail's "colour…" lands here. Written to
+ *  rail's "colour and icon…" lands here. Written to
  *  the host at once; the host sends the new list back, and `refreshProjects`
  *  draws it. */
 function renderProjectColours() {
   const c = CHECKOUTS.find((x) => x.path === target().path);
   if (!c) {
     $('setcolour').replaceChildren();
+    $('seticon').replaceChildren();
     return;
   }
   const row = el('div', 'settings-row');
   const k = row.appendChild(el('span', 'settings-k cosw-name'));
-  const badge = checkoutBadge(c, bandOf(c.path));
+  const badge = checkoutBadge(c);
   badge.setAttribute('aria-hidden', 'true');
   k.append(badge, c.name);
   const swatches = row.appendChild(el('span', 'settings-step cosw'));
-  const label = (/** @type {{ band?: number, colour?: string }} */ change) => {
+  const label = (/** @type {{ band?: number, colour?: string, icon?: string, icon_file?: string }} */ change) => {
     void callHost('/api/host/checkout/label', { path: c.path, ...change }).catch((e) => {
       $('setnote').textContent = reason(e);
     });
@@ -102,10 +103,61 @@ function renderProjectColours() {
   };
   const auto = swatches.appendChild(el('button', 'cosw-auto', 'auto'));
   auto.type = 'button';
-  auto.title = `${c.name} takes the next free colour, by the order projects were opened`;
+  auto.title = `${c.name} takes a colour drawn from its path`;
   auto.setAttribute('aria-pressed', String(!c.band && !c.colour));
   auto.onclick = () => pick(0);
   $('setcolour').replaceChildren(row);
+  renderProjectIcon(c, label);
+}
+
+/** What the badge draws: auto (the project's image, else the gradient), or a
+ *  style picked over it, and the image file auto shows.
+ *
+ *  The file comes from the native dialog, starting in the project. A browser tab
+ *  has no dialog, so there it is a path typed into the app's own prompt.
+ *
+ *  @param {import('./core.js').Target} c
+ *  @param {(change: { icon?: string, icon_file?: string }) => void} label
+ */
+function renderProjectIcon(c, label) {
+  const row = el('div', 'settings-row');
+  const from = c.icon || !c.image ? 'drawn from its path'
+    : c.icon_file ? (c.icon_file.split('/').pop() ?? c.icon_file) : 'found in the project';
+  row.appendChild(el('span', 'settings-k', from, c.icon_file ?? undefined));
+  const choices = row.appendChild(el('span', 'settings-step cosw'));
+  for (const [style, title] of [
+    ['auto', `${c.name}'s own image, or the gradient when it has none`],
+    ['gradient', 'two hues and the initial'],
+    ['identicon', 'a pattern, no letters'],
+  ]) {
+    const b = choices.appendChild(el('button', 'cosw-auto', style));
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('aria-pressed', String((c.icon ?? 'auto') === style));
+    b.onclick = () => label({ icon: style });
+  }
+  const file = choices.appendChild(el('button', 'cosw-auto', c.icon_file ? 'other file…' : 'choose file…'));
+  file.type = 'button';
+  file.title = c.icon_file ?? `an image for ${c.name}: svg, png, ico, webp or jpg`;
+  file.onclick = async () => {
+    const picked = await callHost('/api/host/checkout/pick-icon', { path: c.path })
+      .then((/** @type {{ path: string | null }} */ r) => r.path)
+      .catch((/** @type {unknown} */ e) => {
+        if (reason(e).includes('no native window')) {
+          return promptBox(`The path of an image for ${c.name}`, { value: c.icon_file ?? '', placeholder: '/path/to/logo.svg' });
+        }
+        $('setnote').textContent = reason(e);
+        return null;
+      });
+    if (picked) label({ icon_file: picked, icon: 'auto' });
+  };
+  if (c.icon_file) {
+    const clear = choices.appendChild(el('button', 'cosw-auto', 'clear file'));
+    clear.type = 'button';
+    clear.title = `stop using ${c.icon_file}`;
+    clear.onclick = () => label({ icon_file: '' });
+  }
+  $('seticon').replaceChildren(row);
 }
 
 /** A warning when a picked colour is close to amber or red, which the rail uses to
@@ -150,7 +202,7 @@ function pickProject(/** @type {string} */ path) {
   return true;
 }
 
-/** Open the pane on a project's own page: its heading here, and "colour…" in the
+/** Open the pane on a project's own page: its heading here, and "colour and icon…" in the
  *  rail header's menu. */
 function openProject(/** @type {string} */ path) {
   if (!settingsOpen()) openSettings();

@@ -1827,12 +1827,35 @@ fn pick_folder(app: &AppHandle) -> Option<std::path::PathBuf> {
     }
 }
 
+/// Raise the native file dialog for a project's badge image, in the project.
+/// Called from a request thread for the reason [`pick_folder`] gives.
+fn pick_image(app: &AppHandle, start: &std::path::Path) -> Option<std::path::PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_title("Choose the project's icon")
+        .set_directory(start)
+        .add_filter("Image", &["svg", "png", "ico", "webp", "jpg", "jpeg"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    match rx.recv() {
+        Ok(Some(fp)) => fp.simplified().into_path().ok(),
+        _ => None,
+    }
+}
+
 impl WindowControl for TauriWindow {
     /// The same dialog the first-run page raises, on the same terms: this runs on
     /// an axum blocking thread, and the plugin marshals the dialog to the main
     /// thread and calls back here.
     fn pick_folder(&self) -> Option<std::path::PathBuf> {
         pick_folder(&self.app)
+    }
+
+    fn pick_image(&self, start: &std::path::Path) -> Option<std::path::PathBuf> {
+        pick_image(&self.app, start)
     }
 
     fn dispatch(&self, cmd: WindowCmd) -> Result<()> {
