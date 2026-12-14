@@ -418,7 +418,8 @@ button.ctx-btn:hover{color:var(--text)}
    draws a rule against it. The one hairline left is under the top bar. */
 .rail{background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
 .rail-scroll{flex:1;overflow-y:auto;min-height:0}
-.ws{border-bottom:1px solid var(--line-soft)}
+/* Projects are told apart by the air between them, not a rule under each one. */
+.co-block + .co-block{margin-top:14px}
 /* **The one place a second layer is deliberate.** A sticky head has to mask the
    rows passing under it, so it keeps a fill where `.prblock` gave
    theirs up — and a fill over the panel's own is two alphas, which reads a little
@@ -476,6 +477,8 @@ button.ctx-btn:hover{color:var(--text)}
 .addlbl{flex:0 0 auto}
 /* The chord goes before the label does: a rail dragged narrow keeps the words. */
 @container (max-width:240px){ .ws-add .kchips{display:none} }
+/* Filled, not outlined: the rail draws no borders. */
+.ws-add .kchip{border-color:transparent}
 .addbtn:hover:not([disabled]){color:var(--text);background:var(--hover)}
 .addic{display:inline-flex;font-size:var(--t-body)}
 /* Dimmed rather than hidden: main being occupied is the answer to "why can I not
@@ -486,7 +489,7 @@ button.ctx-btn:hover{color:var(--text)}
    not one. */
 .sess-main{
   font-family:var(--sans);font-size:var(--t-label);color:var(--faint-solid);
-  border:1px solid var(--line);border-radius:var(--r);padding:0 4px;flex:0 0 auto;
+  background:var(--raised);border-radius:var(--r);padding:0 4px;flex:0 0 auto;
   letter-spacing:.04em;
 }
 /* The stack and conflict marks: grey, never a state colour. Amber and
@@ -2471,7 +2474,6 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
    padding under the band's own element is padding the stripe has to run through —
    which is what left it stopping short of the bottom of the window. */
 .prlist{padding-bottom:12px}
-.prblock .ws{border-bottom:0}
 /* **Dragged taller than its rows, the space goes under them.** `sized` is a height
    somebody chose, so the ten-row cap on the list comes off and the list takes the
    block's height instead; without the class the block fits its rows as before.
