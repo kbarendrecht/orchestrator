@@ -572,6 +572,13 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 /* Folded: the strip is all there is, so it gets the room the block's top padding
    was giving it. */
 .co-head.folded{padding-bottom:8px}
+/* The rows under a head fold away rather than vanish (`setFolded` in rail.js):
+   the grid row goes to `0fr`, so the height animates to its real value, and
+   the inner box clips what is past it. */
+.co-body{display:grid;grid-template-rows:1fr;transition:grid-template-rows .18s ease-out,opacity .18s ease-out}
+.co-body.shut{grid-template-rows:0fr;opacity:0}
+.co-inner{min-height:0;overflow:hidden}
+@media (prefers-reduced-motion:reduce){.co-body{transition:none}}
 .cofold{
   flex:0 0 auto;display:flex;align-items:center;justify-content:center;
   width:16px;height:16px;color:var(--ghost);background:none;border:0;cursor:pointer;

@@ -113,7 +113,7 @@ function renderRail() {
      both of them exist to cover. */
   /* `arcQuery` and `arcHits` are view state the snapshot cannot see: typing in
      the palette and the answer coming back both change what it draws. */
-  if (unchanged(drawn, [states, CHECKOUTS, activeCheckout().path, [...folded],
+  if (unchanged(drawn, [states, CHECKOUTS, activeCheckout().path, [...folded], [...closing],
     arcQuery, arcHits, showPrs, picked, selected, swapInFlight, creating(), creatingIn(),
     sessionOrder, badgesShown()], NOT_DRAWN)) {
     return;
@@ -172,9 +172,16 @@ function renderRail() {
         b.setAttribute('aria-label', c.name);
         reconcile(b, [
           { key: 'head', sig: chrome, build: () => checkoutHead(c) },
-          // Folded: the header and nothing else. It still says what it is
-          // hiding — see `checkoutHead`.
-          ...(folded.has(c.path) ? [] : checkoutItems(c, state, chrome, true)),
+          {
+            key: 'body',
+            sig: 'co-body',
+            build: () => {
+              const w = el('div', 'co-body' + (folded.has(c.path) ? ' shut' : ''));
+              w.appendChild(el('div', 'co-inner'));
+              return w;
+            },
+            fill: (/** @type {HTMLElement} */ w) => fillCheckoutBody(w, c, state, chrome),
+          },
         ]);
       },
     });
@@ -436,9 +443,41 @@ const folded = (() => {
   }
 })();
 
+/* **A fold moves**, rather than the rows vanishing at once. The body's grid row
+   goes between `1fr` and `0fr` (`.co-body` in app.css), so the height is the real
+   one without measuring it here. Folding keeps the rows while they shrink, in
+   `closing`, and drops them once it is over: a folded checkout still draws
+   nothing. Unfolding draws them into a shut body and opens it. */
+const FOLD_MS = 180;
+/** Checkouts folding away right now, whose rows stay until the fold is over. */
+const closing = new Set();
+/** Checkouts whose caret should turn from where it was, once, on the next head. */
+const turning = new Set();
+const stillMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Fill a checkout's body, and move it when its fold changed since the last fill.
+ *  @param {HTMLElement} w @param {import('./core.js').Target} c
+ *  @param {import('../snapshot').Snapshot | null} state @param {string} chrome */
+function fillCheckoutBody(w, c, state, chrome) {
+  const shut = folded.has(c.path);
+  const inner = /** @type {HTMLElement} */ (w.firstElementChild);
+  // Folded: the header and nothing else. It still says what it is hiding, see `checkoutHead`.
+  reconcile(inner, !shut || closing.has(c.path) ? checkoutItems(c, state, chrome, true) : []);
+  if (shut === w.classList.contains('shut')) return;
+  if (!shut) void w.offsetHeight; // the rows land shut first, so the opening has a start
+  w.classList.toggle('shut', shut);
+}
+
 function setFolded(/** @type {string} */ path, /** @type {boolean} */ on) {
   if (on) folded.add(path);
   else folded.delete(path);
+  if (!stillMotion()) {
+    turning.add(path);
+    if (on) {
+      closing.add(path);
+      setTimeout(() => { closing.delete(path); renderRail(); }, FOLD_MS + 40);
+    }
+  }
   try {
     localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded]));
   } catch (e) { /* private mode: the fold still holds for this session */ }
@@ -660,7 +699,13 @@ function checkoutHead(c) {
   fold.type = 'button';
   fold.setAttribute('aria-expanded', String(!shut));
   fold.title = shut ? 'Show this checkout' : 'Fold this checkout away';
-  fold.appendChild(caret());
+  const turn = fold.appendChild(caret());
+  /* A new head after every fold, so the caret's own transition would never run:
+     it starts where it was and turns on the next frame. */
+  if (turning.delete(c.path)) {
+    turn.style.transform = shut ? 'rotate(90deg)' : 'none';
+    requestAnimationFrame(() => { void turn.offsetWidth; turn.style.transform = ''; });
+  }
   fold.onclick = (ev) => { ev.stopPropagation(); setFolded(c.path, !shut); };
   head.appendChild(fold);
   /* The whole strip folds on a double-click as well. The caret is still the
