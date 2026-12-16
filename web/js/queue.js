@@ -3,7 +3,7 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, call, caret, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, emptyState, GLYPH, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, call, caret, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, quietState, GLYPH, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
 import { badgeKey, badgesShown, checkoutBadge } from './badges.js';
 
 /** Above this many, the press asks first.
@@ -81,12 +81,6 @@ function openAllButton(/** @type {import('../repo').Review[]} */ rows) {
   };
   return btn;
 }
-
-/** A clause as a sentence: a capital and a full stop. */
-const sentence = (/** @type {string} */ s) => {
-  const t = s.trim();
-  return t ? `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? '' : '.'}` : '';
-};
 
 let showReviews = true;
 let showBlockedReviews = false;
@@ -292,13 +286,11 @@ function renderReviews() {
     }
     if (drawList) {
       list.appendChild(pending
-        ? el('div', 'fempty', 'waiting for the first poll')
-        : emptyState({
+        ? quietState({ glyph: null, title: 'Waiting for the first poll' })
+        : quietState({
           glyph: GLYPH.fault,
           title: 'Reviews unavailable',
-          // The cause's first clause, as a sentence; the whole of it is the head's tooltip.
-          text: sentence(why.split(':')[0]),
-          action: { label: 'Try again', glyph: ['M13.4 8A5.4 5.4 0 1 1 11.7 4', 'M12 1.6V4.3H9.3'], run: () => /** @type {HTMLElement | null} */ (document.querySelector('#rvhead .rvrefresh'))?.click() },
+          action: { label: 'Try again', run: () => /** @type {HTMLElement | null} */ (document.querySelector('#rvhead .rvrefresh'))?.click() },
         }));
     }
     return;
@@ -423,7 +415,7 @@ function renderReviews() {
   // head above still counts every one.
   for (const r of rows.slice(0, QUEUE_MAX)) list.appendChild(rowFor(r, false));
   if (!rows.length) {
-    list.appendChild(el('div', 'fempty', narrow ? 'Nothing asked of you.' : 'Nothing waiting on you.'));
+    list.appendChild(quietState({ glyph: GLYPH.inbox, title: narrow ? 'Nothing asked of you' : 'Nothing to review' }));
   }
 
   // Blocked on conflicts or red checks: waiting on their author, not on you.

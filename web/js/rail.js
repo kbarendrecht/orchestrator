@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
+import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, creatingIntoMain, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -937,15 +937,17 @@ function prRowItems(/** @type {any[]} */ prs) {
     return [{
       key: 'error',
       sig: paintSig([failed]),
-      build: () => {
-        const e = el('div', 'railbtn', failed.slice(0, 120));
-        e.style.color = 'var(--bad)';
-        return e;
-      },
+      /* The cause is the head's tooltip, as in the review queue; the row only
+         says that it failed and offers the head's own refresh. */
+      build: () => quietState({
+        glyph: GLYPH.fault,
+        title: 'PRs unavailable',
+        action: { label: 'Try again', run: () => /** @type {HTMLElement | null} */ (document.querySelector('#prpane .prgroup-head .rvrefresh'))?.click() },
+      }),
     }];
   }
   if (!prs.length) {
-    return [{ key: 'empty', sig: 'none', build: () => el('div', 'railbtn', 'none open') }];
+    return [{ key: 'empty', sig: 'none', build: () => quietState({ glyph: GLYPH.pr, title: 'No open PRs' }) }];
   }
   /* Everything a row reads from outside the PR itself is named here: whether its
      session is the one you are in, which marks the `session` chip. A reused row

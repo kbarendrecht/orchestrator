@@ -2125,11 +2125,42 @@ export function emptyState({ glyph, title, text, action }) {
   }
   return box;
 }
+/** `emptyState` for a pane that is still finding out: a spinner where the icon
+ *  goes and a title, no sentence, so swapping to the answer does not move it.
+ *  A live region, as nothing else tells a screen reader the list is on its way. */
+export function loadingState(/** @type {string} */ title) {
+  const box = el('div', 'estate');
+  box.append(el('span', 'qspin'), el('div', 'estate-t quiet', title));
+  box.setAttribute('aria-live', 'polite');
+  return box;
+}
+
+/** The one-row state for the short lists at the foot of the rail (PRs, reviews),
+ *  where `emptyState` would take more room than the rows it stands in for. A
+ *  glyph, or a spinner when there is none yet to show, a title and at most one
+ *  action, as a link rather than a button so the row stays quiet.
+ *  @param {{ glyph: string[] | null, title: string, action?: { label: string, run: () => void } }} o */
+export function quietState({ glyph, title, action }) {
+  const box = el('div', 'qstate');
+  box.append(glyph ? icon('estate-ic', 1.4, ...glyph) : el('span', 'qspin'), el('span', null, title));
+  if (!glyph) box.setAttribute('aria-live', 'polite');
+  if (action) {
+    const b = el('button', 'qstate-a', action.label);
+    b.setAttribute('type', 'button');
+    b.onclick = (e) => { e.stopPropagation(); action.run(); };
+    box.append(b);
+  }
+  return box;
+}
+
 /** The glyphs those states draw: a page for nothing changed, a circled `!` for a
- *  fault. */
+ *  fault, a pull request for no PRs and a tray for no reviews. */
 export const GLYPH = {
   page: ['M4 1.75h5.5L12.5 4.75v9.5H4z', 'M9.5 1.75v3h3'],
   fault: ['M8 1.75a6.25 6.25 0 1 0 0 12.5a6.25 6.25 0 1 0 0-12.5', 'M8 4.8v4', 'M8 11.2h.01'],
+  pr: ['M4 2a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3', 'M4 11a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3', 'M4 5v6',
+    'M12 11a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3', 'M12 11V6a2 2 0 0 0-2-2H7.5', 'M9 2.5 7.5 4 9 5.5'],
+  inbox: ['M2 9.5h3.2l1 1.75h3.6l1-1.75H14', 'M2 9.5V13.25h12V9.5L12 3H4z'],
 };
 
 /** A name and a chord for an icon button, shown after a short hover.

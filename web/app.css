@@ -1610,10 +1610,6 @@ kbd{
 .tcd.M{background:var(--attn)}.tcd.A{background:var(--ok)}.tcd.D{background:var(--bad)}.tcd.R{background:var(--work)}.tcd.U{background:var(--faint-solid)}
 .trow .ttag{flex:none;font-size:var(--t-label);color:var(--faint-solid)}
 .fempty{padding:24px 16px;font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid);line-height:1.75}
-/* The one `.fempty` that is a row rather than a sentence: it carries the same
-   pulsing dot as the empty terminal's "connecting…", so it needs the dot beside
-   the words rather than above them. */
-.fempty.counting{display:flex;align-items:center;gap:8px}
 /* The empty state (`emptyState` in core.js): icon, title, one sentence, one
    action, centred in the pane. */
 /* Centred in the pane's height, not hung from its top: `min-height:100%` resolves
@@ -1624,6 +1620,19 @@ kbd{
 .estate-t{font-size:var(--t-body);font-weight:500;color:var(--text)}
 .estate-s{font-size:var(--t-meta);color:var(--faint-solid);max-width:32em;overflow-wrap:anywhere}
 .estate .dvbtn{margin-top:6px}
+/* `loadingState`: a spinner in the icon's place, and a title as faint as a
+   sentence, since nothing is answered yet. */
+.estate .qspin{width:calc(18px * var(--fs) / 1.155);height:calc(18px * var(--fs) / 1.155);border-width:1.6px;border-top-color:var(--ghost);margin-bottom:4px}
+.estate-t.quiet{font-weight:400;color:var(--faint-solid)}
+.qspin{flex:none;width:11px;height:11px;box-sizing:border-box;border-radius:50%;
+  border:1.5px solid var(--line);border-top-color:var(--faint-solid);animation:rvspin .8s linear infinite}
+/* `quietState`: one centred row for the short lists at the foot of the rail. */
+.qstate{display:flex;align-items:center;justify-content:center;gap:7px;padding:10px 16px 12px;
+  font-size:var(--t-meta);color:var(--faint-solid)}
+.qstate .estate-ic{font-size:calc(14px * var(--fs) / 1.155);margin:0}
+.qstate-a{margin-left:2px;padding:0;border:0;background:none;font:inherit;color:var(--faint-solid);
+  text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.qstate-a:hover{color:var(--text)}
 /* The empty-terminal hint: a lead line, then the chords that start work. Scoped
    to #termempty so the other empty panes keep their plain one-liner. */
 #termempty .empty-big{display:block;color:var(--dim);font-size:var(--t-body);margin-bottom:11px}
@@ -1660,7 +1669,7 @@ body:not(.ready) #termempty .empty-k{display:none}
    the refresh spinner alike), and for the three modals' entrances with them. */
 @media(prefers-reduced-motion:reduce){
   .conn-dot,.connbar .d{animation:none;opacity:.7}
-  .rvrefresh.spin svg,.rvspin{animation:none}
+  .rvrefresh.spin svg,.rvspin,.qspin{animation:none}
   .oq,#settings,#keyhelp,.overlay.find,.oppanel{animation:none}
 }
 /* Visually hidden, still read aloud — the live region that announces "needs you". */
@@ -2499,10 +2508,6 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
   flex:1 1 auto;min-height:0;overflow-y:auto;
   max-height:calc(var(--queue-row) * 10);
 }
-/* Both empty bodies, one rule. `.fempty` elsewhere (the changed-files pane) keeps
-   its roomier padding — this is only about the pair at the foot of the two
-   columns, which have to match each other. */
-.prlist .railbtn,.rvlist .fempty{padding:8px 16px 12px;line-height:1.5}
 
 .prblock{
   flex:0 0 auto;max-height:46%;

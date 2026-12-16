@@ -196,8 +196,8 @@ so check both before rolling.
 
 **The exception is the second checkout in `--multi`.** It is a clone of
 this repository, which commits straight to `main` and therefore has no open PRs
-and no review requests — so its PR pane reads `none open` and its queue reads
-`Nothing waiting on you`. Both are true of that checkout, and the alternative
+and no review requests — so its PR pane reads `No open PRs` and its queue reads
+`Nothing to review`. Both are true of that checkout, and the alternative
 was either a second clone of the fixture (two checkouts of one repository,
 standing in for a claim about two repositories) or fixture rows attributed to a
 repository they do not belong to. Leave it empty; it is the honest frame.

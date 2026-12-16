@@ -6,7 +6,7 @@
 // knows about strings and nothing about changesets. Three other modules wanted
 // it and none of them wanted a diff.
 
-import { $, FORGE_LABEL, emptyState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
+import { $, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
 import * as Editor from './editor.js';
 import * as Find from './find.js';
 import * as FileView from './fileview.js';
@@ -249,24 +249,6 @@ function fileMenu(/** @type {import('../snapshot').WorkspaceView} */ w, /** @typ
   return items;
 }
 
-/** "The daemon has not counted this tree yet."
- *
- *  The same pulsing dot the empty terminal uses while the first snapshot is in
- *  flight, because it means the same thing: the app is up and this particular
- *  answer is still on its way. Reusing `.conn-dot` rather than inventing a
- *  spinner also inherits the reduced-motion rule that already names it — a new
- *  animation would have needed adding to that block, and forgetting is how one
- *  keeps moving for somebody who asked for none. */
-function counting() {
-  const box = el('div', 'fempty counting');
-  box.appendChild(el('span', 'conn-dot'));
-  box.appendChild(el('span', null, 'counting the changed files…'));
-  // The pane is a live region for this one moment: a screen reader is otherwise
-  // told nothing between an empty list and a full one.
-  box.setAttribute('aria-live', 'polite');
-  return box;
-}
-
 /** Workspace fields this pane is handed and never shows.
  *
  *  Read off what `renderFiles`, `renderDivergence` and `fileMenu` actually touch:
@@ -434,7 +416,7 @@ function renderFiles() {
       key: 'empty',
       sig: paintSig([!!sum, w.measured, w.is_main, mode, !!listSum, known === null]),
       build: () => (fetched && !sum
-        ? (listSum ? el('div', 'fempty', mode === 'head' ? 'Nothing uncommitted.' : 'Nothing to push.') : counting())
+        ? (listSum ? el('div', 'fempty', mode === 'head' ? 'Nothing uncommitted.' : 'Nothing to push.') : loadingState('Counting the changed files'))
         // An omitted list still on its way is not counted yet, not empty.
         : sum || (w.measured && known !== null)
           ? emptyState({
@@ -442,7 +424,7 @@ function renderFiles() {
             title: 'No changes yet',
             text: w.is_main ? 'Edits in the main checkout show here.' : 'Edits in this worktree show here.',
           })
-          : counting()),
+          : loadingState('Counting the changed files')),
     }]);
   }
 

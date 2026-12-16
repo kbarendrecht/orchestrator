@@ -105,8 +105,8 @@ files is a clean tree, `changed_total` 0 is zero files, `(0,0)` divergence is up
 to date, `branch: None` is... nothing. That was invisible while the first sweep
 finished before the window opened, and became a lie the moment it did not.
 `Tree::measured` is the difference, and it reaches the SPA on `WorkspaceView`.
-The changed-files pane shows a loader on `false` (`.fempty.counting`, reusing
-`.conn-dot` so the reduced-motion rule that names it already covers it) and its
+The changed-files pane shows a loader on `false` (`loadingState`, whose
+`.qspin` is in the reduced-motion rule) and its
 footer says `counting…` rather than `0 files`. The two other readers already
 degraded correctly and their comments say why: the rail's swap affordance treats
 an unknown branch as the cautious answer, and `api.rs`'s post-swap mismatch
