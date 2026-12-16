@@ -895,8 +895,23 @@ function prMenu(/** @type {import('../snapshot').PrView} */ p, /** @type {HTMLBu
     ['open in worktree', null, () => openPr(p.number, 'worktree')],
     // Greyed where the row offers no press, for the reason the row's chip gives.
     ['handle review', null, p.press.kind === 'refused' ? null : () => startHandleReview(p.number, btn)],
+    /* The row draws only the first verb, so a red PR that also needs you shows
+       Handle; this is where its Fix is, live whenever the daemon lists it. */
+    ['fix', null, p.press.kind === 'open' && p.press.verbs.includes('fix-pr') ? () => { void fixFromMenu(p.number); } : null],
     ['copy PR number', null, () => { void copyText(String(p.number)).then((ok) => { if (ok) toast(`copied ${p.number}`); }); }],
   ]);
+}
+
+/** Start a fix run from the row menu, like the row's Fix button. */
+async function fixFromMenu(/** @type {number} */ number) {
+  try {
+    const r = await startPrRun(number, 'fix-pr');
+    if (!r) return;
+    setPendingSelect(r.session);
+    toast(`Fix ${number}`);
+  } catch (e) {
+    toast(reason(e), true);
+  }
 }
 
 /** Start a plain session on a PR: a worktree pinned to its head branch, or the
