@@ -1,3 +1,4 @@
+use crate::siblings::HOOK_ORIGIN;
 use anyhow::Result;
 use axum::{
     body::Body,
@@ -1346,7 +1347,7 @@ pub async fn list_agents(AxState(app): AxState<Arc<AppState>>) -> HookResult {
     let (woken, waking) = orchd::api::wake_for_a_list(&app, LIST_AGENTS_WAIT).await;
     let own = app.cfg.main_checkout.clone();
     let elsewhere = orchd::proc::run_blocking("counting other projects' sleepers", move || {
-        orchd::sleep::asleep_elsewhere(&own)
+        crate::siblings::asleep(&own)
     })
     .await
     .unwrap_or_default();
@@ -1401,11 +1402,11 @@ pub async fn send_message(
         return ok();
     };
     let answer = orchd::proc::run_blocking("waking a sleeper in another project", move || {
-        let project = orchd::sleep::asleep_elsewhere(&own)
+        let project = crate::siblings::asleep(&own)
             .into_iter()
             .find(|(_, names)| names.contains(&base))?
             .0;
-        let port = orchd::sleep::other_ports(&own)
+        let port = crate::siblings::ports(&own)
             .into_iter()
             .find(|(p, _)| *p == project)?
             .1;
@@ -1426,7 +1427,7 @@ pub async fn send_message(
         .map(|a| a.to_string())
         .chain([
             json!({ "name": base }).to_string(),
-            format!("http://127.0.0.1:{port}/hooks/wake-by-name"),
+            format!("{HOOK_ORIGIN}{port}/hooks/wake-by-name"),
         ])
         .collect();
         let out =
@@ -1708,7 +1709,7 @@ pub fn write_settings(
     main: &std::path::Path,
     worktrees: &std::path::Path,
 ) -> Result<PathBuf> {
-    let base = format!("http://127.0.0.1:{port}/hooks");
+    let base = format!("{HOOK_ORIGIN}{port}/hooks");
     let http = |path: &str| {
         json!({
             "type": "http",
@@ -1759,7 +1760,7 @@ pub fn write_settings(
 
     let mut settings = json!({
         // Repo config cannot redirect the daemon's HTTP hooks elsewhere (§11).
-        "allowedHttpHookUrls": [format!("http://127.0.0.1:{port}/*")],
+        "allowedHttpHookUrls": [format!("{HOOK_ORIGIN}{port}/*")],
         // Approve the tracker server from the repo's own `.mcp.json`.
         //
         // Necessary, and this is the only place it can go. A project `.mcp.json`
@@ -2950,6 +2951,11 @@ mod tests {
         assert_eq!(stop["allowedEnvVars"][0], "ORCH_SESSION_ID");
         assert_eq!(stop["timeout"], 1);
         assert_eq!(v["allowedHttpHookUrls"][0], "http://127.0.0.1:7777/*");
+        assert_eq!(
+            crate::siblings::port_of_settings(&raw),
+            Some(7777),
+            "a sibling reads the port back"
+        );
 
         // `ListAgents` gets the one hook that may wait, in an entry of its own, so
         // every other `PreToolUse` keeps its second.
