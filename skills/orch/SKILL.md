@@ -22,6 +22,7 @@ Then none of this applies, and you must not simulate it.
 | `orch teardown` | Remove a worktree one of your spawns used, once it is done |
 | `orch ls` | The sessions, their state, their branch and their path |
 | `orch pr` | The pull requests linked to this session or one it spawned, and adding or taking one off |
+| `orch done` | The PR pass you were asked for is finished, so the app offers its button again |
 | `orch run` | Start one of the processes this workspace declares |
 | `orch tell` | Message a session that changes files you changed or are about to, to settle the overlap |
 

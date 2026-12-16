@@ -4222,13 +4222,17 @@ impl Inner {
                 command: Pass::HANDLE_REVIEW.to_string(),
             };
         }
-        /* A pass typed into the conversation on the branch, by a press or by hand.
-        It has no record of its own, so it shows as running for as long as the
-        session works on the prompt that asked for it. */
-        let prompted = session
-            .and_then(|id| self.sessions.get(&id))
-            .filter(|s| matches!(s.state, State::Working))
-            .and_then(|s| Some((s.id, s.prompted_pass.clone()?)));
+        /* A pass asked for in a conversation, by a press, by hand or by the
+        agent's `Skill` tool. It has no record of its own, so it shows as running
+        for as long as the session works on the prompt that asked for it, or, for
+        one that outlives its turn, until it says it is done. The PR it named wins
+        over the branch, so a pass typed from main still holds the row. */
+        let prompted = self.sessions.values().find_map(|s| {
+            let pass = s.prompted_pass.as_ref()?;
+            let ours = pass.pr.map_or(Some(s.id) == session, |n| n == p.number);
+            let holds = pass.outlives_turn() || matches!(s.state, State::Working);
+            (ours && holds && s.state.is_live()).then(|| (s.id, pass.command.clone()))
+        });
         if let Some((session, command)) = prompted {
             return Press::Running { session, command };
         }
@@ -5484,7 +5488,7 @@ mod tests {
         let id = Uuid::new_v4();
         let mut s = Session::new(id, "feature-6".into(), "/tmp".into(), None);
         s.set_state(State::Working);
-        s.prompted_pass = Pass::prompted("/orchd:fix-pr 6").map(str::to_string);
+        s.prompted_pass = Pass::prompted("/orchd:fix-pr 6");
         inner.sessions.insert(id, s);
         assert_eq!(
             inner.press_for(&pr, Some(id)),
@@ -5500,6 +5504,48 @@ mod tests {
             });
         }
         assert_eq!(inner.press_for(&pr, Some(id)), Press::Open);
+    }
+
+    /// A handle-review typed in a session on another branch holds the PR it named,
+    /// past the turn and its questions, until `orch done` clears it.
+    #[tokio::test]
+    async fn a_prompted_review_pass_holds_the_named_pr_until_it_is_done() {
+        let app = app().await;
+        let pr = crate::forge::Pr {
+            head_ref: "feature/6".into(),
+            head_repo: Some("acme/repo".into()),
+            head_pushable: Some(true),
+            ..crate::testutil::pr(6)
+        };
+        let mut inner = app.inner.write().await;
+        inner.viewer = Some("me".into());
+        let id = Uuid::new_v4();
+        let mut s = Session::new(id, "main".into(), "/tmp".into(), None);
+        s.set_state(State::YourTurn {
+            reason: TurnReason::TurnComplete,
+            since: SystemTime::now(),
+        });
+        s.prompted_pass = Pass::prompted("/orchd:handle-review 6");
+        inner.sessions.insert(id, s);
+        let running = Press::Running {
+            session: id,
+            command: Pass::HANDLE_REVIEW.into(),
+        };
+        assert_eq!(inner.press_for(&pr, None), running);
+        assert_eq!(
+            inner.press_for(
+                &crate::forge::Pr {
+                    number: 7,
+                    ..pr.clone()
+                },
+                None
+            ),
+            Press::Open
+        );
+        if let Some(s) = inner.sessions.get_mut(&id) {
+            s.prompted_pass = None;
+        }
+        assert_eq!(inner.press_for(&pr, None), Press::Open);
     }
 
     /// The page is handed the holder the daemon refuses on, not the bare claim: a

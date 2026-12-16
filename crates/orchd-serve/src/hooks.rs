@@ -546,7 +546,9 @@ async fn prompt_observed(app: Arc<AppState>, headers: HeaderMap, payload: HookPa
         let silent = app
             .with_session(id, |s| {
                 s.set_state(State::Working);
-                s.prompted_pass = pass.map(str::to_string);
+                /* A plain prompt keeps a pass that outlives its turn: "go" is the
+                handle-review pass's own next step, not the end of it. */
+                s.prompted_pass = pass.or(s.prompted_pass.take().filter(|p| p.outlives_turn()));
                 s.agent.fails_a_turn_silently()
             })
             .await
@@ -1244,7 +1246,31 @@ pub async fn pre_edit(
     if payload.agent_id.is_none() {
         lift_interrupt_on_a_new_tool(&app, id).await;
         let tool = payload.tool_name.clone();
-        app.with_session(id, |s| s.last_tool = tool).await;
+        // A pass the agent started itself, through its `Skill` tool, counts as
+        // one typed: no prompt carries it, so `prompt_observed` never sees it.
+        let skill = payload
+            .tool_input
+            .as_ref()
+            .filter(|_| tool.as_deref() == Some("Skill"))
+            .and_then(|input| {
+                let skill = input.get("skill")?.as_str()?;
+                let args = input
+                    .get("args")
+                    .and_then(|a| a.as_str())
+                    .unwrap_or_default();
+                orchd::model::Pass::prompted(&format!("{skill} {args}"))
+            });
+        let started = skill.is_some();
+        app.with_session(id, |s| {
+            s.last_tool = tool;
+            if started {
+                s.prompted_pass = skill;
+            }
+        })
+        .await;
+        if started {
+            app.notify().await;
+        }
     }
 
     // Said before anything about the file, and said here rather than at the prompt.

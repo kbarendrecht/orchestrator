@@ -788,6 +788,10 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/prs", post(api::edit_prs))
         .route("/api/session/:id/link-prs", post(api::edit_own_prs))
         .route(
+            "/api/session/:id/pass-done",
+            post(api::finish_prompted_pass),
+        )
+        .route(
             "/api/session/:id/out-of-main",
             post(relocate::move_out_of_main),
         )

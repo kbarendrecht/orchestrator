@@ -155,7 +155,7 @@ pub fn origin_ok(
 /// A list rather than a growing chain of `ends_with`, because it has been
 /// outgrown once already — see the note in [`guard`].
 fn is_ask_route(path: &str) -> bool {
-    const ASK_ROUTES: [&str; 15] = [
+    const ASK_ROUTES: [&str; 16] = [
         "/ask",
         "/wait",
         // The worktree grant, asked by the agent and read by the push guard —
@@ -190,6 +190,8 @@ fn is_ask_route(path: &str) -> bool {
         "/grill-finish",
         // `orch preview open`. The page's own reads go through `preview.rs`.
         "/preview-open",
+        // `orch done`. Hyphenated like the grill's, so no SPA route matches it.
+        "/pass-done",
     ];
     path.starts_with("/api/session/") && ASK_ROUTES.iter().any(|s| path.ends_with(s))
 }
@@ -666,6 +668,26 @@ pub async fn edit_own_prs(
         }
     }
     edit_prs(State(app), Path(target), Json(body)).await
+}
+
+/// `orch done`: the pass this session was asked for is finished, so its PR's row
+/// offers the button again. A pass typed into a conversation has no exit of its
+/// own, and `handle-review` holds the row past its turns
+/// ([`crate::model::PromptedPass::outlives_turn`]), so the skill says when.
+pub async fn finish_prompted_pass(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    ask_token_ok(&app, id, &headers).await?;
+    let ended = app
+        .with_session(id, |s| s.prompted_pass.take())
+        .await
+        .ok_or_else(|| crate::state::no_such_session(id))?;
+    app.notify().await;
+    Ok(Json(
+        json!({ "session": id, "ended": ended.map(|p| p.command) }),
+    ))
 }
 
 /// The one rule for what a name may be, so the rail's rename and `orch rename`
@@ -5992,6 +6014,8 @@ mod tests {
             "/api/session/<id>/grill-patch",
             "/api/session/<id>/grill-finish",
             "/api/session/<id>/preview-open",
+            // `orch done`, on the caller's own pass and nothing else.
+            "/api/session/<id>/pass-done",
         ] {
             assert!(is_ask_route(p), "{p} must not need the app token");
         }

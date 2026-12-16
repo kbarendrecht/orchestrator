@@ -48,6 +48,10 @@ orch — talk to the orchestrator you are running inside
       The pull requests linked to this session or one it spawned, and a way
       to add or take some off.
 
+  orch done
+      Say the PR pass you were asked for is finished, so the app offers its
+      button on the PR again.
+
   orch ls [--state <state>] [--all]
       The sessions the daemon knows about, one per line, with their name last.
       Archived ones are hidden unless you ask.
@@ -182,6 +186,15 @@ header.
 
 A number may be written `123`, `#123` or as the PR's URL. With no flags it only
 lists. Any other session is refused: the human edits those in the app.
+";
+
+const HELP_DONE: &str = "\
+orch done
+
+Say the PR pass this session was asked for (`/orchd:handle-review`) is finished.
+While it runs, the PR's row in the app shows it as being handled rather than
+offering the button again; this hands the button back. Run it when the pass
+ends, posted or not. Nothing else changes, and a session with no pass is a no-op.
 ";
 
 const HELP_TEARDOWN: &str = "\
@@ -429,6 +442,7 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "kill" => HELP_KILL,
         "rename" => HELP_RENAME,
         "pr" => HELP_PR,
+        "done" => HELP_DONE,
         "teardown" => HELP_TEARDOWN,
         "ls" => HELP_LS,
         "ask" => HELP_ASK,
@@ -485,6 +499,7 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
             ("--clear", Arity::Flag),
         ],
         "teardown" => &[],
+        "done" => &[],
         "ls" => &[("--state", Arity::Value), ("--all", Arity::Flag)],
         "ask" => &[
             ("--question", Arity::Value),
@@ -1508,6 +1523,19 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 .collect::<Vec<_>>()
                 .join("\n"))
         }
+        "done" => {
+            let out = http(
+                "POST",
+                &format!("{base}/api/session/{me}/pass-done"),
+                &token,
+                None,
+            )?;
+            let v = reply(&out)?;
+            Ok(match v.get("ended").and_then(Value::as_str) {
+                Some(pass) => format!("{pass} done"),
+                None => "no pass to end".into(),
+            })
+        }
         "kill" => {
             let child = &a.words[0];
             let out = http(
@@ -1935,8 +1963,8 @@ mod tests {
     #[test]
     fn every_command_documents_its_own_flags() {
         for cmd in [
-            "new", "kill", "rename", "teardown", "ls", "ask", "run", "outside", "guard", "wait",
-            "grill", "preview",
+            "new", "kill", "rename", "teardown", "done", "ls", "ask", "run", "outside", "guard",
+            "wait", "grill", "preview",
         ] {
             let h = help_for(cmd).unwrap_or_else(|| panic!("{cmd} has no help"));
             let flags = spec(cmd).unwrap_or_else(|| panic!("{cmd} has no flag spec"));

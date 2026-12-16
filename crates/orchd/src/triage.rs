@@ -329,7 +329,10 @@ pub(crate) async fn hand_to_live_session(
             is refused as mid-turn, and `UserPromptSubmit` agrees a moment later. */
             if let Some(s) = app.inner.write().await.sessions.get_mut(&id) {
                 s.set_state(crate::model::State::Working);
-                s.prompted_pass = Some(command.to_string());
+                s.prompted_pass = Some(crate::model::PromptedPass {
+                    command: command.to_string(),
+                    pr: Some(pr),
+                });
             }
             app.notify().await;
             Ok(Some(id))

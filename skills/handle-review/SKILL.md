@@ -211,3 +211,8 @@ Resolving the threads stays an offer; it is the reviewer's button.
 
 CI still red, or the branch behind its base → that is `/orchd:fix-pr`, a run the
 daemon drives. Not this pass.
+
+## Done
+
+When the pass ends, posted, held or stopped, run `orch done`. Until then the PR's
+row in the app reads as being handled and offers no button.

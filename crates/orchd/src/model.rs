@@ -552,18 +552,26 @@ impl Pass {
     pub const REVIEW: &'static str = "review";
 
     /// The pass a prompt asks for: `/orchd:fix-pr 4` from Claude Code,
-    /// `orchd:fix-pr 4` from Codex, the shapes [`Agent::skill_line`] types.
+    /// `orchd:fix-pr 4` from Codex, the shapes [`Agent::skill_line`] types. The
+    /// `Skill` tool's `skill` and `args`, joined by a space, read the same.
     ///
     /// [`Agent::skill_line`]: crate::agent::Agent::skill_line
-    pub fn prompted(prompt: &str) -> Option<&'static str> {
-        let word = prompt.split_whitespace().next()?;
+    pub fn prompted(prompt: &str) -> Option<PromptedPass> {
+        let mut words = prompt.split_whitespace();
+        let word = words.next()?;
         let skill = word
             .strip_prefix('/')
             .unwrap_or(word)
             .strip_prefix("orchd:")?;
-        [Self::FIX_PR, Self::HANDLE_REVIEW, Self::REVIEW]
+        let command = [Self::FIX_PR, Self::HANDLE_REVIEW, Self::REVIEW]
             .into_iter()
-            .find(|c| *c == skill)
+            .find(|c| *c == skill)?;
+        Some(PromptedPass {
+            command: command.to_string(),
+            pr: words
+                .next()
+                .and_then(|n| n.trim_start_matches('#').parse().ok()),
+        })
     }
 
     /// The refusal for a press on a tree this pass is working in.
@@ -574,6 +582,27 @@ impl Pass {
     /// the row promise a reason the press then did not give.
     pub fn holds_tree(command: &str, workspace: &str) -> String {
         format!("a {command} run is working in {workspace}; wait for it to finish or stop it first")
+    }
+}
+
+/// A pass asked for in a conversation rather than started as its own run: typed,
+/// pressed onto a live session, or picked up by the agent through its `Skill`
+/// tool. It has no record of its own, so this is all the PR row has to go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptedPass {
+    pub command: String,
+    /// The PR it named. Without one it is the PR on the session's branch, and a
+    /// session in main typing `/orchd:handle-review 12` is otherwise invisible.
+    pub pr: Option<u64>,
+}
+
+impl PromptedPass {
+    /// Whether it holds the row past the turn that asked for it. `handle-review`
+    /// spends most of its life waiting on the person, for answers and for the go
+    /// to post, so it holds until it says it is done (`orch done`). The others
+    /// finish inside their turn.
+    pub fn outlives_turn(&self) -> bool {
+        self.command == Pass::HANDLE_REVIEW
     }
 }
 
@@ -824,10 +853,10 @@ pub struct Session {
     /// the prompt's wording. Memory only, like `waits_on_tool`.
     pub last_tool: Option<String>,
     /// The PR pass the last prompt asked for, typed by a PR row's button or by
-    /// hand (`/orchd:fix-pr`). While the session works, the row shows the pass
-    /// running rather than offering it again. Memory only, like the state it
-    /// qualifies.
-    pub prompted_pass: Option<String>,
+    /// hand (`/orchd:fix-pr`), or started by the agent's `Skill` tool. While it
+    /// holds ([`PromptedPass::outlives_turn`]), the row shows the pass running
+    /// rather than offering it again. Memory only, like the state it qualifies.
+    pub prompted_pass: Option<PromptedPass>,
     /// The session whose `orch new` created this one.
     ///
     /// What makes `orch kill` an undo rather than a remote control: the ask token
@@ -1617,12 +1646,23 @@ mod tests {
     /// Both agents' spellings name the pass, and nothing else does.
     #[test]
     fn a_prompt_names_the_pass_it_types() {
-        assert_eq!(Pass::prompted("/orchd:fix-pr 4"), Some(Pass::FIX_PR));
+        let named = |p: &str| Pass::prompted(p).map(|p| (p.command, p.pr));
         assert_eq!(
-            Pass::prompted("orchd:handle-review"),
-            Some(Pass::HANDLE_REVIEW)
+            named("/orchd:fix-pr 4"),
+            Some((Pass::FIX_PR.into(), Some(4)))
         );
-        assert_eq!(Pass::prompted("/orchd:review 4"), Some(Pass::REVIEW));
+        assert_eq!(
+            named("orchd:handle-review"),
+            Some((Pass::HANDLE_REVIEW.into(), None))
+        );
+        assert_eq!(
+            named("orchd:handle-review #12"),
+            Some((Pass::HANDLE_REVIEW.into(), Some(12)))
+        );
+        assert_eq!(
+            named("/orchd:review 4"),
+            Some((Pass::REVIEW.into(), Some(4)))
+        );
         for not in [
             "fix-pr 4",
             "/orchd:fix-pr-later",
