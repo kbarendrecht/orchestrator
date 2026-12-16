@@ -188,6 +188,10 @@ function trimTail(/** @type {string} */ run) {
   return url;
 }
 
+/** A `! command` that takes the rest of its line: the lead before the bang, the
+ *  bang, the command. Read by `commandsIn`. */
+const LINE_COMMAND = /^([\s⏺●]*(?:(?:\d+\.|[-*])\s+)?|[^\n]*?:\s+(?=!\s))(!\s?)([\w./~$-][^\n]*?)\s*$/;
+
 /** The shell commands in `text` that Claude Code's `!` prefix would run, as an
  *  agent writes them when it wants you to run one.
  *
@@ -202,7 +206,9 @@ function trimTail(/** @type {string} */ run) {
  *  **Not the footer hint**: "! for bash mode" is also a line that starts with a
  *  bang, and would underline as a command called `for`. Nor a bang inside a
  *  sentence ("Done! ..."): only the start of a line, after the indent and the
- *  bullet Claude Code puts before a reply.
+ *  bullet Claude Code puts before a reply, or a list marker, or a colon and a
+ *  space ("1. Log in again: ! aws sso login"), which is how an agent introduces
+ *  one mid-line.
  *
  *  @param {string} text
  *  @returns {{ kind: 'cmd', start: number, end: number, cmd: string }[]} */
@@ -216,10 +222,13 @@ export function commandsIn(text) {
     out.push({ kind: 'cmd', start, end: start + m[0].length, cmd });
   }
   if (out.length) return out;
-  const line = /^[\s\u23fa\u25cf]*(!\s?)([\w./~$-][^\n]*?)\s*$/.exec(text);
-  if (line && !/^for bash mode\b/.test(line[2])) {
-    const start = (line.index ?? 0) + line[0].indexOf('!');
-    out.push({ kind: 'cmd', start, end: start + line[1].length + line[2].length, cmd: line[2] });
+  const line = LINE_COMMAND.exec(text);
+  if (line && !/^for bash mode\b/.test(line[3] ?? '')) {
+    const [, lead = '', bang = '', said = ''] = line;
+    // A sentence's own full stop, `...: ! aws sso login.`, but never `cd ..`.
+    const cmd = said.replace(/(?<=[^\s.])\.$/, '');
+    const start = (line.index ?? 0) + lead.length;
+    out.push({ kind: 'cmd', start, end: start + bang.length + cmd.length, cmd });
   }
   return out;
 }

@@ -196,6 +196,17 @@ check(cmds('`! ` alone') === '', 'an empty command is nothing')
 check(cmds('  ! bash /tmp/x/scratchpad/claude-to-devtools.sh') === 'bash /tmp/x/scratchpad/claude-to-devtools.sh',
   'a code block of one `! command` is a line that starts with the bang')
 check(cmds('\u23fa ! git status') === 'git status', 'after the reply bullet too')
+{
+  const line = '1. Log in again: ! aws sso login --profile scienta-development.'
+  const hits = linksIn(line).filter((h) => h.kind === 'cmd')
+  check(hits.length === 1 && hits[0].cmd === 'aws sso login --profile scienta-development'
+    && line.slice(hits[0].start, hits[0].end) === '! aws sso login --profile scienta-development',
+  `after a colon mid-line, without the full stop, got ${JSON.stringify(hits)}`)
+}
+check(cmds('2. ! npm ci') === 'npm ci', 'after a numbered list marker')
+check(cmds('- ! make test') === 'make test', 'after a bullet')
+check(cmds('! cd ..') === 'cd ..', 'a command that ends in dots keeps them')
+check(cmds('Note: nothing to run!') === '', 'a colon with no bang after it is prose')
 
 /* A slash command is a candidate only where the caller asks (an agent's pane), and
    the daemon then says which ones the session can run. */
