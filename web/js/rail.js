@@ -2205,7 +2205,7 @@ function archivedMenu(/** @type {import('../snapshot').SessionView} */ s) {
     // worktree, so a conversation whose branch is gone can still be branched off.
     ['fork', null, s.has_transcript && agentHere(s) ? () => forkSession(s) : null],
     ['copy', null, [
-      ['id', null, s.conversation_id ? () => copyId(s) : null],
+      ['name', null, s.agent_name ? () => copyName(s) : null],
       ['branch', null, sessionBranch(s) ? () => copyBranch(s) : null],
     ]],
     ['delete', 'bad', () => deleteSession(s)],
@@ -2603,7 +2603,7 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
     // its prompt goes, so a turn or a question is never cut off from here.
     ['sleep', null, isSleepable(s) ? () => sleepSession(s) : null],
     ['copy', null, [
-      ['id', null, s.conversation_id ? () => copyId(s) : null],
+      ['name', null, s.agent_name ? () => copyName(s) : null],
       ['branch', null, sessionBranch(s) ? () => copyBranch(s) : null],
     ]],
     // The worktree, not the session: the row is the only place a worktree is
@@ -2638,15 +2638,14 @@ export async function editPrs(/** @type {import('../snapshot').SessionView} */ s
   }
 }
 
-/** The conversation's id, as its agent knows it, on the clipboard.
+/** The name the agent itself knows this session by, on the clipboard.
  *
- *  Not the row's `id`, which is the daemon's: Codex picks its own and has never
- *  heard of that one, and Claude Code's moves off it at `/clear`. This is what
- *  `claude --resume` and `codex resume` take and what the transcript is named
- *  after. The rail is the only place it is visible, and it is not selectable text
- *  there. `null` until a Codex session has said it, which greys the item. */
-async function copyId(/** @type {import('../snapshot').SessionView} */ s) {
-  if (s.conversation_id && await copyText(s.conversation_id)) toast('id copied');
+ *  Not the row's label, which a rename in the rail can change without the agent
+ *  hearing of it. For Claude Code it is what `SendMessage` takes, so pasting it
+ *  into another session is how two agents find each other; the uuid stopped
+ *  being an address once sessions were messaged by name. */
+async function copyName(/** @type {import('../snapshot').SessionView} */ s) {
+  if (s.agent_name && await copyText(s.agent_name)) toast(`copied ${s.agent_name}`);
 }
 
 /** What the session's directory has checked out (#31).

@@ -1337,20 +1337,16 @@ const TITLE_MAX: usize = 120;
 /// could invent: it is the same sentence `claude --resume` lists the
 /// conversation under.
 ///
-/// A `/rename` writes `{"type":"custom-title","customTitle":"…"}` instead, and
-/// that one wins wherever it sits in the tail: it is the name you typed, and
-/// Claude Code re-writes it on every append just like the ai-title. It is not
-/// mirrored into an ai-title either — a renamed session measured here carried
-/// none at all — so reading only the ai-title missed a rename entirely.
+/// A `/rename` writes `{"type":"custom-title","customTitle":"…"}` instead, with
+/// an `agent-name` of the same text beside it, and that one wins wherever it
+/// sits in the tail: it is the name you typed, and Claude Code re-writes it on
+/// every append just like the ai-title.
 ///
-/// **Unless Claude Code wrote it itself.** It also names a session for its
-/// messaging between sessions, as a `custom-title` with an `agent-name` of the
-/// same text beside it, and that name can be wrong: right after a cross-session
-/// message about another session, the expert session that received it was
-/// named after the worker the message was about, and the rail followed. Measured
-/// on this machine: 35 transcripts with a `custom-title`, none from a typed
-/// `/rename`, 25 with the `agent-name` beside it. So a title that is also an
-/// agent name gives way to the ai-title, and is used only when there is none.
+/// **A live session's name comes from Claude Code's session registry first**
+/// ([`registered_name`]), because that is the name `ListAgents` lists and
+/// `SendMessage` addresses, and the rail has to show the same words or a name
+/// copied off it reaches nobody. The transcript is the answer for a session
+/// that is not running, which has no registry entry.
 ///
 /// None is a normal answer, not a failure — the entry only appears after the
 /// first exchange, and the format is Claude Code's own and undocumented. The
@@ -1362,6 +1358,9 @@ pub fn ai_title(id: uuid::Uuid, cwd: &Path, recorded: Option<&Path>) -> Option<S
         return crate::codex::thread_name(&theirs)
             .map(|t| t.chars().take(TITLE_MAX).collect::<String>());
     }
+    if let Some(name) = registered_name(id) {
+        return Some(name);
+    }
     let path = transcript_file(id, cwd, recorded)?;
     let tail = read_tail(&path, TITLE_TAIL_BYTES).ok()?;
     let text = String::from_utf8_lossy(&tail);
@@ -1370,11 +1369,10 @@ pub fn ai_title(id: uuid::Uuid, cwd: &Path, recorded: Option<&Path>) -> Option<S
     lines.next();
     let mut ai = None;
     let mut custom = None;
-    let mut agent = None;
     for line in lines {
         // Most of a tail is tool results, tens of KB each; parsing those to learn
         // they are not the title was the cost of every `Stop`.
-        if !line.contains("-title\"") && !line.contains("\"agent-name\"") {
+        if !line.contains("-title\"") {
             continue;
         }
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -1383,7 +1381,6 @@ pub fn ai_title(id: uuid::Uuid, cwd: &Path, recorded: Option<&Path>) -> Option<S
         let (slot, field) = match v.get("type").and_then(|t| t.as_str()) {
             Some("ai-title") => (&mut ai, "aiTitle"),
             Some("custom-title") => (&mut custom, "customTitle"),
-            Some("agent-name") => (&mut agent, "agentName"),
             _ => continue,
         };
         if let Some(t) = v.get(field).and_then(|t| t.as_str()) {
@@ -1393,14 +1390,57 @@ pub fn ai_title(id: uuid::Uuid, cwd: &Path, recorded: Option<&Path>) -> Option<S
             }
         }
     }
-    // Claude Code's own name for the session is the weakest answer; a title you
-    // gave it the strongest.
-    let automatic = custom.is_some() && custom == agent;
-    if automatic {
-        ai.or(custom)
-    } else {
-        custom.or(ai)
+    custom.or(ai)
+}
+
+/// The name Claude Code's session registry gives a running session.
+///
+/// Claude Code keeps one `~/.claude/sessions/<pid>.json` per live process, with
+/// its `sessionId` and the `name` other sessions message it by: the ai-title
+/// until a `/rename`, the typed name after. None for a session that is not
+/// running, or a Claude Code too old to keep the registry.
+fn registered_name(id: uuid::Uuid) -> Option<String> {
+    let home = std::env::var_os("HOME")?;
+    registered_name_in(&PathBuf::from(home).join(".claude/sessions"), id)
+}
+
+/// [`registered_name`] against a given directory, so a test need not touch `HOME`.
+///
+/// A process that died without cleaning up leaves its entry behind, and a
+/// resume of the same conversation then writes a second one with the same
+/// `sessionId`, so the newest `updatedAt` wins.
+fn registered_name_in(dir: &Path, id: uuid::Uuid) -> Option<String> {
+    let id = id.to_string();
+    let mut best: Option<(u64, String)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if !text.contains(&id) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if v.get("sessionId").and_then(|s| s.as_str()) != Some(id.as_str()) {
+            continue;
+        }
+        let Some(name) = v.get("name").and_then(|n| n.as_str()).map(str::trim) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let updated = v.get("updatedAt").and_then(|u| u.as_u64()).unwrap_or(0);
+        if best.as_ref().is_none_or(|(at, _)| updated > *at) {
+            best = Some((updated, name.chars().take(TITLE_MAX).collect()));
+        }
     }
+    best.map(|(_, name)| name)
 }
 
 /// The longest record a search will look inside.
@@ -2024,49 +2064,65 @@ mod tests {
     }
 
     #[test]
-    fn claude_codes_own_agent_name_gives_way_to_the_ai_title() {
-        // The shape found in a real transcript: a cross-session message arrives,
-        // and Claude Code names the session after what the message was about.
+    fn a_rename_with_its_agent_name_beats_the_ai_title() {
+        // The shape a `/rename` leaves since Claude Code addresses sessions by
+        // name: the custom title and an agent-name of the same text, after the
+        // ai-title it generated on its own.
         let dir = std::env::temp_dir().join(format!("orchd-agentname-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let named = dir.join("named.jsonl");
+        let file = dir.join("t.jsonl");
         std::fs::write(
-            &named,
+            &file,
             concat!(
                 r#"{"type":"user","message":"hi"}"#,
                 "\n",
-                r#"{"type":"ai-title","aiTitle":"Sc-55692 AI judge domain expert"}"#,
+                r#"{"type":"ai-title","aiTitle":"Session IDs and ListAgents"}"#,
                 "\n",
-                r#"{"type":"custom-title","customTitle":"sc-55701 AI-chat zegt"}"#,
+                r#"{"type":"custom-title","customTitle":"claude-identifiers"}"#,
                 "\n",
-                r#"{"type":"agent-name","agentName":"sc-55701 AI-chat zegt"}"#,
+                r#"{"type":"agent-name","agentName":"claude-identifiers"}"#,
                 "\n",
             ),
         )
         .unwrap();
-        let got = ai_title(
-            uuid::Uuid::new_v4(),
-            Path::new("/nonexistent"),
-            Some(&named),
-        );
-        assert_eq!(got.as_deref(), Some("Sc-55692 AI judge domain expert"));
+        let got = ai_title(uuid::Uuid::new_v4(), Path::new("/nonexistent"), Some(&file));
+        assert_eq!(got.as_deref(), Some("claude-identifiers"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        // With no ai-title, its own name is still better than none.
-        let only = dir.join("only.jsonl");
+    #[test]
+    fn the_registry_names_the_session_and_the_newest_entry_wins() {
+        let dir = std::env::temp_dir().join(format!("orchd-registry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = uuid::Uuid::new_v4();
+        // A dead process's entry for the same conversation, left behind.
         std::fs::write(
-            &only,
-            concat!(
-                r#"{"type":"user","message":"hi"}"#,
-                "\n",
-                r#"{"type":"custom-title","customTitle":"a peer name"}"#,
-                "\n",
-                r#"{"type":"agent-name","agentName":"a peer name"}"#,
-                "\n",
+            dir.join("100.json"),
+            format!(r#"{{"pid":100,"sessionId":"{id}","name":"old name","updatedAt":1}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("200.json"),
+            format!(r#"{{"pid":200,"sessionId":"{id}","name":"claude-identifiers","nameSource":"user","updatedAt":2}}"#),
+        )
+        .unwrap();
+        // Another session, and the key file beside each entry.
+        std::fs::write(
+            dir.join("300.json"),
+            format!(
+                r#"{{"pid":300,"sessionId":"{}","name":"someone else","updatedAt":3}}"#,
+                uuid::Uuid::new_v4()
             ),
         )
         .unwrap();
-        let got = ai_title(uuid::Uuid::new_v4(), Path::new("/nonexistent"), Some(&only));
-        assert_eq!(got.as_deref(), Some("a peer name"));
+        std::fs::write(dir.join("200.abc.key"), id.to_string()).unwrap();
+
+        assert_eq!(
+            registered_name_in(&dir, id).as_deref(),
+            Some("claude-identifiers")
+        );
+        assert_eq!(registered_name_in(&dir, uuid::Uuid::new_v4()), None);
+        assert_eq!(registered_name_in(&dir.join("missing"), id), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

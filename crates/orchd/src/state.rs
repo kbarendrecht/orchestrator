@@ -4568,6 +4568,10 @@ pub struct SessionView {
     /// Only the name you typed, so the rename prompt can offer it back and an
     /// empty answer can mean "go back to the ai-title" rather than "freeze it".
     pub name: Option<String>,
+    /// What the agent itself calls this session ([`Session::title`]), whatever
+    /// you renamed the row to. For Claude Code it is the name `ListAgents` lists
+    /// and `SendMessage` addresses, so it is what the rail's `copy name` copies.
+    pub agent_name: Option<String>,
     pub cwd: String,
     /// The branch this conversation is about ([`Session::branch`]), not the tree it
     /// sits in. Sent so `orch ls` can answer the question its columns could not:
@@ -4693,6 +4697,7 @@ impl SessionView {
             pass: s.pass.clone(),
             title: s.label().map(str::to_owned),
             name: s.name.clone(),
+            agent_name: s.title.clone(),
             cwd: s.cwd.to_string_lossy().into_owned(),
             branch: s.branch.clone(),
             rank: s.state.rank(),

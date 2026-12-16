@@ -549,7 +549,13 @@ title: string | null,
  * Only the name you typed, so the rename prompt can offer it back and an
  * empty answer can mean "go back to the ai-title" rather than "freeze it".
  */
-name: string | null, cwd: string, 
+name: string | null, 
+/**
+ * What the agent itself calls this session ([`Session::title`]), whatever
+ * you renamed the row to. For Claude Code it is the name `ListAgents` lists
+ * and `SendMessage` addresses, so it is what the rail's `copy name` copies.
+ */
+agent_name: string | null, cwd: string, 
 /**
  * The branch this conversation is about ([`Session::branch`]), not the tree it
  * sits in. Sent so `orch ls` can answer the question its columns could not:
