@@ -929,6 +929,14 @@ pub struct Session {
     /// so a restart keeps the row where it was; cleared by the resume's fresh
     /// record, like [`Session::asleep`].
     pub killed: Option<Killed>,
+    /// Killed by a respawn into its own workspace, and coming straight back.
+    ///
+    /// The exit watcher treats it like a sleeper: the drawer's processes stay up
+    /// and main stays where it is. Without it a restart stopped every process in
+    /// the workspace during the gap between the kill and the resume, which is the
+    /// thing restarting in place exists to avoid. Not persisted, and cleared by
+    /// the resume's fresh record.
+    pub respawning: bool,
     /// The last `Stop` listed a shell the agent left running in the background: a
     /// dev server, a test watcher. `left_kinds` leaves shells out, because a
     /// restart's Continue has nothing to say about them; a sleep has to see them,
@@ -1018,6 +1026,7 @@ impl Session {
             restart_queued: false,
             asleep: false,
             killed: None,
+            respawning: false,
             background_shell: false,
             agent_exe: None,
             agent_stale: false,

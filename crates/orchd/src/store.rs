@@ -253,6 +253,7 @@ impl SessionRecord {
             told: _,
             pending_prompt: _,
             restart_queued: _,
+            respawning: _,
             background_shell: _,
             agent_exe: _,
             agent_stale: _,

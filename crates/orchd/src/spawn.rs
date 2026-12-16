@@ -164,6 +164,7 @@ async fn relocate(
             .get_mut(&id)
             .with_context(|| format!("unknown session {}", crate::model::short_id(&id)))?;
         s.comes_back_as = comes_back_as.unwrap_or_else(|| at_rest(&s.state));
+        s.respawning = s.workspace == dest_workspace;
         (
             s.cwd.clone(),
             s.workspace.clone(),
@@ -597,6 +598,7 @@ impl Carried {
             restart_queued: _,
             asleep: _,
             killed: _,
+            respawning: _,
             background_shell: _,
             agent_exe: _,
             agent_stale: _,
@@ -2083,7 +2085,7 @@ pub(crate) fn watch_session_exit(app: Arc<AppState>, id: SessionId, handle: Arc<
                         s.killed = Some(crate::model::Killed::Outside);
                         tracing::warn!(session = %id, "killed by a signal orchd did not send; resume it from its pane");
                     }
-                    coming_back = s.asleep || s.killed.is_some();
+                    coming_back = s.asleep || s.killed.is_some() || s.respawning;
                     // An exit is an answer too: whatever auto-resume meant for
                     // this session, it has run and stopped since.
                     app.resume_settled(id);
@@ -3011,6 +3013,66 @@ mod tests {
         drop(inner);
 
         let _ = new.handle.kill();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A respawn into its own workspace is not the last session leaving it: the
+    /// watcher of the killed pty runs before the resume exists, and it used to stop
+    /// the drawer's processes in that gap.
+    #[tokio::test]
+    async fn a_respawn_in_place_leaves_the_drawer_running() {
+        use crate::pty::PtyHandle;
+
+        let (app, dir) = crate::testutil::app("respawn");
+        let cat = || {
+            PtyHandle::spawn(
+                &["cat".to_string()],
+                std::path::Path::new("/tmp"),
+                &[],
+                &[],
+                (24, 80),
+            )
+            .unwrap()
+        };
+        let (agent, shell) = (cat(), cat());
+        {
+            let mut inner = app.inner.write().await;
+            inner
+                .workspaces
+                .get_mut(MAIN)
+                .expect("main")
+                .processes
+                .push(crate::model::Process {
+                    id: "p".to_string(),
+                    name: "server".to_string(),
+                    kind: crate::model::ProcKind::Managed {
+                        command: vec!["cat".to_string()],
+                    },
+                    health: crate::model::Health::Ok,
+                    cwd: dir.clone(),
+                    pty: Some(shell.handle.clone()),
+                });
+        }
+        let id = Uuid::new_v4();
+        {
+            let mut inner = app.inner.write().await;
+            let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
+            s.pty = Some(agent.handle.clone());
+            s.set_state(State::Working);
+            // What `relocate` sets before its kill when the destination is home.
+            s.respawning = true;
+            inner.sessions.insert(id, s);
+        }
+
+        watch_session_exit(app.clone(), id, agent.handle.clone());
+        let _ = agent.handle.kill();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+        assert!(
+            shell.handle.is_alive(),
+            "the respawn's own exit stopped the drawer"
+        );
+        let _ = shell.handle.kill();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
