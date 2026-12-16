@@ -91,6 +91,14 @@ const WAIT_FOR_PID: &str = "--wait-for-pid";
 /// hand-off, and short enough that the fallback is not itself a hang.
 const HANDOFF_REPLACE_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// How long the launch waits to hear whether a newer release is out before it
+/// starts the checkouts without asking.
+///
+/// Paid on every launch of a release build, so short: the lookup is one GitHub
+/// request and lands in well under a second when the network is there. A
+/// network that is not gets no offer, and the hourly bar asks later.
+const LAUNCH_CHECK: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// macOS keeps its real traffic lights over a transparent titlebar; everywhere
 /// else the window is frameless and the SPA draws its own controls.
 const CHROME: Chrome = if cfg!(target_os = "macos") {
@@ -184,7 +192,7 @@ fn main() {
     orchd_serve::host::take_the_hosts_config_dir();
 
     let handed = match orchd_serve::link::in_args(std::env::args()) {
-        Some(url) => match orchd_serve::link::forward(orchd_serve::host::PORT, &url) {
+        Some(url) => match orchd_serve::link::forward(orchd_serve::host::port(), &url) {
             Ok(()) => return,
             Err(e) => Some((url, e)),
         },
@@ -844,6 +852,30 @@ fn boot_daemon(
             Some(p) => vec![p],
             None => orchd_serve::host::remembered_checkouts(),
         };
+        /* **Is there a release to offer before anything starts?** Asked now, so
+        the lookup runs while the host binds; answered below, before a checkout
+        starts and resumes its sessions. Not on a debug build, whose version is
+        whatever the tree is, and not on a restart: that is this app coming back
+        from an upgrade or a restart somebody asked for, and asking again there
+        is asking twice. A forced offer is asked on any build, see
+        `update::FORCE_LAUNCH_OFFER`. */
+        let restarted = handoff_pid(&std::env::args().collect::<Vec<_>>()).is_some();
+        let forced = std::env::var_os(orchd::update::FORCE_LAUNCH_OFFER).is_some();
+        let asked = ((forced || !cfg!(debug_assertions)) && !restarted).then(|| {
+            // mise names the app's tool from the config it finds here.
+            let cwd = checkouts
+                .first()
+                .cloned()
+                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+                .unwrap_or_else(|| std::path::PathBuf::from("/"));
+            rt.spawn(async move {
+                let lookup = tokio::task::spawn_blocking(move || orchd::update::launch_offer(&cwd));
+                tokio::time::timeout(LAUNCH_CHECK, lookup)
+                    .await
+                    .ok()?
+                    .ok()?
+            })
+        });
         /* **A fixed port, because the page's origin is where its settings live.**
         This was 0, on the reasoning that the URL is handed to the webview so
         nothing has to predict it and a stale process could never stop the app
@@ -854,7 +886,7 @@ fn boot_daemon(
         `host::PORT` has the rest. */
         let serving = match rt.block_on(orchd_serve::host::serve(
             orchd_serve::host::mint_token(),
-            orchd_serve::host::PORT,
+            orchd_serve::host::port(),
             CHROME,
         )) {
             Ok(s) => s,
@@ -879,6 +911,32 @@ fn boot_daemon(
         if let Err(e) = orchd_serve::link::write_token(&serving.host.token) {
             tracing::warn!("could not leave the host token for links: {e:#}");
         }
+
+        /* **The update, offered before a single checkout starts.** The window goes
+        from the splash to the host's offer page and this thread waits for the
+        answer; nothing has resumed, so waiting costs nothing. A restart that
+        cannot happen falls through to an ordinary start on this build. */
+        if let Some(offer) = asked.and_then(|a| rt.block_on(a).ok().flatten()) {
+            tracing::info!(latest = %offer.latest, "offering the update before starting");
+            let answered = serving.host.offer_launch_update(offer);
+            replace_page(
+                &app_handle,
+                format!("http://127.0.0.1:{}/launch-update", serving.host.port),
+                "",
+                false,
+            );
+            if answered.recv() == Ok(orchd_serve::launch_update::Answer::Restart)
+                && request_restart(&app_handle, None)
+            {
+                // Kept serving until the exit, where `shutdown` takes it.
+                *SERVER
+                    .get_or_init(|| Mutex::new(None))
+                    .lock()
+                    .unwrap_or_else(poisoned_is_still_usable) = Some(serving);
+                return;
+            }
+        }
+        phases.mark("launch update");
 
         // **A checkout that will not start is not a failed boot.** Every one is
         // tried, each on its own thread, and one bad path leaves the window open
@@ -921,70 +979,87 @@ fn boot_daemon(
                 .unwrap_or_else(poisoned_is_still_usable) = Some(serving);
         }
 
-        /* Hand the window over, on the main thread. No geometry here: the splash
-        already opened at the board's size, place and state (see `open` and
-        `build_window`), and any resize now repaints the splash mid-hand-off. */
-        let ah = app_handle.clone();
-        let _ = app_handle.run_on_main_thread(move || {
-            let Some(w) = ah.get_webview_window("main") else {
-                return;
-            };
+        /* Hand the window over. No geometry here: the splash already opened at
+        the board's size, place and state (see `open` and `build_window`), and any
+        resize now repaints the splash mid-hand-off. `#splash` tells the board to
+        play the landing, the second half of the splash's motion. */
+        replace_page(&app_handle, url, "#splash", true);
+        phases.log("daemon ready");
+    });
+}
+
+/// Replace the window's page with `url`, leaving no back entry, on the main thread.
+///
+/// The splash hands over this way, to the launch's update offer or to the board,
+/// and the offer hands over to the board. `board` says the geometry is the
+/// board's from here; `fragment` rides on the replace only, never on the
+/// fallback `navigate`.
+fn replace_page(app_handle: &AppHandle, url: String, fragment: &'static str, board: bool) {
+    let ah = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        let Some(w) = ah.get_webview_window("main") else {
+            return;
+        };
+        if board {
             // From here the geometry is the board's, so it is worth remembering.
             BOARD_UP.store(true, std::sync::atomic::Ordering::SeqCst);
-            match url.parse::<tauri::Url>() {
-                Ok(u) => {
-                    /* **The splash must not survive as a back entry**, which is
-                    what `navigate` leaves behind: it is an ordinary load, so the
-                    board is pushed *on top of* the splash and the `data:` URL
-                    becomes the back item. One back navigation then lands on a
-                    static page whose only text is `starting daemon…`, with no
-                    forward item and a reload that reloads the splash — terminal,
-                    and reported as a daemon crash because from the window the two
-                    look identical (#14).
+        }
+        match url.parse::<tauri::Url>() {
+            Ok(u) => {
+                /* **The splash must not survive as a back entry**, which is
+                what `navigate` leaves behind: it is an ordinary load, so the
+                board is pushed *on top of* the splash and the `data:` URL
+                becomes the back item. One back navigation then lands on a
+                static page whose only text is `starting daemon…`, with no
+                forward item and a reload that reloads the splash — terminal,
+                and reported as a daemon crash because from the window the two
+                look identical (#14).
 
-                    `location.replace` overwrites the entry instead, so there is
-                    nothing to go back to whatever fires the navigation. **This is
-                    WKWebView's behaviour and only WKWebView's**: measured here,
-                    WebKitGTK keeps no such entry either way — `history.back()`
-                    does nothing on the board today. So Linux can neither reproduce
-                    it nor prove this fixes it, and the page-side half of #14 (the
-                    `Backspace` refusal in `app.js`) is the one that can be gated.
+                `location.replace` overwrites the entry instead, so there is
+                nothing to go back to whatever fires the navigation. **This is
+                WKWebView's behaviour and only WKWebView's**: measured here,
+                WebKitGTK keeps no such entry either way — `history.back()`
+                does nothing on the board today. So Linux can neither reproduce
+                it nor prove this fixes it, and the page-side half of #14 (the
+                `Backspace` refusal in `app.js`) is the one that can be gated.
 
-                    Interpolated into a single-quoted string rather than escaped,
-                    because `Serving::url` is `http://127.0.0.1:<port>/?token=<hex>`
-                    and a port and 32 hex characters cannot carry a quote. `#splash`
-                    tells the board to play the landing, the second half of the
-                    splash's motion; the `navigate` fallback below carries no such
-                    mark, so a late hand-off simply opens the board still. */
-                    if let Err(e) = w.eval(format!("location.replace('{url}#splash')")) {
-                        tracing::warn!("the replace hand-off did not run: {e}");
-                    }
-                    /* **A hand-off that silently does not happen is a window stuck
-                    on the splash for ever**, which is worse than the entry this
-                    removes. So the load is checked, and `navigate` is still there
-                    as the answer — today's behaviour, rather than today's failure.
-                    The page is on loopback and was fetched in a few milliseconds
-                    when measured, so this deadline is slack rather than a guess. */
-                    let back = w.clone();
-                    let ah = ah.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(HANDOFF_REPLACE_GRACE);
-                        let _ = ah.run_on_main_thread(move || {
-                            // Only the splash is a `data:` URL, so the scheme is
-                            // the whole question.
-                            if back.url().is_ok_and(|at| at.scheme() == "data") {
-                                tracing::warn!("still on the splash; navigating instead");
-                                if let Err(e) = back.navigate(u) {
-                                    tracing::error!("could not navigate to the daemon: {e}");
-                                }
-                            }
-                        });
-                    });
+                Interpolated into a single-quoted string rather than escaped,
+                because `Serving::url` is `http://127.0.0.1:<port>/?token=<hex>`
+                and a port and 32 hex characters cannot carry a quote. The
+                `navigate` fallback below carries no fragment, so a late hand-off
+                simply opens the board still. */
+                if let Err(e) = w.eval(format!("location.replace('{url}{fragment}')")) {
+                    tracing::warn!("the replace hand-off did not run: {e}");
                 }
-                Err(e) => tracing::error!("the daemon's own URL did not parse ({url}): {e}"),
+                /* **A hand-off that silently does not happen is a window stuck
+                on the splash for ever**, which is worse than the entry this
+                removes. So the load is checked, and `navigate` is still there
+                as the answer — today's behaviour, rather than today's failure.
+                The page is on loopback and was fetched in a few milliseconds
+                when measured, so this deadline is slack rather than a guess. */
+                let back = w.clone();
+                let ah = ah.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(HANDOFF_REPLACE_GRACE);
+                    let _ = ah.run_on_main_thread(move || {
+                        // Only the splash is a `data:` URL, so the scheme is
+                        // the whole question, and the offer page is the one
+                        // other page the board is handed over from.
+                        let stuck = back.url().is_ok_and(|at| {
+                            at.scheme() == "data"
+                                || (at.path() == "/launch-update" && u.path() != at.path())
+                        });
+                        if stuck {
+                            tracing::warn!("the page did not hand over; navigating instead");
+                            if let Err(e) = back.navigate(u) {
+                                tracing::error!("could not navigate to the daemon: {e}");
+                            }
+                        }
+                    });
+                });
             }
-        });
-        phases.log("daemon ready");
+            Err(e) => tracing::error!("the daemon's own URL did not parse ({url}): {e}"),
+        }
     });
 }
 

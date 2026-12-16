@@ -148,14 +148,15 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   grill.rs        a session's grill: rounds of questions the agent writes and the
                   page answers through the queue (behind grill_preview)
   shown.rs        the page a session shows on its Preview tab (orch preview open)
-  update.rs       both upgrade bars: is the agent behind, and what this
-                  install's own upgrade command is, so the app can run it
+  update.rs       both upgrade bars and the launch offer: is the agent behind,
+                  and what this install's own upgrade command is, so the app can run it
   health.rs       a managed process's output → health
   names.rs        the worktree names the rail offers
 
 crates/orchd-serve/   the daemon: the server, and everything it starts.
   lib.rs          start, the router, the pollers, startup recovery
   host.rs         the page, the asset routes, the checkout list, the window commands
+  launch_update.rs the update offered at launch, before any checkout starts
   link.rs         orchestrator://open?file=… links, and a second launch handing one over
   ping.rs         the daily usage ping: install id, version, platform
   hooks.rs        hook receiver and the generated settings file

@@ -13,6 +13,7 @@
 pub mod firstrun;
 pub mod hooks;
 pub mod host;
+pub mod launch_update;
 pub mod link;
 pub mod ping;
 pub mod serving;

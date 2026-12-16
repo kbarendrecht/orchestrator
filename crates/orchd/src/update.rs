@@ -600,45 +600,10 @@ fn run_upgrade(
 ) {
     tokio::spawn(async move {
         let main = app.cfg.main_checkout.clone();
-        let argv = plan.argv.clone();
-        let privileged = plan.argv.first().is_some_and(|a| a == PKEXEC);
-        /* **mise caches a tool's version list for an hour**, so a list fetched
-        just before a release still ends at the old version and `mise upgrade`
-        exits 0 having installed nothing. The release the bar offers is already
-        known to exist, so the upgrade fetches the list fresh. Only mise reads
-        the variable. */
-        let envs = [(
-            "MISE_FETCH_REMOTE_VERSIONS_CACHE".to_string(),
-            "0".to_string(),
-        )];
-        let done = tokio::task::spawn_blocking(move || {
-            crate::proc::run_bounded_with_input(
-                &main,
-                UPGRADE_TIMEOUT_SECS,
-                &argv,
-                "agent upgrade",
-                None,
-                &envs,
-                None,
-            )
-        })
-        .await;
-
-        let failure: Option<String> = match done {
-            Err(e) => Some(format!("the upgrade task panicked: {e}")),
-            Ok(Err(e)) => Some(format!("{e:#}")),
-            Ok(Ok(out)) if !out.status.success() => {
-                // stderr first: mise says what went wrong there, and its stdout is
-                // progress noise. Both, because a tool that fails quietly on one of
-                // them would otherwise report nothing at all.
-                let mut text = String::from_utf8_lossy(&out.stderr).into_owned();
-                if text.trim().is_empty() {
-                    text = String::from_utf8_lossy(&out.stdout).into_owned();
-                }
-                Some(explain(privileged, &plan.shown, &tail(&text, 12)))
-            }
-            Ok(Ok(_)) => None,
-        };
+        let run = plan.clone();
+        let failure = tokio::task::spawn_blocking(move || execute(&main, &run))
+            .await
+            .unwrap_or_else(|e| Some(format!("the upgrade task panicked: {e}")));
 
         // Asked either way, and before the bar is updated: the check is what decides
         // whether the nudge stays, so a failure that actually installed something is
@@ -669,20 +634,13 @@ fn run_upgrade(
         let failure = match (subject, &failure) {
             (Subject::App, None) => {
                 let main = app.cfg.main_checkout.clone();
-                let (have, pinned) = tokio::task::spawn_blocking(move || {
-                    // The one environment read, at the edge.
-                    let probe = if install == Install::Checkout {
-                        pinned_app(&main)
-                    } else {
-                        std::env::current_exe().ok()
-                    };
-                    let have = probe.as_deref().and_then(installed_version);
-                    (have, probe.filter(|_| install == Install::Checkout))
-                })
-                .await
-                .unwrap_or((None, None));
+                let (shown, want) = (plan.shown.clone(), to.clone());
+                let (failure, pinned) =
+                    tokio::task::spawn_blocking(move || landed(&main, &shown, &want, install))
+                        .await
+                        .unwrap_or_else(|_| (upgrade_landed(&plan.shown, &to, None), None));
                 restart_into = pinned.map(|p| p.to_string_lossy().into_owned());
-                upgrade_landed(&plan.shown, &to, have)
+                failure
             }
             _ => failure,
         };
@@ -706,6 +664,69 @@ fn run_upgrade(
         }
         app.notify().await;
     });
+}
+
+/// Run an upgrade's plan, bounded, and say what went wrong if anything did.
+///
+/// Blocking. `None` is a clean exit, which for the app is not yet success: see
+/// [`landed`]. Shared by the bar's run and the launch offer, so both report a
+/// failure in the same words.
+fn execute(main: &Path, plan: &Plan) -> Option<String> {
+    let privileged = plan.argv.first().is_some_and(|a| a == PKEXEC);
+    /* **mise caches a tool's version list for an hour**, so a list fetched
+    just before a release still ends at the old version and `mise upgrade`
+    exits 0 having installed nothing. The release on offer is already known to
+    exist, so the upgrade fetches the list fresh. Only mise reads the variable. */
+    let envs = [(
+        "MISE_FETCH_REMOTE_VERSIONS_CACHE".to_string(),
+        "0".to_string(),
+    )];
+    match crate::proc::run_bounded_with_input(
+        main,
+        UPGRADE_TIMEOUT_SECS,
+        &plan.argv,
+        "agent upgrade",
+        None,
+        &envs,
+        None,
+    ) {
+        Err(e) => Some(format!("{e:#}")),
+        Ok(out) if !out.status.success() => {
+            // stderr first: mise says what went wrong there, and its stdout is
+            // progress noise. Both, because a tool that fails quietly on one of
+            // them would otherwise report nothing at all.
+            let mut text = String::from_utf8_lossy(&out.stderr).into_owned();
+            if text.trim().is_empty() {
+                text = String::from_utf8_lossy(&out.stdout).into_owned();
+            }
+            Some(explain(privileged, &plan.shown, &tail(&text, 12)))
+        }
+        Ok(_) => None,
+    }
+}
+
+/// Did an app upgrade that exited cleanly install `want`, and what should a
+/// restart start?
+///
+/// Blocking, because answering it runs the installed binary. The second half is
+/// only ever set for a build in a checkout, which restarts into the app its mise
+/// pins rather than into itself.
+fn landed(
+    main: &Path,
+    shown: &str,
+    want: &str,
+    install: Install,
+) -> (Option<String>, Option<std::path::PathBuf>) {
+    let probe = if install == Install::Checkout {
+        pinned_app(main)
+    } else {
+        std::env::current_exe().ok()
+    };
+    let have = probe.as_deref().and_then(installed_version);
+    (
+        upgrade_landed(shown, want, have),
+        probe.filter(|_| install == Install::Checkout),
+    )
 }
 
 /// The program that asks for the password, named once because three places test
@@ -732,6 +753,11 @@ fn explain(privileged: bool, shown: &str, tail: &str) -> String {
             "no password prompt could be shown, so nothing was installed — \
              run `{shown}` in a terminal\n{tail}"
         );
+    }
+    // A failure that printed nothing must still say something: an empty tail on
+    // a finished run is what the bar draws as success.
+    if tail.trim().is_empty() {
+        return format!("`{shown}` failed and printed nothing");
     }
     tail.to_string()
 }
@@ -1177,31 +1203,16 @@ pub struct Checked {
 /// one function, so a check you asked for and the one that runs on its own
 /// cannot disagree about what "newer" means.
 pub async fn check_release(app: &Arc<AppState>) -> Result<Checked> {
-    // The repo the binary is released from, not the monorepo it hosts.
-    const RELEASE_REPO: (&str, &str) = ("kbarendrecht", "orchestrator");
     let current = env!("CARGO_PKG_VERSION");
-    // Rides the same token ladder the PR poller uses. The repo is public,
-    // so an unauthenticated read would usually work — but GitHub rate-limits
-    // those by IP at 60/hour, shared with everything else on the machine,
-    // and a token lifts it to 5000. Resolved per poll, off-thread, so a
-    // rotated token is picked up and a slow `gh auth token` never blocks
-    // the runtime. A missing token is not an error: the nudge just waits.
+    // Off-thread, so a slow `gh auth token` never blocks the runtime.
     let tf = app.cfg.github_token_file.clone();
-    let found = tokio::task::spawn_blocking(move || {
-        let token = crate::forge::resolve_token(tf.as_deref())
-            .ok()
-            .map(|t| t.value);
-        crate::forge::latest_release(RELEASE_REPO.0, RELEASE_REPO.1, token.as_deref())
-    })
-    .await
-    .map_err(|e| anyhow::anyhow!("the release check panicked: {e}"))?;
+    let found = tokio::task::spawn_blocking(move || latest_release(tf.as_deref()))
+        .await
+        .map_err(|e| anyhow::anyhow!("the release check panicked: {e}"))?;
     let Some((tag, url)) = found else {
         anyhow::bail!("could not read the latest release from GitHub");
     };
-    let newer = match (parse_semver(&tag), parse_semver(current)) {
-        (Some(latest), Some(running)) => latest > running,
-        _ => false,
-    };
+    let newer = newer_than_running(&tag);
     // Only when there is something to offer, and off-thread because it
     // shells mise. `None` is the ordinary answer for every install mise
     // did not make, and the install kind below is what decides what to
@@ -1250,6 +1261,143 @@ pub async fn check_release(app: &Arc<AppState>) -> Result<Checked> {
         newer,
         offer,
     })
+}
+
+/// The newest release's tag and page. Blocking.
+///
+/// Rides the same token ladder the PR poller uses. The repo is public, so an
+/// unauthenticated read would usually work — but GitHub rate-limits those by IP
+/// at 60/hour, shared with everything else on the machine, and a token lifts it
+/// to 5000. Resolved per call, so a rotated token is picked up. A missing token
+/// is not an error.
+fn latest_release(token_file: Option<&Path>) -> Option<(String, String)> {
+    // The repo the binary is released from, not the monorepo it hosts.
+    const RELEASE_REPO: (&str, &str) = ("kbarendrecht", "orchestrator");
+    let token = crate::forge::resolve_token(token_file)
+        .ok()
+        .map(|t| t.value);
+    crate::forge::latest_release(RELEASE_REPO.0, RELEASE_REPO.1, token.as_deref())
+}
+
+/// Is `tag` a newer release than the build that is running?
+fn newer_than_running(tag: &str) -> bool {
+    match (parse_semver(tag), parse_semver(env!("CARGO_PKG_VERSION"))) {
+        (Some(latest), Some(running)) => latest > running,
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Offering the release at launch
+// ---------------------------------------------------------------------------
+//
+// The hourly bar offers an upgrade whenever it notices one, which is usually in
+// the middle of work: the restart it needs takes every session down and resumes
+// it. At launch nothing has resumed yet, so the host asks there, before it
+// starts a single checkout, and an upgrade then costs one restart of an app
+// that was starting anyway.
+
+/// A newer release this install can upgrade itself to, found at launch.
+#[derive(Debug, Clone)]
+pub struct LaunchOffer {
+    /// The running build's version.
+    pub current: String,
+    /// The release on offer, without its `v`.
+    pub latest: String,
+    /// What the upgrade runs, as a person would type it.
+    pub command: String,
+    plan: Plan,
+    /// Where the upgrade runs, which decides the mise config it resolves.
+    cwd: std::path::PathBuf,
+    install: Install,
+}
+
+/// Is there a release to offer at launch? Blocking.
+///
+/// `None` for every answer that is not a button: up to date, GitHub out of
+/// reach, or an install with nothing to run (a download, an AppImage, apt with
+/// no pkexec). Those keep the bar, which says what to do by hand. A build in a
+/// checkout is left out too: it is somebody working on this app, and a prompt
+/// on every launch of a dev build is the bar nagging at the wrong moment.
+///
+/// `cwd` is any checkout the host is about to open, else the home directory:
+/// mise reads the config there to name the app's tool.
+pub fn launch_offer(cwd: &Path) -> Option<LaunchOffer> {
+    if let Some(command) = std::env::var(FORCE_LAUNCH_OFFER)
+        .ok()
+        .filter(|c| !c.trim().is_empty())
+    {
+        return Some(forced_launch_offer(cwd, &command));
+    }
+    let (tag, _) = latest_release(None)?;
+    if !newer_than_running(&tag) {
+        return None;
+    }
+    let install = Install::of_running();
+    if install == Install::Checkout {
+        return None;
+    }
+    let tool = app_providing_tool(cwd, install);
+    if !matches!(
+        offer_for(install, tool.as_deref(), on_path(PKEXEC)),
+        Offer::Button { .. }
+    ) {
+        return None;
+    }
+    let plan = plan(install, tool.as_deref())?;
+    Some(LaunchOffer {
+        current: env!("CARGO_PKG_VERSION").to_string(),
+        latest: tag.trim_start_matches('v').to_string(),
+        command: plan.shown.clone(),
+        plan,
+        cwd: cwd.to_path_buf(),
+        install,
+    })
+}
+
+/// Forces a launch offer whose upgrade is this shell command, so a test instance
+/// can drive the whole offer without a release or an installer.
+///
+/// `true` takes the Update path through to the restart, `false` the failure and
+/// its Retry. The offer is for the running version and through
+/// [`Install::Tarball`], so the check after the install reads the running
+/// binary's own version and passes whenever the command does. Read on any build,
+/// a debug one included, because a test instance is usually that.
+pub const FORCE_LAUNCH_OFFER: &str = "ORCHD_TEST_LAUNCH_OFFER";
+
+fn forced_launch_offer(cwd: &Path, command: &str) -> LaunchOffer {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    LaunchOffer {
+        latest: current.clone(),
+        current,
+        command: command.to_string(),
+        plan: Plan {
+            argv: vec!["sh".into(), "-c".into(), command.to_string()],
+            shown: command.to_string(),
+        },
+        cwd: cwd.to_path_buf(),
+        install: Install::Tarball,
+    }
+}
+
+/// Install what [`launch_offer`] found, and check that it landed. Blocking.
+///
+/// `Err` is the sentence to show. `Ok` means a restart now starts `latest`.
+pub fn install_launch_offer(offer: &LaunchOffer) -> std::result::Result<(), String> {
+    if let Some(failure) = execute(&offer.cwd, &offer.plan) {
+        tracing::warn!("`{}` failed at launch: {failure}", offer.plan.shown);
+        return Err(failure);
+    }
+    match landed(&offer.cwd, &offer.plan.shown, &offer.latest, offer.install).0 {
+        Some(failure) => {
+            tracing::warn!("`{}` at launch: {failure}", offer.plan.shown);
+            Err(failure)
+        }
+        None => {
+            tracing::info!("ran `{}` at launch", offer.plan.shown);
+            Ok(())
+        }
+    }
 }
 
 /// `v1.2.3` / `1.2.3` / `1.2.3-rc1` → `(1, 2, 3)`. Prerelease and build metadata
@@ -1710,6 +1858,11 @@ mod tests {
         assert_eq!(explain(true, "x", other), other);
         // And nothing is explained for a run that never asked for a password.
         assert_eq!(explain(false, "x", raw), raw);
+        // A failure that printed nothing is still a failure, never an empty tail.
+        assert_eq!(
+            explain(false, "false", "\n"),
+            "`false` failed and printed nothing"
+        );
     }
 
     /// What the bar shows when an upgrade fails is the *end* of the output, and

@@ -276,6 +276,8 @@ pub struct Host {
     /// when the checkout opens or its label changes. Held here so naming the set
     /// and serving the image never touch the disk to find it.
     images: Mutex<HashMap<String, Image>>,
+    /// The update offered at launch, while the page is asking (`launch_update`).
+    launch_update: Mutex<Option<crate::launch_update::Pending>>,
 }
 
 /// Lock, and survive a poisoning.
@@ -322,6 +324,7 @@ impl Host {
             pending_project: Mutex::new(None),
             labels: Mutex::new(read_host_file().map(|f| f.labels).unwrap_or_default()),
             images: Mutex::new(HashMap::new()),
+            launch_update: Mutex::new(None),
         })
     }
 
@@ -365,6 +368,21 @@ impl Host {
     /// Give the host its native window. Called once, by whichever process has one.
     pub fn attach_window(&self, control: Arc<dyn WindowControl>) {
         *locked(&self.window) = Some(control);
+    }
+
+    /// Put an update on offer for the launch page, and hand back where the answer
+    /// arrives. The launch blocks on it, before any checkout starts.
+    pub fn offer_launch_update(
+        &self,
+        offer: orchd::update::LaunchOffer,
+    ) -> std::sync::mpsc::Receiver<crate::launch_update::Answer> {
+        let (answer, answered) = std::sync::mpsc::channel();
+        *locked(&self.launch_update) = Some(crate::launch_update::Pending {
+            offer,
+            answer,
+            installing: false,
+        });
+        answered
     }
 
     /// Add or replace a checkout's entry, keyed on the path.
@@ -1872,6 +1890,23 @@ impl Drop for Serving {
 /// store with it, which is the bug.
 pub const PORT: u16 = 7788;
 
+/// Overrides [`PORT`] for a test instance of the app, run next to the real one
+/// with its own `ORCHD_CONFIG_DIR`. `0` takes a free port, which the log names.
+///
+/// Only the port, never the lock: a test instance still refuses a checkout that
+/// another daemon serves, which is what keeps two agents out of one worktree.
+/// Its `localStorage` starts empty on every run, which is the cost [`PORT`]
+/// names and nothing a test needs.
+pub const PORT_VAR: &str = "ORCHD_HOST_PORT";
+
+/// The port the app serves on: [`PORT`], unless [`PORT_VAR`] names another.
+pub fn port() -> u16 {
+    std::env::var(PORT_VAR)
+        .ok()
+        .and_then(|p| p.trim().parse().ok())
+        .unwrap_or(PORT)
+}
+
 /// Bind a loopback port and serve the page on it.
 ///
 /// `port` of 0 takes an ephemeral one, which is what a test wants and what a
@@ -1933,6 +1968,8 @@ pub fn router(host: Arc<Host>) -> Router {
         .route("/api/host/validate", post(validate))
         .route("/api/host/git-init", post(git_init))
         .route("/api/host/detect", post(detect))
+        .route("/launch-update", get(launch_update_page))
+        .route("/api/host/launch-update", post(answer_launch_update))
         .route("/api/window/restart-into", post(window_restart_into))
         .route("/api/window/resize/:edge", post(window_resize))
         .route("/api/window/:cmd", post(window_cmd))
@@ -2565,6 +2602,73 @@ async fn window_resize(State(host): State<Arc<Host>>, UrlPath(edge): UrlPath<Str
     match window::parse_resize_edge(&edge) {
         Some(parsed) => dispatch(&host, orchd::window::WindowCmd::StartResize(parsed)).await,
         None => refusal(&format!("no such resize edge: {edge}")),
+    }
+}
+
+/// The update offered at launch, or the board if nothing is on offer any more.
+async fn launch_update_page(State(host): State<Arc<Host>>) -> Response {
+    let html = locked(&host.launch_update).as_ref().map(|p| {
+        let o = &p.offer;
+        crate::launch_update::page(&host.token, &o.current, &o.latest, &o.command)
+    });
+    match html {
+        Some(html) => (
+            [(header::CACHE_CONTROL, "no-store, must-revalidate")],
+            Html(html),
+        )
+            .into_response(),
+        None => axum::response::Redirect::to("/").into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct LaunchAnswer {
+    install: bool,
+}
+
+/// The launch page's answer: install and restart, or carry on starting.
+///
+/// The install runs inside the request, so the page's button waits on the real
+/// outcome. A failure leaves the offer in place, for a retry or a "continue".
+async fn answer_launch_update(
+    State(host): State<Arc<Host>>,
+    Json(body): Json<LaunchAnswer>,
+) -> Response {
+    use crate::launch_update::Answer;
+    let send = |answer: Answer| match locked(&host.launch_update).take() {
+        Some(pending) => {
+            let _ = pending.answer.send(answer);
+            Json(json!({ "ok": true })).into_response()
+        }
+        None => refusal("nothing is on offer"),
+    };
+    if !body.install {
+        return send(Answer::Later);
+    }
+    let offer = {
+        let mut slot = locked(&host.launch_update);
+        match slot.as_mut() {
+            None => return refusal("nothing is on offer"),
+            Some(p) if p.installing => return refusal("the update is already installing"),
+            Some(p) => {
+                p.installing = true;
+                p.offer.clone()
+            }
+        }
+    };
+    let installed = orchd::proc::run_blocking("installing the release at launch", move || {
+        orchd::update::install_launch_offer(&offer)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("{e:#}")));
+    match installed {
+        Ok(()) => send(Answer::Restart),
+        Err(failure) => {
+            if let Some(p) = locked(&host.launch_update).as_mut() {
+                p.installing = false;
+            }
+            refusal(&failure)
+        }
     }
 }
 
