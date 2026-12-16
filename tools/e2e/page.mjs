@@ -1246,6 +1246,9 @@ try {
      already on screen. */
   await page.keyboard.press(chord('Shift+KeyK'))
   check(await palOpen(), 'MOD Shift K opens the palette')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press(chord('KeyK'))
+  check(await palOpen(), 'MOD K opens the palette')
   // Its right edge resizes it, centred, so a 60px drag is 120px wider; a
   // double-click puts the default back.
   {

@@ -1437,7 +1437,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
 const GLASS = ['M7 2.8a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 1 0 0-8.4', 'M10.2 10.2 13.5 13.5'];
 
 /** The search field over the rail: a press opens the palette on the checkout you
- *  are in, like `MOD Shift K`. A button drawn like a field; the typing happens in
+ *  are in, like `MOD K`. A button drawn like a field; the typing happens in
  *  the palette.
  *
  *  **One, above the scroller, for every open project**: there is one palette, so
@@ -1446,9 +1446,9 @@ const GLASS = ['M7 2.8a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 1 0 0-8.4', 'M10.2 10.2 13.
 function searchField() {
   const field = el('button', 'arcfield');
   field.type = 'button';
-  field.title = `Search conversations · ${MOD_LABEL} Shift K`;
+  field.title = `Search conversations · ${MOD_LABEL} K`;
   field.append(icon('arcglass', 1.5, ...GLASS),
-    el('span', 'arcq', 'search conversations'), keyChips('MOD Shift K'));
+    el('span', 'arcq', 'search conversations'), keyChips('MOD K'));
   /** @type {HTMLElement} */ (field.lastElementChild).classList.add('arcn');
   field.onclick = () => openSearch();
   return field;
@@ -1619,7 +1619,7 @@ export function openPalette(/** @type {import('./core.js').Target} */ c, /** @ty
   renderPalette();
 }
 
-/** Open the palette on the checkout you are in: `MOD Shift K`. */
+/** Open the palette on the checkout you are in: `MOD K`. */
 export function openSearch() {
   openPalette(activeCheckout(), 'all');
 }

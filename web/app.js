@@ -1976,9 +1976,10 @@ function keymap(/** @type {KeyboardEvent} */ e) {
     }
     return;
   }
-  /* MOD Shift K opens it on the checkout you are in. Shift, because plain Ctrl+K
-     deletes to the end of the line in the agent's input on Linux. */
-  if (appMod(e) && e.shiftKey && !e.altKey && e.code === 'KeyK') {
+  /* MOD K opens it on the checkout you are in, with or without Shift. Plain
+     Ctrl+K on Linux takes kill-to-end-of-line from the agent's input, and the
+     Shift spelling is still there for whoever wants that back. */
+  if (appMod(e) && !e.altKey && e.code === 'KeyK') {
     e.preventDefault();
     Rail.openSearch();
     return;
