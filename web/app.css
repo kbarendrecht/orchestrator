@@ -31,19 +31,19 @@
   font-weight:400;font-style:normal;font-display:swap}
 
 :root{
-  --bg:#09090C;
-  --surface:#101014;
-  --raised:#1C1C20;
+  --bg:#000000;
+  --surface:#0C0C0C;
+  --raised:#191919;
   /* One step below --raised, for a row under the cursor. Selected keeps --raised,
      so hovering a row no longer paints it the same fill as the one you are on. */
-  --hover:#17171B;
-  --line:#28282C;
-  --line-soft:#212125;
-  --text:#E8E8EC;
-  --dim:#B8B8BC;
+  --hover:#141414;
+  --line:#272727;
+  --line-soft:#1F1F1F;
+  --text:#FFFFFF;
+  --dim:#C8C8C8;
   --faint:#00000000;
-  --faint-solid:#9A9A9D;
-  --ghost:#818184;
+  --faint-solid:#A6A6A6;
+  --ghost:#898989;
 
   /* Keyboard focus, kept deliberately off the state palette: one neutral
      near-white signal — a ring on controls, a border on text inputs — so amber
@@ -108,11 +108,11 @@
   --t-meta:calc(9.95px * var(--fs));
   --t-label:calc(9.5px * var(--fs));
 
-  /* **Kept in step with `COLS` in `app.js`**, which is the default a drag resets
-     to and the floor a stored width is read against. Two copies of one number,
-     and a fresh install takes this one while a reset takes that one. */
-  --rail:360px;
-  --files:360px;
+  /* **Kept in step with `COLS` in `app.js`**, which works out the same line in JS.
+     Wider on a wider window: about 340px at 1440, 387/410 at 2560. A drag pins a
+     width on `documentElement` and a double-click hands it back to this. */
+  --rail:clamp(320px, calc(279.5px + 4.2vw), 440px);
+  --files:clamp(320px, calc(250px + 6.25vw), 470px);
   --sess-h:34px;
   --drawer:210px;
   /* The session under a diff or a file, open (#52); split.js stores a dragged one. */

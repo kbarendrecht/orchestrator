@@ -232,7 +232,7 @@ test('readme', async ({ page, narration }) => {
   /* Picked by value, with no cursor on the select: a click opens the native
      popup, which a screencast does not capture, and the first take spent its
      action timeouts here and recorded 21 s of a dialog that never changed. */
-  for (const v of ['paper', 'contrast', 'orchd']) {
+  for (const v of ['paper', 'orchd']) {
     await page.locator('#thpreset').selectOption(v);
     await beat(1700);
   }

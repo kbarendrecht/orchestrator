@@ -59,7 +59,7 @@ export const FONTS = {
 const THEME_DEF = {
   ...Palette.DEFAULT,
   ui: 'geist',
-  mono: 'plex',
+  mono: 'jetbrains',
   code: 'jetbrains',
   /** Terminal font size before the interface scale multiplies it — `term.js`'s old
    *  constant. */
@@ -107,7 +107,6 @@ const THEME_DEF = {
 export const PRESETS = {
   orchd: { label: 'orchd', ...Palette.DEFAULT, opacity: 1 },
   paper: { label: 'Paper', bg: '#F4F2ED', panel: '#EAE7E0', text: '#26231E', opacity: 1 },
-  contrast: { label: 'High contrast', bg: '#000000', panel: '#0C0C0C', text: '#FFFFFF', opacity: 1 },
 };
 
 /** Which preset the board is on, or `null` for a hand-tuned set.
@@ -347,7 +346,7 @@ function applyTheme() {
      the terminal font, so picking a face for the pty restyled the whole board. The
      terminal reads its role through `fontStack('mono')` in `term.js` and nothing
      else does; the board keeps the bundled face it was designed around. */
-  root.style.setProperty('--mono', FONTS[/** @type {keyof typeof FONTS} */ (THEME_DEF.mono)].stack);
+  root.style.setProperty('--mono', FONTS.plex.stack);
   root.style.setProperty('--code', fontStack('code'));
   /* **What the box around a terminal is painted.** xterm paints its own ground and
      nothing else, so the 8px inset `.termhost` holds would stay the *board's*

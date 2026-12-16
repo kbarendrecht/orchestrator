@@ -2955,12 +2955,21 @@ function setupChrome() {
  * write and nothing re-renders. Widths are a preference of this browser, not
  * state the daemon owns, so they live in localStorage — same reasoning as the
  * rail's collapsed sections. */
+/** @typedef {{ prop: string, key: string, def: () => number, min: number }} Col */
+
+/** An undragged column's width: a share of the window plus a base, clamped, so a
+ *  1440px laptop gets about 340px and a 2560px screen 387/410 without the centre
+ *  paying for it on the small one. `:root`'s `clamp()` in `app.css` is the same
+ *  line and the two have to agree: that one paints first and follows a resize on
+ *  its own, this one is what a stored width is clamped against. */
+const fluid = (/** @type {number} */ base, /** @type {number} */ vw,
+  /** @type {number} */ floor, /** @type {number} */ ceil) =>
+  () => Math.round(Math.min(ceil, Math.max(floor, base + (vw * window.innerWidth) / 100)));
+
+/** @type {{ rail: Col, files: Col }} */
 const COLS = {
-  // `def` is `:root`'s value in `app.css`, and the two have to agree: this one is
-  // what a reset restores, that one is what a fresh install paints before any of
-  // this runs.
-  rail: { prop: '--rail', key: 'orch.railWidth', def: 360, min: 210 },
-  files: { prop: '--files', key: 'orch.filesWidth', def: 360, min: 230 },
+  rail: { prop: '--rail', key: 'orch.railWidth', def: fluid(279.5, 4.2, 320, 440), min: 210 },
+  files: { prop: '--files', key: 'orch.filesWidth', def: fluid(250, 6.25, 320, 470), min: 230 },
 };
 /* The centre pane holds a terminal; squeezing it to nothing to admire a wide
  * rail is not a layout anybody wants to be one drag away from. */
@@ -2971,11 +2980,16 @@ const CENTRE_MIN = 420;
 const DRAWER = { prop: '--drawer', key: 'orch.drawerHeight', def: 210, min: 96 };
 const TERM_MIN = 150;
 
-const colWidth = (/** @type {{ prop: string, key: string, def: number, min: number }} */ col) =>
-  parseInt(getComputedStyle(document.documentElement).getPropertyValue(col.prop), 10) || col.def;
+/* A fluid default computes to its `clamp()` text, which parses as nothing, so the
+   fallback is the same line worked out in JS. */
+const colWidth = (/** @type {Col} */ col) =>
+  parseInt(getComputedStyle(document.documentElement).getPropertyValue(col.prop), 10) || col.def();
+
+/** Whether a column holds a width somebody dragged, rather than following the window. */
+const colPinned = (/** @type {Col} */ col) => document.documentElement.style.getPropertyValue(col.prop) !== '';
 
 /** Set a column, clamped so the centre always survives and so does the other one. */
-function setCol(/** @type {{ prop: string, key: string, def: number, min: number }} */ col, /** @type {number} */ px) {
+function setCol(/** @type {Col} */ col, /** @type {number} */ px) {
   const other = col === COLS.rail ? COLS.files : COLS.rail;
   const room = window.innerWidth - CENTRE_MIN - colWidth(other);
   const width = Math.round(Math.max(col.min, Math.min(px, Math.max(col.min, room))));
@@ -2997,7 +3011,7 @@ function setDrawer(/** @type {number} */ px) {
 }
 
 /** xterm sizes itself to its host, and a column drag is not a window resize. */
-function dragColumn(/** @type {HTMLElement} */ handle, /** @type {{ prop: string, key: string, def: number, min: number }} */ col, /** @type {boolean} */ fromLeft) {
+function dragColumn(/** @type {HTMLElement} */ handle, /** @type {Col} */ col, /** @type {boolean} */ fromLeft) {
   handle.addEventListener('mousedown', (ev) => {
     const e = /** @type {MouseEvent} */ (ev);
     if (e.button !== 0) return;
@@ -3023,8 +3037,9 @@ function dragColumn(/** @type {HTMLElement} */ handle, /** @type {{ prop: string
     window.addEventListener('mouseup', done, { once: true });
   });
 
+  // Back to following the window, not to whatever width it would have now.
   handle.addEventListener('dblclick', () => {
-    setCol(col, col.def);
+    document.documentElement.style.removeProperty(col.prop);
     try {
       localStorage.removeItem(col.key);
     } catch (err) { /* nothing to forget */ }
@@ -3158,9 +3173,10 @@ function setupColumns() {
   dragDrawer($('splitd'));
   dragFoot($('splitpr'), $('prpane'), 'orch.prPaneHeight');
   dragFoot($('splitrv'), $('rvblock'), 'orch.reviewPaneHeight');
-  // A window that got smaller can leave a stored size with no room for it.
+  // A window that got smaller can leave a stored size with no room for it. An
+  // undragged column is left alone: pinning it here would stop it following the window.
   window.addEventListener('resize', () => {
-    for (const col of Object.values(COLS)) setCol(col, colWidth(col));
+    for (const col of Object.values(COLS)) if (colPinned(col)) setCol(col, colWidth(col));
     setDrawer(drawerHeight());
   });
 }
