@@ -29,8 +29,9 @@ pub enum PrPlace {
     /// The PR's head is another repository's branch of that name, or a local
     /// namesake that tracks another remote, with the sentence that says so.
     Foreign(String),
-    /// A worktree holds the branch, by the daemon's record. `path` may be gone:
-    /// a torn-down tree keeps its name and place, and is cut again where it stood.
+    /// A worktree holds the branch, by the daemon's record. `path` may be gone,
+    /// when the directory went missing outside the daemon: the tree is cut again
+    /// where it stood. One the daemon tore down is not here at all.
     Worktree { ws: String, path: PathBuf },
     /// The main checkout has the branch checked out, by git.
     Main,
@@ -69,11 +70,12 @@ pub async fn locate_pr(app: &Arc<AppState>, pr: u64, head_ref: &str) -> Result<L
 
 /// The worktree the record says holds `head_ref`, with its path.
 ///
-/// **The record, not the directory.** A torn-down tree keeps its name and path
-/// here, and a PR flow cuts it again where it stood rather than a second one
-/// somewhere else: transcripts are keyed by working directory, so a conversation
-/// resumed later looks for its own path, and two trees on one branch is a choice
-/// nothing should have to make. Only ever a worktree: main is git's to answer.
+/// **The record, not the directory.** A tree whose directory went missing outside
+/// the daemon keeps its record, and a PR flow cuts it again where it stood rather
+/// than a second one somewhere else: transcripts are keyed by working directory, so
+/// a conversation resumed later looks for its own path. A tree the daemon tore down
+/// has no record left (`worktree::teardown` removes it), so the flow finds nothing
+/// here and cuts `pr-<n>`. Only ever a worktree: main is git's to answer.
 async fn recorded_tree(app: &Arc<AppState>, head_ref: &str) -> Option<(String, PathBuf)> {
     let ws = app.worktree_holding(head_ref).await?;
     let path = app.workspace_path(&ws).await?;
