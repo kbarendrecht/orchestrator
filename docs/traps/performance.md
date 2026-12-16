@@ -78,6 +78,12 @@ design), `outside_grants` (a restart asks again rather than assuming), and
 `state`/`pty`/`pid` (a new process). Before adding a field to `SessionRecord`,
 decide which side of that line it is on.
 
+**The compiler asks that question now.** `SessionRecord::of` and `Carried::from`
+both destructure `Session` with every field named, the ones they leave behind as
+`field: _` under a comment saying why. A new field on `Session` fails to build
+in both until somebody places it, so the choice is made at the line rather than
+found after a restart. Do not add `..` to either pattern: that is the whole check.
+
 ## Every spawner records the session's branch, and the swap depends on it.
 `Session::branch` is what `api::to_carry` matches on to decide which
 conversation travels when a branch moves, so a record with `branch: None` is a

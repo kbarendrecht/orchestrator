@@ -538,54 +538,105 @@ impl Carried {
         let Some(prev) = prev else {
             return Self::default();
         };
+        /* Every field named, so a new one does not compile until somebody says
+        whether a resume carries it. */
+        let Session {
+            name,
+            transcript_path,
+            created_at,
+            branch,
+            interrupted,
+            left_kinds,
+            comes_back_as,
+            had_a_turn,
+            forked_from,
+            pr,
+            branches,
+            prs,
+            prs_unlinked,
+            spawned_by,
+            spawn_cut_worktree,
+            launch,
+            arrival_notice,
+            told_overlaps,
+            told_upstream,
+            inbox,
+            agent,
+            agent_session_id,
+            // Not carried: the old process's, or set afresh by the spawn.
+            id: _,
+            workspace: _,
+            state: _,
+            pass: _,
+            pty: _,
+            pid: _,
+            cwd: _,
+            title: _,
+            archived_transcript: _,
+            transcript_archived: _,
+            recovery: _,
+            state_since: _,
+            dirty_paths: _,
+            background: _,
+            boundary_violations: _,
+            last_reconcile: _,
+            ask_token: _,
+            interaction: _,
+            outside_grants: _,
+            outside_ask: _,
+            waits_on_tool: _,
+            last_tool: _,
+            prompted_pass: _,
+            edit_warned: _,
+            restacked: _,
+            push_notes: _,
+            push_held: _,
+            push_said: _,
+            told: _,
+            pending_prompt: _,
+            restart_queued: _,
+            asleep: _,
+            killed: _,
+            background_shell: _,
+            agent_exe: _,
+            agent_stale: _,
+        } = prev;
         Carried {
-            interrupted: !fork && prev.interrupted,
-            left_kinds: if fork {
-                Vec::new()
-            } else {
-                prev.left_kinds.clone()
-            },
-            turn: if fork {
-                None
-            } else {
-                prev.comes_back_as.clone()
-            },
-            had_a_turn: prev.had_a_turn,
-            branch: prev.branch.clone(),
-            notice: prev.arrival_notice.clone(),
-            name: if fork { None } else { prev.name.clone() },
-            spawned_by: prev.spawned_by,
-            spawn_cut_worktree: prev.spawn_cut_worktree,
-            launch: prev.launch.clone(),
+            interrupted: !fork && *interrupted,
+            left_kinds: if fork { Vec::new() } else { left_kinds.clone() },
+            turn: if fork { None } else { comes_back_as.clone() },
+            had_a_turn: *had_a_turn,
+            branch: branch.clone(),
+            notice: arrival_notice.clone(),
+            name: if fork { None } else { name.clone() },
+            spawned_by: *spawned_by,
+            spawn_cut_worktree: *spawn_cut_worktree,
+            launch: launch.clone(),
             // A *new* fork is not itself forked from anything the parent records —
             // `spawn_session` sets that from the `Source`. This carries the fact
             // for a resume of a session that was already a fork.
-            forked_from: if fork { None } else { prev.forked_from },
+            forked_from: if fork { None } else { *forked_from },
             /* **The PRs go wherever the branch goes, a fork included.** A fork
             carries `branch` (above), so the poll credits it every PR on that
             branch: a fork that started with none got the parent's back, unlinks
             and all, and the PR row named the fork as the newest. The relocate
             fallback is a fork that is meant to be the same conversation, which is
             where that showed. `branches` stays the parent's history alone. */
-            pr: prev.pr,
-            branches: if fork {
-                Vec::new()
-            } else {
-                prev.branches.clone()
-            },
-            prs: prev.prs.clone(),
-            prs_unlinked: prev.prs_unlinked.clone(),
-            told_overlaps: prev.told_overlaps.clone(),
-            told_upstream: prev.told_upstream.clone(),
+            pr: *pr,
+            branches: if fork { Vec::new() } else { branches.clone() },
+            prs: prs.clone(),
+            prs_unlinked: prs_unlinked.clone(),
+            told_overlaps: told_overlaps.clone(),
+            told_upstream: told_upstream.clone(),
             // Resume only. A fork is a new conversation and started when it was
             // forked, so the files you rewrote before it existed are news to it.
-            created_at: (!fork).then_some(prev.created_at),
-            agent: prev.agent,
-            agent_session_id: prev.agent_session_id.clone(),
-            transcript: (prev.agent.names_its_own_session() && !fork)
-                .then(|| prev.transcript_path.clone())
+            created_at: (!fork).then_some(*created_at),
+            agent: *agent,
+            agent_session_id: agent_session_id.clone(),
+            transcript: (agent.names_its_own_session() && !fork)
+                .then(|| transcript_path.clone())
                 .flatten(),
-            inbox: if fork { Vec::new() } else { prev.inbox.clone() },
+            inbox: if fork { Vec::new() } else { inbox.clone() },
         }
     }
 
