@@ -3,7 +3,8 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, badgeKey, badgesShown, call, caret, checkoutBadge, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, emptyState, GLYPH, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, call, caret, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, emptyState, GLYPH, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
+import { badgeKey, badgesShown, checkoutBadge } from './badges.js';
 
 /** Above this many, the press asks first.
  *

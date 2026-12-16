@@ -2,7 +2,8 @@
 // over a websocket. The DOM renderer is deliberate under WebKitGTK, and only
 // there — see the renderer comment below, and CLAUDE.md.
 
-import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyText, el, mark, note, openMenu, reason, reportBoot, selected, snapshotOf, terms, termKey, toast, typingElsewhere, uiScale, wheelScale } from './core.js';
+import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyText, el, mark, note, openMenu, reason, reportBoot, selected, snapshotOf, terms, termKey, toast, typingElsewhere } from './core.js';
+import { uiScale, wheelScale } from './zoom.js';
 import { fontStack, theme } from './theme.js';
 import { termColours } from './palette.js';
 import { branchy, continues, linksIn } from './pathlink.js';

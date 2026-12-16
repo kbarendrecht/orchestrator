@@ -754,7 +754,7 @@ try {
      white reads on it, whatever hue a path or a pick gives. 4.5 is WCAG's bar for
      small text. */
   const unreadable = await page.evaluate(async () => {
-    const { gradientStops } = await import('/js/core.js')
+    const { gradientStops } = await import('/js/badges.js')
     const contrast = (/** @type {{ h: number, s: number, l: number }} */ { h, s, l }) => {
       const a = (s / 100) * Math.min(l / 100, 1 - l / 100)
       const f = (/** @type {number} */ n) => {

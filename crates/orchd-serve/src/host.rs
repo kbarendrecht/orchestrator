@@ -49,7 +49,7 @@ use orchd::window::WindowControl;
 const HEALTHY_UPTIME: Duration = Duration::from_secs(60);
 
 /// How many band colours the page has (`--co-1` to `--co-8` in `app.css`, and
-/// `BAND_NAMES` in `core.js`): a picked band above it would draw no colour at all.
+/// `BAND_NAMES` in `badges.js`): a picked band above it would draw no colour at all.
 const BANDS: u8 = 8;
 
 /// One open checkout, as the page needs to see it.
@@ -2074,6 +2074,8 @@ async fn module(UrlPath(file): UrlPath<String>) -> Response {
     }
     let body = match file.as_str() {
         "core.js" => include_str!("../../../web/js/core.js"),
+        "badges.js" => include_str!("../../../web/js/badges.js"),
+        "zoom.js" => include_str!("../../../web/js/zoom.js"),
         "palette.js" => include_str!("../../../web/js/palette.js"),
         "term.js" => include_str!("../../../web/js/term.js"),
         "pathlink.js" => include_str!("../../../web/js/pathlink.js"),
@@ -2737,13 +2739,13 @@ mod tests {
     use super::*;
 
     /// The band palette is written three times, and all three must agree: the
-    /// colours in `app.css`, the names `core.js` gives them, and [`BANDS`], the
+    /// colours in `app.css`, the names `badges.js` gives them, and [`BANDS`], the
     /// most a picked band may be. A colour added to one and not the others is a
     /// badge with no colour, or a colour nobody can pick.
     #[test]
     fn the_band_palette_is_the_same_size_everywhere() {
         const CSS: &str = include_str!("../../../web/app.css");
-        const CORE: &str = include_str!("../../../web/js/core.js");
+        const BADGES: &str = include_str!("../../../web/js/badges.js");
         for n in 1..=BANDS {
             assert!(
                 CSS.contains(&format!("--co-{n}:")),
@@ -2754,12 +2756,16 @@ mod tests {
             !CSS.contains(&format!("--co-{}:", BANDS + 1)),
             "app.css has a band past BANDS"
         );
-        let names = CORE
+        let names = BADGES
             .split_once("export const BAND_NAMES = [")
             .and_then(|(_, rest)| rest.split_once(']'))
             .map(|(list, _)| list.split(',').count())
-            .expect("core.js names its bands");
-        assert_eq!(names, usize::from(BANDS), "core.js names a different count");
+            .expect("badges.js names its bands");
+        assert_eq!(
+            names,
+            usize::from(BANDS),
+            "badges.js names a different count"
+        );
     }
 
     /// The board's landing starts from the splash's last frame, so it draws the very

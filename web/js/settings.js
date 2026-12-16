@@ -1,7 +1,9 @@
 // The settings panel. The zoom control it offers lives in core, because the
 // terminals read the scale too.
 
-import { AGENT_LABEL, badgesAlways, badgesShown, setBadgesAlways, railCompact, setRailCompact, BAND_NAMES, CHECKOUTS, activeCheckout, checkoutBadge, ownerAvatar, callOn, getOn, snapshotOf, ctl, $, WHEEL, ZOOM, borrowFocus, callHost, getHost, caret, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, loadWheel, saveWheel, saveZoom, setWheel, setZoom, snap, uiScale, wheelSpeed } from './core.js';
+import { AGENT_LABEL, railCompact, setRailCompact, CHECKOUTS, activeCheckout, callOn, getOn, snapshotOf, ctl, $, borrowFocus, callHost, getHost, caret, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, snap } from './core.js';
+import { badgesAlways, badgesShown, setBadgesAlways, BAND_NAMES, checkoutBadge, ownerAvatar } from './badges.js';
+import { WHEEL, ZOOM, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, loadWheel, saveWheel, saveZoom, setWheel, setZoom, uiScale, wheelSpeed } from './zoom.js';
 import { currentPreset, detectedFonts, FONTS, fontStack, onThemeChange, PRESETS, resetTheme, SEE_THROUGH, setTheme, SIZE_MAX, SIZE_MIN, theme, validFontName } from './theme.js';
 /* The arithmetic, for reading a typed hex back. A leaf with no imports of its own,
    so the module graph stays the DAG `dependency-cruiser` insists on — and the same
