@@ -1535,7 +1535,7 @@ try {
   await copy?.click()
   const copies = await page.$$eval('#ctxmenu .ctxmenu-sub:not([hidden]) .ctxmenu-item',
     (bs) => bs.map((b) => b.textContent?.trim()))
-  check(JSON.stringify(copies) === '["id","branch"]', `the copy level holds id and branch (${JSON.stringify(copies)})`)
+  check(JSON.stringify(copies) === '["name","branch"]', `the copy level holds name and branch (${JSON.stringify(copies)})`)
   const branch = await page.$('#ctxmenu .ctxmenu-sub:not([hidden]) .ctxmenu-item:nth-child(2)')
   check(await branch?.isVisible() === true, 'and it is on screen')
   check(await branch?.isEnabled() === true, 'and a worktree session has a branch to copy')
