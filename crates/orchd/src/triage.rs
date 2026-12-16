@@ -394,6 +394,9 @@ pub async fn spawn_command_session(
     head_ref: &str,
     command: &str,
 ) -> Result<SessionId> {
+    // Held to the end, like `fix_pr::start`'s: two presses must not both get past
+    // the hand-off and the gate before either session is recorded.
+    let _claim = app.claim_pr(pr)?;
     // First, before a session is asked or a tree is cut: the pass amends and
     // force-pushes, so a branch you may not push to is refused by name here rather
     // than by the agent half-way through.
@@ -486,6 +489,9 @@ async fn start_with_prompt(
 /// so a review never shares a tree with a run rewriting it. A live session there
 /// is the answer to a second press: the review already running.
 pub async fn spawn_review_session(app: &Arc<AppState>, pr: u64) -> Result<SessionId> {
+    // A second press before the first session is recorded would cut or move the
+    // same `review-<n>` twice. See `AppState::claim_pr`.
+    let _claim = app.claim_pr(pr)?;
     let name = format!("review-{pr}");
     crate::spawn::validate_worktree_name(&name)?;
     if let Some(id) = app.live_sessions_in(&name).await.first().copied() {
@@ -676,6 +682,28 @@ mod tests {
             .expect_err("not yours to push to");
         let err = format!("{err:#}");
         assert!(err.contains("acme/repo, which you cannot push to"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A press on a PR that another press is still starting is refused, whichever
+    /// verb either one is: they share one claim, so a handle cannot slip in beside a
+    /// fix (or a second handle) before the first is recorded.
+    #[tokio::test]
+    async fn a_press_on_a_pr_another_press_is_starting_is_refused() {
+        let (app, dir, _) = with_live_session("claim-pr", None).await;
+        pushable(&app, 4, true).await;
+        let held = app.claim_pr(4).expect("free");
+        for err in [
+            spawn_command_session(&app, 4, "feature/x", Pass::HANDLE_REVIEW)
+                .await
+                .expect_err("handle"),
+            crate::fix_pr::start(&app, 4).await.expect_err("fix"),
+            spawn_review_session(&app, 4).await.expect_err("review"),
+        ] {
+            let err = format!("{err:#}");
+            assert!(err.contains("already starting"), "{err}");
+        }
+        drop(held);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -3143,6 +3143,15 @@ impl AppState {
         })
     }
 
+    /// The one claim every press on a PR takes before it reads anything: fix,
+    /// handle and review alike. One key per PR rather than per verb, because the
+    /// rule that two passes never share a tree is only enforced once one of them is
+    /// recorded, and a second press inside that window got past it.
+    pub fn claim_pr(self: &Arc<Self>, pr: u64) -> anyhow::Result<Claim> {
+        self.try_claim(format!("pr:{pr}"))
+            .ok_or_else(|| anyhow::anyhow!("PR #{pr} is already starting a run; wait for it"))
+    }
+
     /// Main is exclusive: one Claude session at a time (§2). There is no queue —
     /// the UI disables "new session in main" and shows which session holds it.
     ///
