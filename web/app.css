@@ -1311,8 +1311,20 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .ctxtab.off::before{content:'+';font-family:var(--sans)}
 .ctxn{font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid)}
 .ctxn.attn{color:var(--attn)}
-/* Over the terminal, inside `#termwrap`, so xterm keeps its size underneath. */
-.grillpane{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;background:var(--term-ground,var(--ground,var(--bg)))}
+/* Over the terminal, inside `#termwrap`, so xterm keeps its size underneath.
+   Its type is a step up from the app's: it is read like a document, a question at
+   a time, not scanned like the rail. The four sizes are redefined here rather than
+   `--fs`, so the interface size setting still scales it. */
+.grillpane{
+  --grill-scale:1.2;
+  --t-title:calc(11.7px * var(--fs) * var(--grill-scale));
+  --t-body:calc(10.8px * var(--fs) * var(--grill-scale));
+  --t-meta:calc(9.95px * var(--fs) * var(--grill-scale));
+  --t-label:calc(9.5px * var(--fs) * var(--grill-scale));
+  --grill-col:860px;
+  position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;font-size:var(--t-body);background:var(--term-ground,var(--ground,var(--bg)));
+}
+.grillpane .oqd{font-size:calc(var(--code-px,11.5px) * var(--fs) * var(--grill-scale))}
 .grillpane[hidden]{display:none}
 .grillpane:focus{outline:none}
 /* The PRs tab (prtab.js): one quiet row per PR, its state word on the right in
@@ -1351,7 +1363,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 /* The grill thread: read from the bottom, like the terminal it covers, in one
    column a line of prose wide. The agent's bubbles sit left, yours right. */
 .gr-thread{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;padding:24px 28px 12px}
-.gr-col{margin:auto auto 0;width:100%;max-width:700px;display:flex;flex-direction:column;gap:14px}
+.gr-col{margin:auto auto 0;width:100%;max-width:var(--grill-col);display:flex;flex-direction:column;gap:14px}
 .gr-roundhead{display:flex;align-items:baseline;gap:10px;justify-content:center;font-size:var(--t-body);color:var(--faint-solid)}
 .gr-roundn{color:var(--text);font-weight:500}
 .gr-turn{display:flex;flex-direction:column;gap:8px}
@@ -1389,7 +1401,7 @@ button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .gr-code.numbered .gr-ln{padding-left:0}
 .gr-no{flex:0 0 auto;width:44px;padding-right:14px;text-align:right;color:var(--ghost);user-select:none}
 /* The bar: the answers, a note, and the round's progress with Send. */
-.gr-bar{flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:12px max(28px,calc((100% - 700px) / 2)) 14px;border-top:1px solid var(--line);background:var(--panel-ground,var(--surface))}
+.gr-bar{flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:12px max(28px,calc((100% - var(--grill-col)) / 2)) 14px;border-top:1px solid var(--line);background:var(--panel-ground,var(--surface))}
 .gr-bar .gr-note{min-height:0;padding:7px 12px}
 .gr-barrow{display:flex;align-items:center;gap:10px}
 .gr-ready{border:1px solid var(--line);border-radius:var(--r);padding:9px 12px;color:var(--dim)}
