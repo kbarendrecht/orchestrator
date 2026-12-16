@@ -2520,6 +2520,9 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
    padding under the band's own element is padding the stripe has to run through —
    which is what left it stopping short of the bottom of the window. */
 .prlist{padding-bottom:12px}
+/* The review queue's empty row gets the PR list's 12px too, so the two empty
+   states sit the same. */
+.rvlist > .qstate{margin-bottom:12px}
 /* **Dragged taller than its rows, the space goes under them.** `sized` is a height
    somebody chose, so the ten-row cap on the list comes off and the list takes the
    block's height instead; without the class the block fits its rows as before.
