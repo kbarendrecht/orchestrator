@@ -182,7 +182,10 @@ async function launch(tag) {
     if (/could not open|would start/.test(said)) {
       throw new Error(`the app refused to start:\n${said}`)
     }
-    return said.match(/the host is serving the page.*?port.*?(\d{4,5})/)?.[1]
+    // The boot's last line, not the host's first: a release build serves the page
+    // while it still waits on the launch's update lookup, and a checkout added in
+    // that window is overwritten when the boot records its own list.
+    return said.match(/serving \d+ checkout\(s\) on port (\d{4,5})/)?.[1]
   })
   const base = `http://127.0.0.1:${port}`
   const token = await tokenOf(base)
