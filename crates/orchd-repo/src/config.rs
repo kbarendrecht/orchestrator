@@ -1076,6 +1076,15 @@ pub enum ForgeKind {
 /// its own `cfg!` and integration tests built with `--release` pinged.
 pub const TEST_BUILD: bool = cfg!(any(test, feature = "test-util"));
 
+/// Whether `dir` sits under the temp dir, spelled either way: a Mac's temp dir is
+/// under `/var`, a symlink to `/private/var`, and some scratch helpers
+/// canonicalize while others do not.
+fn is_under_temp_dir(dir: &Path) -> bool {
+    let temp = std::env::temp_dir();
+    let canonical = temp.canonicalize().unwrap_or_else(|_| temp.clone());
+    dir.starts_with(&temp) || dir.starts_with(&canonical)
+}
+
 /// Where state lives under a given home, with the platform split in one place.
 ///
 /// Split out from [`Config::config_dir`] with `home` injected so it is testable:
@@ -1118,8 +1127,17 @@ impl Config {
     /// `hooks.rs` — the push guard's hook is a shell string, and an unquoted path
     /// there means the guard silently stops existing.
     pub fn config_dir() -> Result<PathBuf> {
+        /* A test build takes it only when it points into the temp dir. Every
+        session inherits `ORCHD_CONFIG_DIR` naming its live checkout dir, so a
+        `cargo test` run by an agent wrote the real `hooks.json` with the test's
+        port 7777, and every session spawned after that sent its hooks to
+        whichever daemon held 7777 and sat at `starting` for good. A test that
+        sets its own dir sets a scratch one, which is always under the temp dir. */
         if let Some(dir) = std::env::var_os("ORCHD_CONFIG_DIR").filter(|d| !d.is_empty()) {
-            return Ok(PathBuf::from(dir));
+            let dir = PathBuf::from(dir);
+            if !TEST_BUILD || is_under_temp_dir(&dir) {
+                return Ok(dir);
+            }
         }
         /* Never the real one from a test binary. `AppState::persist` writes the
         whole session set on every state change, so any test that built an
@@ -1519,6 +1537,20 @@ pub fn transcript_slug(cwd: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_build_ignores_a_config_dir_outside_the_temp_dir() {
+        // What a `cargo test` inside a session sees: the live checkout dir.
+        let live = Path::new("/Users/x/Library/Application Support/orchd/checkouts/app-1a2b");
+        assert!(!is_under_temp_dir(live));
+        let scratch = std::env::temp_dir().join("orchd-cfg-guard");
+        assert!(is_under_temp_dir(&scratch));
+        let canonical = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join("orchd-cfg-guard");
+        assert!(is_under_temp_dir(&canonical));
+    }
 
     #[test]
     fn a_worktree_slug_collapses_the_dot_as_well_as_the_slashes() {
