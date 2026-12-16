@@ -211,16 +211,15 @@ async fn swap_with_main_inner(
     let carried_records = outgoing_records.len() + incoming_records.len();
 
     // Uncommitted work is carried, not refused — see `git::swap_branches`. Only a
-    // stopped rebase is still a refusal: a tree mid-rebase cannot switch at all.
+    // stopped operation is still a refusal, the same set teardown refuses: a tree
+    // mid-rebase, mid-merge, mid-cherry-pick or mid-revert cannot switch cleanly.
     let (m, t) = (main.clone(), tree.clone());
     let base = app.cfg.base();
     let (swapped, carried) = tokio::task::spawn_blocking(
         move || -> anyhow::Result<(crate::git::Swap, crate::git::Carried)> {
             for (label, path) in [("the main checkout", &m), ("this worktree", &t)] {
-                if crate::git::rebase_in_progress(path) {
-                    anyhow::bail!(
-                        "{label} has a rebase stopped part-way; finish or abort it first"
-                    );
+                if let Some(what) = crate::git::operation_in_progress(path) {
+                    anyhow::bail!("{label} has {what} stopped part-way; finish or abort it first");
                 }
             }
             // Listed before the swap, because afterwards they are indistinguishable

@@ -1067,8 +1067,8 @@ pub struct MovedOut {
 /// here rather than by the caller, because deciding it needs the repo.
 pub fn move_branch_out(main: &Path, dest: &Path, base: &str, new_branch: &str) -> Result<MovedOut> {
     let branch = current_branch(main)?;
-    if rebase_in_progress(main) {
-        bail!("the main checkout has a rebase stopped part-way; finish or abort it first");
+    if let Some(what) = operation_in_progress(main) {
+        bail!("the main checkout has {what} stopped part-way; finish or abort it first");
     }
 
     // Banked and the tree cleaned: a switch would otherwise carry the edits onto
