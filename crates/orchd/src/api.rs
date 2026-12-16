@@ -2550,8 +2550,7 @@ pub async fn nudge_sessions(
                     // consent, a question as whichever choice is highlighted.
                     // Named rather than skipped, so pressing the button does not
                     // quietly leave the sessions that most need you behind.
-                    crate::model::TurnReason::NeedsPermission
-                    | crate::model::TurnReason::AskedAQuestion => {
+                    r if r.awaits_an_answer() => {
                         held.push(s.label().unwrap_or(&s.workspace).to_string());
                     }
                     _ => {}
@@ -2583,9 +2582,7 @@ pub async fn nudge_sessions(
             // being typed into on the same tick is four prompt boxes competing for
             // the same instant, and one of them swallowed the return.
             tokio::time::sleep(std::time::Duration::from_millis(250 * n as u64)).await;
-            // 500ms rather than `SessionStart`'s 300: the shorter gap left one
-            // session in four holding typed text it never sent.
-            pty.type_and_send(text.as_bytes(), std::time::Duration::from_millis(500));
+            pty.type_and_send(text.as_bytes());
         });
     }
     Ok(Json(json!({ "nudged": nudged, "held": held })))

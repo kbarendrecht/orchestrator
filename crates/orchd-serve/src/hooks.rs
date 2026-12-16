@@ -473,7 +473,7 @@ pub async fn session_start(
             // The prompt box is not ready the instant SessionStart fires; typing
             // into it too early drops characters.
             tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-            pty.type_and_send(prompt.as_bytes(), std::time::Duration::from_millis(300));
+            pty.type_and_send(prompt.as_bytes());
         });
     } else {
         /* **A message that woke this session goes in now**, not at its next `Stop`:

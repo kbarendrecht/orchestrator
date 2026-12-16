@@ -1935,7 +1935,7 @@ fn watch_ready(app: Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
             s.pending_prompt.take()
         };
         if let Some(line) = typed {
-            handle.type_and_send(line.as_bytes(), std::time::Duration::from_millis(300));
+            handle.type_and_send(line.as_bytes());
         }
         app.notify().await;
     });
