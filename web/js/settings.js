@@ -123,7 +123,7 @@ function badgeSource(c) {
   if (c.icon === 'identicon') return { says: 'a pattern drawn from its name', image: false };
   if (c.icon === 'gradient') return { says: 'a gradient drawn from its name', image: false };
   if (c.icon_file) return { says: `${c.icon_file.split('/').pop()}, the file you picked`, image: true };
-  if (c.image) return { says: 'an image found in the project', image: true };
+  if (c.image) return { says: `${c.image_file}, found in the project`, image: true };
   if (ownerAvatar(c)) return { says: `its GitHub owner's avatar, ${c.repo?.split('/')[0]}`, image: true };
   return { says: 'a gradient drawn from its name: it has no image of its own', image: false };
 }

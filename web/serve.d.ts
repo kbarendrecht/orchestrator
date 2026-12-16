@@ -85,6 +85,11 @@ icon: IconStyle | null,
  */
 image: string | null, 
 /**
+ * The file [`Checkout::image`] serves, relative to the checkout when it is
+ * inside it, so the settings page can say which one auto found.
+ */
+image_file: string | null, 
+/**
  * The image file you picked, for the settings page to name. From [`Label`].
  */
 icon_file: string | null, };

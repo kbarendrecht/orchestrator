@@ -671,6 +671,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
         colour: None,
         icon: None,
         image: None,
+        image_file: None,
         icon_file: None,
     });
     // **A daemon a host spawned does not serve the page.** Its own host would be a

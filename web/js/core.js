@@ -279,7 +279,7 @@ export function setCheckouts(next) {
  *  @type {Target}
  */
 const PAGE_ONLY = {
-  path: '', name: '', port: Number(location.port) || 0, live: true, repo: null, clash: null, band: null, colour: null, icon: null, image: null, icon_file: null,
+  path: '', name: '', port: Number(location.port) || 0, live: true, repo: null, clash: null, band: null, colour: null, icon: null, image: null, image_file: null, icon_file: null,
   base: '', wsBase: `ws://${location.host}`, token: window.__ORCH__.token,
 };
 

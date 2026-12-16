@@ -118,6 +118,9 @@ pub struct Checkout {
     /// the checkout ([`find_image`]). Carries the file's mtime, so a changed logo
     /// is a new URL rather than a stale cache.
     pub image: Option<String>,
+    /// The file [`Checkout::image`] serves, relative to the checkout when it is
+    /// inside it, so the settings page can say which one auto found.
+    pub image_file: Option<String>,
     /// The image file you picked, for the settings page to name. From [`Label`].
     pub icon_file: Option<String>,
 }
@@ -639,6 +642,7 @@ impl Host {
             colour: None,
             icon: None,
             image: None,
+            image_file: None,
             icon_file: None,
         });
     }
@@ -745,6 +749,7 @@ impl Host {
             colour: None,
             icon: None,
             image: None,
+            image_file: None,
             icon_file: None,
         });
         self.note_repo_clash(checkout);
@@ -1350,6 +1355,10 @@ fn name_the_set(
         c.image = images
             .get(&c.path)
             .map(|i| format!("/api/host/icon/{}?v={}", image_key(&c.path), i.version));
+        c.image_file = images.get(&c.path).map(|i| {
+            let file = i.file.strip_prefix(&c.path).unwrap_or(&i.file);
+            file.to_string_lossy().into_owned()
+        });
     }
 }
 
@@ -2859,6 +2868,7 @@ mod tests {
             colour: None,
             icon: None,
             image: None,
+            image_file: None,
             icon_file: None,
         };
         let mut set = vec![row("/w/app"), row("/p/app"), row("/x/site")];
@@ -2989,12 +2999,14 @@ mod tests {
             colour: None,
             icon: None,
             image: None,
+            image_file: None,
             icon_file: None,
         });
         let row = host.checkouts().remove(0);
         assert_eq!(row.icon, Some(IconStyle::Identicon));
         let url = row.image.expect("the svg was found");
         assert!(!url.contains(&path), "the URL names no path: {url}");
+        assert_eq!(row.image_file.as_deref(), Some("icon.svg"));
 
         let get = |url: String| {
             let router = router(host.clone());
