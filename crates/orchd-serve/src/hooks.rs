@@ -546,6 +546,13 @@ async fn prompt_observed(app: Arc<AppState>, headers: HeaderMap, payload: HookPa
             .and_then(orchd::model::Pass::prompted);
         let silent = app
             .with_session(id, |s| {
+                // An ended session stays ended: these hooks run detached, so one can
+                // land after the exit watcher, and a live state with no process is a
+                // row that holds its tree and is auto-resumed at the next boot.
+                // Only a spawn under the id brings it back.
+                if !s.state.is_live() {
+                    return false;
+                }
                 s.set_state(State::Working);
                 s.prompted_pass = pass.map(str::to_string);
                 s.agent.fails_a_turn_silently()
@@ -916,6 +923,10 @@ pub async fn notification(
             "permission_prompt" => (permission_reason(message), waited_tool(message)),
             _ => (TurnReason::TurnComplete, None),
         };
+        // Ended stays ended, see `prompt_observed`.
+        if !s.state.is_live() {
+            return;
+        }
         s.wait_for(reason);
         // Only when this prompt is the wait, not one `wait_for` left in place.
         if matches!(s.state, State::YourTurn { reason: r, .. } if r == reason) {
@@ -1011,7 +1022,8 @@ async fn stop_observed(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
         s.left_kinds = kinds;
         s.background_shell = shell;
         // Still `Working`: its own agents will wake it, and the turn is not yours yet.
-        if waits {
+        // And ended stays ended, see `prompt_observed`.
+        if waits || !s.state.is_live() {
             return;
         }
         // `at_rest` answers `BuildFailing` or `YourTurn`, and only the second is
@@ -1123,8 +1135,13 @@ pub async fn stop_failure(
             .map(|e| e.to_string())
             .or(payload.message.clone())
             .unwrap_or_else(|| "stop failure".to_string());
-        app.with_session(id, |s| s.set_state(State::Error { message }))
-            .await;
+        app.with_session(id, |s| {
+            // Ended stays ended, see `prompt_observed`.
+            if s.state.is_live() {
+                s.set_state(State::Error { message });
+            }
+        })
+        .await;
     }
     app.notify().await;
     ok()
@@ -1878,6 +1895,46 @@ mod tests {
             stop_observed(app, id, payload).await;
         }
         ok()
+    }
+
+    /// A hook that lands after the exit watcher leaves the session ended: none of
+    /// them may hand a row with no process a live state.
+    #[tokio::test]
+    async fn a_late_hook_does_not_bring_an_ended_session_back() {
+        use orchd::model::Session;
+
+        let dir = orchd::testutil::scratch("latehook");
+        let here = resolved(&dir);
+        let app = orchd::testutil::app_at(&here, "");
+        let id = Uuid::new_v4();
+        {
+            let mut inner = app.inner.write().await;
+            let mut s = Session::new(id, orchd::model::MAIN.to_string(), here.clone(), None);
+            s.set_state(State::Working);
+            s.set_state(State::Exited);
+            inner.sessions.insert(id, s);
+        }
+        let headers = {
+            let mut h = HeaderMap::new();
+            h.insert("x-orch-session", id.to_string().parse().unwrap());
+            h
+        };
+        let state = || async { app.inner.read().await.sessions[&id].state.clone() };
+
+        prompt_observed(app.clone(), headers.clone(), HookPayload::default()).await;
+        assert_eq!(state().await, State::Exited, "a late prompt");
+        stop_observed(app.clone(), id, HookPayload::default()).await;
+        assert_eq!(state().await, State::Exited, "a late Stop");
+        let _ = notification(
+            AxState(app.clone()),
+            AxPath("permission_prompt".to_string()),
+            headers.clone(),
+            Json(HookPayload::default()),
+        )
+        .await;
+        assert_eq!(state().await, State::Exited, "a late notification");
+        let _ = stop_failure(AxState(app.clone()), headers, Json(HookPayload::default())).await;
+        assert_eq!(state().await, State::Exited, "a late StopFailure");
     }
 
     /// A `SessionEnd` from the process a relocation killed must not settle the
