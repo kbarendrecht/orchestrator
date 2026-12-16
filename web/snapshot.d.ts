@@ -783,7 +783,7 @@ forge: ForgeKind,
  */
 machine: Array<Warning>, pr_age_ms: number, 
 /**
- * Monotonic counter of completed PR polls; see `Inner::pr_poll`.
+ * Monotonic counter of completed PR polls; see `Poll::landed`.
  */
 pr_poll: number, 
 /**
@@ -797,7 +797,7 @@ pr_polling: boolean, token_source: TokenSource | null, reviews: ReviewState,
  */
 reviews_age_ms: number, 
 /**
- * Monotonic counter of completed review polls; see `Inner::reviews_poll`.
+ * Monotonic counter of completed review polls; see `Poll::landed`.
  */
 reviews_poll: number, reviews_polling: boolean, 
 /**

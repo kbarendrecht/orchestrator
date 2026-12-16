@@ -22,7 +22,7 @@ use axum::{
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::api::{refuse, refuse_busy, type_user_turn, ApiError, ApiResult};
+use crate::api::{refuse, refuse_busy, ApiError, ApiResult};
 use crate::state::AppState;
 
 /// The workspace's path and its bank, or the refusal that says which is missing.
@@ -417,7 +417,7 @@ pub async fn wip_resolve(
         crate::git::wip_ref(&workspace),
         bank.sha
     );
-    type_user_turn(&app, id, &text).await?;
+    app.type_user_turn(id, &text).await?;
     Ok(Json(json!({ "told": id })))
 }
 
@@ -457,7 +457,7 @@ pub async fn rebase_resolve(
             crate::git::wip_ref(&workspace)
         ));
     }
-    type_user_turn(&app, id, &text).await?;
+    app.type_user_turn(id, &text).await?;
     Ok(Json(json!({ "told": id })))
 }
 
