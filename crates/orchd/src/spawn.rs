@@ -410,16 +410,25 @@ pub(crate) async fn insert_and_spawn(
 /// A finished or interrupted turn, or a prompt nobody has typed into yet. Not a
 /// question or a permission prompt: those belonged to the process that asked, and
 /// the respawn is a different one.
+///
+/// A red build comes back as the wait it was drawn over, because `safe_to_restart`
+/// lets it be restarted and it used to come back as `Ready`, owing you nothing.
+/// The red is not carried: the health watcher draws it again from the process.
+/// The clock starts at the respawn, since `BuildFailing` does not keep when the
+/// turn under it ended.
 fn at_rest(state: &State) -> Option<State> {
+    let idle = |reason: &TurnReason| {
+        !matches!(
+            reason,
+            TurnReason::AskedAQuestion | TurnReason::NeedsPermission
+        )
+    };
     match state {
-        State::YourTurn { reason, .. }
-            if !matches!(
-                reason,
-                TurnReason::AskedAQuestion | TurnReason::NeedsPermission
-            ) =>
-        {
-            Some(state.clone())
-        }
+        State::YourTurn { reason, .. } if idle(reason) => Some(state.clone()),
+        State::BuildFailing { covers, .. } if idle(covers) => Some(State::YourTurn {
+            since: std::time::SystemTime::now(),
+            reason: *covers,
+        }),
         _ => None,
     }
 }
@@ -3376,6 +3385,21 @@ mod tests {
         assert!(at_rest(&turn(TurnReason::AskedAQuestion)).is_none());
         assert!(at_rest(&turn(TurnReason::NeedsPermission)).is_none());
         assert!(at_rest(&State::Working).is_none());
+        let red = |covers| State::BuildFailing {
+            summary: "red".into(),
+            covers,
+        };
+        assert!(
+            matches!(
+                at_rest(&red(TurnReason::TurnComplete)),
+                Some(State::YourTurn {
+                    reason: TurnReason::TurnComplete,
+                    ..
+                })
+            ),
+            "a finished turn under a red build is still a finished turn"
+        );
+        assert!(at_rest(&red(TurnReason::AskedAQuestion)).is_none());
     }
 
     /// A fork is a new conversation, so four of those deliberately do *not* travel.
