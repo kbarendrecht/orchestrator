@@ -357,7 +357,7 @@ fn pass_line(app: &AppState, agent: crate::agent::Agent, command: &str, pr: u64)
 ///
 /// **A sleeper still holds the branch**, so it is asked rather than a second
 /// session started on the same tree. The command goes in its inbox, and the route
-/// that asked wakes the session (`api::wake_for_a_message`), as it does for any
+/// that asked wakes the session (`lifecycle::wake_for_a_message`), as it does for any
 /// message to a sleeper: the inbox rides the resume and is typed in once the
 /// prompt is up. `None` when nobody sleeps there.
 async fn hand_to_sleeper(

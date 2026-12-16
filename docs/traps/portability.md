@@ -175,7 +175,7 @@ only `worktree::teardown` ever drops a record — so the PR flows were handed a
 name whose tree was gone. **The repair is to rebuild it where it stood**, not to
 cut a second tree or to prune the record: the session owns that directory,
 because transcripts are keyed by it. A resume already did that
-(`api::revive` → `worktree::revive`); `ensure_pr_worktree` now does it too, via
+(`lifecycle::revive` → `worktree::revive`); `ensure_pr_worktree` now does it too, via
 `locate::locate_pr`, whose worktree answer hands back the recorded path precisely
 so the tree can be cut again at it. `worktree_holding` deliberately ignores whether the
 directory exists — a live session whose tree was deleted still holds its branch,

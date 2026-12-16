@@ -30,6 +30,7 @@ pub mod carry;
 pub mod fix_pr;
 pub mod grill;
 pub mod health;
+pub mod lifecycle;
 pub mod locate;
 pub mod managed;
 pub mod model;

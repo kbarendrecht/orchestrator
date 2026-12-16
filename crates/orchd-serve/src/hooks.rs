@@ -1370,7 +1370,7 @@ const INTERRUPT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 /// so waking them detached would list nothing new. The wait is bounded inside its
 /// own timeout, and with nothing asleep it answers at once.
 pub async fn list_agents(AxState(app): AxState<Arc<AppState>>) -> HookResult {
-    let (woken, waking) = orchd::api::wake_for_a_list(&app, LIST_AGENTS_WAIT).await;
+    let (woken, waking) = orchd::lifecycle::wake_for_a_list(&app, LIST_AGENTS_WAIT).await;
     let own = app.cfg.main_checkout.clone();
     let elsewhere = orchd::proc::run_blocking("counting other projects' sleepers", move || {
         crate::siblings::asleep(&own)
@@ -1414,7 +1414,7 @@ pub async fn send_message(
     };
     let own = app.cfg.main_checkout.clone();
     if let Some(ws) = orchd::sleep::workspace_of_name(&to, &own) {
-        match orchd::api::wake_named(&app, &ws, LIST_AGENTS_WAIT).await {
+        match orchd::lifecycle::wake_named(&app, &ws, LIST_AGENTS_WAIT).await {
             Some(Ok(_)) => return deny(woke_reason(&ws, None)),
             Some(Err(why)) => {
                 return deny(format!("{to} is asleep and cannot be woken now: {why}"))
@@ -1508,7 +1508,7 @@ pub async fn wake_by_name(
     } else {
         base.to_string()
     };
-    match orchd::api::wake_named(&app, &ws, LIST_AGENTS_WAIT).await {
+    match orchd::lifecycle::wake_named(&app, &ws, LIST_AGENTS_WAIT).await {
         Some(Ok(_)) => (StatusCode::OK, Json(json!({ "woke": ws }))),
         Some(Err(why)) => (StatusCode::OK, Json(json!({ "refused": why }))),
         None => ok(),

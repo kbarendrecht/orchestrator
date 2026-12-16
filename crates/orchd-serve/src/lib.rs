@@ -1569,7 +1569,7 @@ async fn next_tick(interval: std::time::Duration, refresh: &tokio::sync::Notify)
 /// two records sharing a workspace wins.
 ///
 /// **`several_in_main` is not an extra: it is the same carve-out the API has.**
-/// `api::refuse_if_occupied` returns early for main when `allow_several_in_main` is
+/// `lifecycle::refuse_if_occupied` returns early for main when `allow_several_in_main` is
 /// set, and this comment used to claim parity with that rule while squeezing main
 /// to one record like any worktree. So a repo that had turned the setting on lost
 /// every main session but the oldest on each restart, silently — the setting meant
@@ -2378,7 +2378,7 @@ mod tests {
         assert_eq!(by_ws.get(MAIN), Some(&main.id));
 
         /* **And with `allow_several_in_main`, main keeps all of them.** The rule
-        this path enforces is `api::refuse_if_occupied`'s, which returns early for
+        this path enforces is `lifecycle::refuse_if_occupied`'s, which returns early for
         main when that setting is on — so squeezing main to one record here made
         the setting mean one thing while the daemon was up and another after a
         restart, and a repo that had turned it on lost every main session but the

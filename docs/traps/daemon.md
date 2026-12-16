@@ -315,7 +315,7 @@ review run came back able to ask you questions and unable to post its
 proposals — reported by the agent as `ORCH_POST_TOKEN is absent from this
 environment`, after it had read every thread. Two ways in, neither exotic: the
 app restarting (`auto_resume` resumes every session that was live, runs
-included) and the rail's own resume button (`api::revive` carries the recorded
+included) and the rail's own resume button (`lifecycle::revive` carries the recorded
 `Pass`). The rule lived in `triage::mint_post_token` / `posts_proposals`, called by
 every spawn that posted, until the post token went with the overlay review. The
 lesson is the seam below, and it still holds for the ask token.

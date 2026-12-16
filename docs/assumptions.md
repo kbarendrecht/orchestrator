@@ -14,7 +14,7 @@ Each entry says which it is.
 ## Session and worktree
 
 **1. At most one *live* session per workspace.** Enforced, not hoped for:
-`api::refuse_if_occupied` at runtime and `first_per_workspace` on the restore path,
+`lifecycle::refuse_if_occupied` at runtime and `first_per_workspace` on the restore path,
 which also defends a `sessions.json` written before the rule existed.
 `allow_several_in_main` relaxes it for the main checkout alone, since a worktree
 exists precisely so two pieces of work do not share one index.

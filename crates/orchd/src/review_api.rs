@@ -17,7 +17,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::api::{pr_from_poll, refuse, refuse_busy, refuse_if_occupied, ApiError, ApiResult};
+use crate::api::{pr_from_poll, refuse, refuse_busy, ApiError, ApiResult};
+use crate::lifecycle::refuse_if_occupied;
 use crate::model::*;
 use crate::spawn;
 use crate::state::AppState;
@@ -42,7 +43,7 @@ pub async fn pr_handle_review(
         crate::triage::spawn_command_session(&app, number, &pr.head_ref, Pass::HANDLE_REVIEW)
             .await?;
     // A sleeper on the branch was handed the command in its inbox; this wakes it.
-    crate::api::wake_for_a_message(&app, session).await;
+    crate::lifecycle::wake_for_a_message(&app, session).await;
     Ok(Json(json!({ "session": session })))
 }
 

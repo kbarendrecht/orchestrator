@@ -134,6 +134,7 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
                   (Grill and Preview, behind grill_preview); a file per session
   restack.rs      the upper branch of a stack follows the one under it, and leaves it on a merge
   restart.rs      respawn sessions in place on the installed agent, each when idle
+  lifecycle.rs    resume and wake a session, and whether a tree is free to start one in
   sleep.rs        quit agents idle at their prompt to give memory back; resume them later
   review_api.rs   the PR routes that start work, and the file pane's reads and
                   writes
