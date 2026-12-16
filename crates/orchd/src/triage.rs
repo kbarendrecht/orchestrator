@@ -357,6 +357,11 @@ fn pass_line(app: &AppState, agent: crate::agent::Agent, command: &str, pr: u64)
 /// that asked wakes the session (`api::wake_for_a_message`), as it does for any
 /// message to a sleeper: the inbox rides the resume and is typed in once the
 /// prompt is up. `None` when nobody sleeps there.
+///
+/// Marked with the pass, as the live hand-off marks its session `Working`, so the
+/// row shows it running and a second press finds it queued rather than queueing
+/// it again. The wake's fresh record drops the mark, and the typed line sets it
+/// back through `UserPromptSubmit`.
 async fn hand_to_sleeper(
     app: &Arc<AppState>,
     ws: &str,
@@ -376,7 +381,13 @@ async fn hand_to_sleeper(
         return Ok(None);
     };
     let line = pass_line(app, agent, command, pr);
-    app.with_session(id, |s| s.inbox.push(line)).await;
+    app.with_session(id, |s| {
+        if s.prompted_pass.as_deref() != Some(command) {
+            s.inbox.push(line);
+            s.prompted_pass = Some(command.to_string());
+        }
+    })
+    .await;
     app.notify().await;
     Ok(Some(id))
 }

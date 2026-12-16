@@ -4254,6 +4254,19 @@ impl Inner {
         if let Some((session, command)) = prompted {
             return Press::Running { session, command };
         }
+        /* The same pass queued for a sleeper on the branch (`triage::hand_to_sleeper`):
+        it runs once the wake types it in, and the row goes to it until then rather
+        than offering a press that would queue it a second time. */
+        let queued = self.sessions.values().find_map(|s| {
+            let on_branch = s.branch.as_deref() == Some(p.head_ref.as_str())
+                || s.prs.iter().any(|pr| pr.number == p.number);
+            (s.asleep && !s.state.is_live() && on_branch)
+                .then(|| s.prompted_pass.clone().map(|command| (s.id, command)))
+                .flatten()
+        });
+        if let Some((session, command)) = queued {
+            return Press::Running { session, command };
+        }
         if let Some(why) = self.foreign_heads.get(&p.number) {
             return Press::Refused {
                 why: cannot_open_pr(p.number, why),
@@ -5599,6 +5612,22 @@ mod tests {
         assert_eq!(
             inner.press_for(&pr, Some(id)),
             Press::Open { verbs: vec![] }
+        );
+
+        // Queued for a sleeper on the branch, it is running too: the row goes to
+        // the sleeper rather than offering a press that would queue it again.
+        if let Some(s) = inner.sessions.get_mut(&id) {
+            s.set_state(State::Exited);
+            s.asleep = true;
+            s.branch = Some("feature/6".into());
+            s.prompted_pass = Some(Pass::FIX_PR.into());
+        }
+        assert_eq!(
+            inner.press_for(&pr, None),
+            Press::Running {
+                session: id,
+                command: Pass::FIX_PR.into()
+            }
         );
     }
 
