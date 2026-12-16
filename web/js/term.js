@@ -3,7 +3,7 @@
 // there — see the renderer comment below, and CLAUDE.md.
 
 import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyText, el, mark, note, openMenu, reason, reportBoot, selected, snapshotOf, terms, termKey, toast, typingElsewhere } from './core.js';
-import { uiScale, wheelScale } from './zoom.js';
+import { wheelScale } from './zoom.js';
 import { fontStack, theme } from './theme.js';
 import { termColours } from './palette.js';
 import { branchy, continues, linksIn } from './pathlink.js';
@@ -19,16 +19,10 @@ import { branchy, continues, linksIn } from './pathlink.js';
  *  the real window chose. Never set in the desktop window. */
 const OBSERVE = new URLSearchParams(location.search).has('observe');
 
-/** The terminal's font in px. xterm draws its own text, so the stylesheet's
- *  multiplier cannot reach it; this applies the same factor natively, which is
- *  also why it stays crisp.
- *
- *  **A base of its own, still multiplied by the UI scale.** The base is the
- *  theme's, so the pane you stare at can be bigger than the chrome around it; the
- *  multiplier stays so `MOD +` keeps zooming the whole board together rather than
- *  everything except the terminal. 12 was the constant this replaces, and it is
- *  still the default. */
-const termFontSize = () => Math.round(theme.termSize * uiScale());
+/** The terminal's font in px: the theme's own, and nothing else multiplies it.
+ *  The interface size leaves it alone, so the chrome and the pane you stare at
+ *  can be sized apart, and the px the settings pane shows is the px drawn. */
+const termFontSize = () => theme.termSize;
 
 /** Told when a path printed in a terminal is clicked.
  *
@@ -1450,16 +1444,6 @@ function refit(/** @type {boolean | undefined} */ force) {
   for (const entry of terms.values()) resize(entry, force);
 }
 
-/** Apply a new UI scale here: xterm draws its own text, so its font is set
- *  rather than inherited, and a new glyph size means new rows and cols. */
-function applyScale() {
-  const px = termFontSize();
-  for (const entry of terms.values()) {
-    if (entry.term.options.fontSize !== px) entry.term.options.fontSize = px;
-  }
-  refit();
-}
-
 /** Repaint every terminal in the theme's colours, font and size.
  *
  *  **`refit(true)`, and the `true` is the whole point.** `resize` returns early
@@ -1563,6 +1547,6 @@ function pasteInto(/** @type {import('../serve').Checkout} */ checkout, /** @typ
 }
 
 export {
-  pasteInto, showTerm as show, closeTerm as close, reviveTerm as revive, refit, applyScale, applyTermTheme, readTerm,
+  pasteInto, showTerm as show, closeTerm as close, reviveTerm as revive, refit, applyTermTheme, readTerm,
   hasSelection,
 };

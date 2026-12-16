@@ -1263,7 +1263,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .oqfold span{display:inline-flex}
 .oqq{font-size:var(--t-title);color:var(--text);line-height:1.5}
 .oqd{
-  font-family:var(--code);font-size:calc(var(--code-px,11.5px) * var(--fs));line-height:1.55;
+  font-family:var(--code);font-size:var(--code-px,14px);line-height:1.55;
   color:var(--dim);background:var(--bg);border:1px solid var(--line);border-radius:6px;
   padding:8px 12px;margin:0;max-height:220px;overflow-y:auto;
   /* Wrapped, never scrolled sideways: the box sits in a card you are reading to
@@ -1324,7 +1324,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   --grill-col:860px;
   position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;font-size:var(--t-body);background:var(--term-ground,var(--ground,var(--bg)));
 }
-.grillpane .oqd{font-size:calc(var(--code-px,11.5px) * var(--fs) * var(--grill-scale))}
+.grillpane .oqd{font-size:calc(var(--code-px,14px) * var(--grill-scale))}
 .grillpane[hidden]{display:none}
 .grillpane:focus{outline:none}
 /* The PRs tab (prtab.js): one quiet row per PR, its state word on the right in
@@ -2381,7 +2381,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .diffmap .tick.cur{left:0;right:0;box-shadow:0 0 0 1px var(--text)}
 .diffmap .tick:hover{left:1px;right:1px}
 #ovws[aria-pressed="true"]{background:var(--raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
-.diff{position:relative;min-width:0;flex:1;overflow:auto;font-family:var(--code);font-size:calc(var(--code-px,11.5px) * var(--fs));line-height:1.65}
+.diff{position:relative;min-width:0;flex:1;overflow:auto;font-family:var(--code);font-size:var(--code-px,14px);line-height:1.65}
 /* align-content:start matters: the grid is taller than its rows, and the
    default `stretch` hands the leftover height to every auto-sized row, so a
    one-line diff row renders four lines tall. */
@@ -2734,7 +2734,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 /* ---------- editable right pane (§5) ---------- */
 .diff.editing{grid-template-rows:1fr;align-content:stretch;overflow:hidden}
 .editbase,.editarea,.edithl,.editnums,.editmarks{
-  font-family:var(--code);font-size:calc(var(--code-px,11.5px) * var(--fs));line-height:1.65;
+  font-family:var(--code);font-size:var(--code-px,14px);line-height:1.65;
   padding:8px 12px;margin:0;overflow:auto;min-height:0;height:100%;
   white-space:pre;tab-size:4;
 }
@@ -3156,7 +3156,7 @@ select.opfield,input.opfield{appearance:none}
 /* The viewer. Scrolls in its own box, so the page never scrolls sideways. */
 .fnsrc{
   flex:1;overflow:auto;background:var(--bg);
-  font-family:var(--code);font-size:calc(var(--code-px,11.5px) * var(--fs));line-height:1.65;
+  font-family:var(--code);font-size:var(--code-px,14px);line-height:1.65;
 }
 /* Standing in for the lines outside the band, so the scrollbar is the file's
    length and not the band's. */

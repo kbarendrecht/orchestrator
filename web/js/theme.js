@@ -61,13 +61,10 @@ const THEME_DEF = {
   ui: 'geist',
   mono: 'jetbrains',
   code: 'jetbrains',
-  /** Terminal font size before the interface scale multiplies it — `term.js`'s old
-   *  constant. */
-  termSize: 12,
-  /** Diff and code font size, the same way. 12 rather than the 11.5 the stylesheet
-   *  used to hard-code: a size control has to show a whole number, and half a pixel
-   *  is not a size anyone chose. */
-  diffSize: 12,
+  /** Terminal font size in px, as drawn: the interface size does not scale it. */
+  termSize: 14,
+  /** Diff and code font size in px, the same way. */
+  diffSize: 14,
   /** 1 is opaque. Floored well above zero: a board you cannot read is the problem
    *  transparency causes rather than the effect it is for. */
   opacity: 1,
@@ -356,8 +353,7 @@ function applyTheme() {
      xterm's DOM renderer and not its WebGL one (see `Palette.termColours`). */
   const scheme = Palette.TERM_SCHEMES[/** @type {keyof typeof Palette.TERM_SCHEMES} */ (theme.term)];
   root.style.setProperty('--term-ground', scheme ? scheme.background : board['--ground']);
-  /* The diff's own size, before `--fs` multiplies it — the stylesheet does that
-     multiplication, so the three code blocks that share this size keep sharing it. */
+  /* The diff's own size, as drawn: the interface size does not scale it. */
   root.style.setProperty('--code-px', `${theme.diffSize}px`);
   /* The syntax scheme as the variables the `.tok-*` rules read, and none for the
      shipped one, whose colours are those rules' own fallbacks. */

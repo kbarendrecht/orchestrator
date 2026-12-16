@@ -2,9 +2,8 @@
 
 import { $, ctl } from './core.js';
 
-/* One panel, one setting so far. Font size is a `zoom` on the grid rather than a
- * sweep of every px in the stylesheet: it scales the terminal, the rail and the
- * diff together, which is what "font size" means when the whole window is text.
+/* The interface size. It scales the chrome's type only: the terminal and the
+ * code each have their own px in the theme, and this leaves them alone.
  *
  * Kept in localStorage, like the column widths — it is this browser's opinion,
  * not something the daemon owns. */
@@ -28,7 +27,7 @@ export const ZOOM = { key: 'orch.uiZoom', def: 1, min: 0.8, max: 1.5, step: 0.05
  *
  *  **Pixels rather than a percentage, so the three sizes are one question asked
  *  three times.** The stored value is still a scale — it has to be, because `--fs`
- *  multiplies every font size in the sheet and the terminal reads it as a ratio —
+ *  multiplies every interface font size in the sheet —
  *  but "115%" answers a different question from "12px" and the pane was asking both
  *  under one heading. `BODY_PX` is the body's declared size before `--fs`, so the
  *  default reads as 13px, which is the size a ruler would give you.
@@ -45,10 +44,6 @@ export const setUiPx = (/** @type {number} */ px) => setZoom(px / (BODY_PX * FS_
 /** The user-facing scale, where 1 is the default. */
 export let zoomScale = ZOOM.def;
 
-/** The multiplier the stylesheet and the terminal both read. */
-export const uiScale = () =>
-  Number(getComputedStyle(document.documentElement).getPropertyValue('--fs')) || FS_BASE;
-
 export function setZoom(/** @type {number} */ z) {
   const next = Math.min(ZOOM.max, Math.max(ZOOM.min, Math.round(z * 100) / 100));
   zoomScale = next;
@@ -59,9 +54,8 @@ export function setZoom(/** @type {number} */ z) {
   $('fsval').textContent = `${UI_PX_AT(next)}px`;
   ctl('fsdown').disabled = next <= ZOOM.min;
   ctl('fsup').disabled = next >= ZOOM.max;
-  // Announced rather than applied: the terminals' own font is xterm's business,
-  // and reaching into it from here is what made zoom and the terminals depend on
-  // each other. Whoever owns a scalable thing registers for this.
+  // Announced rather than applied: the chrome around the terminals moves, and
+  // refitting them is their own business.
   for (const fn of scaleListeners) fn(next);
   return next;
 }

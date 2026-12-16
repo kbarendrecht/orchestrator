@@ -60,8 +60,8 @@ import { detailEl, symbolAt } from './js/source.js';
 // ---------------------------------------------------------------------------
 import * as Term from './js/term.js';
 
-// The terminals are the scalable thing zoom used to reach into; now they ask.
-onScaleChange(() => Term.applyScale());
+// The interface size moves the chrome around the terminals, so they refit.
+onScaleChange(() => Term.refit());
 /* The terminals are the one consumer that cannot read a CSS custom property —
    xterm takes hex strings — so the theme is announced and they register, the
    same inversion the UI scale already uses. */
