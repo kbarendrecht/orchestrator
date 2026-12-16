@@ -11,6 +11,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, watch};
 
+/// How long [`PtyHandle::type_and_send`] holds the return back from its text, so
+/// Claude Code reads a send and not a paste.
+pub const TYPE_GAP: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// How much scrollback the daemon keeps per pty for replay on reattach.
 const BUFFER_BYTES: usize = 512 * 1024;
 
@@ -529,12 +533,11 @@ impl PtyHandle {
     /// going out when the caller's sleep ended, and the return then landed in the
     /// same read as its tail, which is the paste again.
     ///
-    /// `gap` is the caller's, because the two callers measured different numbers:
-    /// 300ms after `SessionStart`, and 500ms for a nudge, where the shorter gap
-    /// left one session in four holding text it never sent.
-    pub fn type_and_send(&self, text: &[u8], gap: std::time::Duration) {
+    /// One gap for every caller, [`TYPE_GAP`]: 300ms held after `SessionStart`,
+    /// but for a nudge it left one session in four holding text it never sent.
+    pub fn type_and_send(&self, text: &[u8]) {
         let _ = self.write(text);
-        let _ = self.pause(gap);
+        let _ = self.pause(TYPE_GAP);
         let _ = self.write(b"\r");
     }
 

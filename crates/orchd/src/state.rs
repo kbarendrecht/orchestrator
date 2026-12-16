@@ -2767,10 +2767,7 @@ impl AppState {
             }
             (pty, std::mem::take(&mut s.inbox))
         };
-        pty.type_and_send(
-            waiting.join("\n\n").as_bytes(),
-            std::time::Duration::from_millis(500),
-        );
+        pty.type_and_send(waiting.join("\n\n").as_bytes());
         Ok(())
     }
 
@@ -4819,7 +4816,7 @@ impl AppState {
 
         // The same two-step every typed line uses: write, wait, then send. Claude
         // Code's prompt box drops a `\r` that arrives in the same breath as the text.
-        pty.type_and_send(text.as_bytes(), std::time::Duration::from_millis(500));
+        pty.type_and_send(text.as_bytes());
         Ok(())
     }
 }
