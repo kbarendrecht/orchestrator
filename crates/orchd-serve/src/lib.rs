@@ -422,7 +422,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
         tokio::spawn(async move { app.probe_agents().await })
     };
     // Before anything can spawn a session, `auto_resume` included: a run whose
-    // exit nobody is listening for is a verdict that never lands.
+    // exit nobody is listening for is a run that never settles.
     app.observe_runs(settle_run);
 
     // Keep the base ref fresh or the merge-base the context bar shows drifts
@@ -1278,7 +1278,7 @@ fn settle_run(
     exit: orchd::state::RunExit,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
-        // A fix run's verdict belongs to `fix_pr`.
+        // A fix run's end belongs to `fix_pr`.
         if exit.pass.command == model::Pass::FIX_PR {
             fix_pr::settle(&app, exit.pass.pr, exit.session).await;
         }

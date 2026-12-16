@@ -198,8 +198,10 @@ pub struct Workspace {
     pub id: WorkspaceId,
     pub path: PathBuf,
     pub kind: WorkspaceKind,
-    /// Every branch this tree has held, for teardown's unpushed-work check.
-    /// **History, not ownership**: ask [`Tree::branch`] what it holds now.
+    /// Every branch this tree has held, which is how a PR is mapped to the tree
+    /// that had its branch; teardown reads it only when git cannot name the
+    /// current one. **History, not ownership**: ask [`Tree::branch`] what it holds
+    /// now.
     pub branches: HashSet<String>,
     pub processes: Vec<Process>,
     /// Main only: the exclusivity mutex. The dev URL is bound to main, so
@@ -1488,7 +1490,7 @@ pub enum Offer {
 //
 // The record, here rather than in `fix_pr`, because `state::Inner` holds the store
 // and `state` may not import the module that fills it. `fix_pr` keeps the guards,
-// the verdict and the run.
+// the run and its end.
 
 /// Per-PR automation state (§8): a `fix-pr` run that is going.
 ///

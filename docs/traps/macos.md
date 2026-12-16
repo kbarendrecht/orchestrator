@@ -42,8 +42,8 @@ retry away.
 ## `POST /api/pr/:n/fix-pr` starts a run immediately.
 No confirmation: the
 guard table refuses on authorship — *can you push to the head repo*, read from
-`headRepository.viewerPermission`, not whose name is on it — a run already going,
-a busy branch and the concurrency cap, and *nothing else*. "The PR looks fine" is not a refusal,
+`headRepository.viewerPermission`, not whose name is on it — and a run already going, and *nothing else*. A branch a session is already on
+is not refused either: the run is typed into that session. "The PR looks fine" is not a refusal,
 because a run is also how a PR that has fallen behind gets rebased. Easy to fire
 by accident while poking at the API.
 
