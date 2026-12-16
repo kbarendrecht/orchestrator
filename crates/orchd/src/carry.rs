@@ -73,7 +73,7 @@ pub(crate) async fn move_out(
     let (name, path) = match at {
         Some((name, path)) => (name.to_string(), path.to_path_buf()),
         None => {
-            let name = free_worktree_name(app, &stem);
+            let name = free_worktree_name(app, &stem).await;
             let path = app.cfg.worktree_path(&name);
             (name, path)
         }
@@ -204,18 +204,31 @@ pub(crate) fn branch_leaf(branch: &str) -> String {
     stem.chars().take(48).collect()
 }
 
-/// `stem`, or the first `stem-N` with no directory of that name.
+/// `stem`, or the first `stem-N` with no directory, workspace or session of that
+/// name.
 ///
 /// Suffixed rather than refused: a tree from earlier work on the same branch may
 /// still be sitting there, which is a reason to pick another name, not to stop.
-pub(crate) fn free_worktree_name(app: &Arc<AppState>, stem: &str) -> String {
+/// A name archived sessions still point at is taken too, even with its tree gone:
+/// teardown and archive write recovery to every session in a workspace by name, so
+/// a new tree under it overwrote the old conversations' way back.
+pub(crate) async fn free_worktree_name(app: &Arc<AppState>, stem: &str) -> String {
+    let taken: std::collections::HashSet<String> = {
+        let inner = app.inner.read().await;
+        inner
+            .workspaces
+            .keys()
+            .cloned()
+            .chain(inner.sessions.values().map(|s| s.workspace.clone()))
+            .collect()
+    };
     for n in 1..100 {
         let name = if n == 1 {
             stem.to_string()
         } else {
             format!("{stem}-{n}")
         };
-        if !app.cfg.worktree_path(&name).exists() {
+        if !taken.contains(&name) && !app.cfg.worktree_path(&name).exists() {
             return name;
         }
     }
@@ -803,4 +816,25 @@ pub(crate) async fn switch_main_to_pr(
     // The pane must be right about what is checked out the moment it changes.
     let _ = app.reconcile(MAIN).await;
     Ok(MAIN.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name archived sessions still point at is not free, though its tree is gone.
+    #[tokio::test]
+    async fn a_name_archived_sessions_point_at_is_not_reused() {
+        let (app, dir) = crate::testutil::app("free-name");
+        assert_eq!(free_worktree_name(&app, "work").await, "work");
+        {
+            let mut inner = app.inner.write().await;
+            let id = uuid::Uuid::new_v4();
+            let mut s = crate::model::Session::new(id, "work".to_string(), dir.clone(), None);
+            s.set_state(crate::model::State::Archived { resumable: true });
+            inner.sessions.insert(id, s);
+        }
+        assert_eq!(free_worktree_name(&app, "work").await, "work-2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
