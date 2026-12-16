@@ -2881,8 +2881,11 @@ const isNudgeable = (/** @type {import('../snapshot').SessionView} */ s) =>
   // old bar did.
   && s.interrupted;
 
-/** The ids the strip was closed on: ✕ holds until a different set is cut off. */
-let nudgeDismissed = '';
+/** The ids the strip was closed on: ✕ holds until a session outside them is cut
+ *  off. A set that only shrank is the same restart being worked through, as each
+ *  session leaves it the moment Continue gets it going, and comparing the whole
+ *  set brought the card back for every one of them. */
+let nudgeDismissed = /** @type {Set<string>} */ (new Set());
 
 /** Per checkout path, the ids the restart cut off mid-turn; see `renderNudge`. */
 const restartCut = new Map();
@@ -2928,7 +2931,7 @@ function renderNudge() {
     })
     .filter((x) => x.ids.length);
   const ids = by.flatMap((x) => x.ids).sort().join(',');
-  const want = !!ids && ids !== nudgeDismissed;
+  const want = by.some((x) => x.ids.some((id) => !nudgeDismissed.has(id)));
   if (bar.hidden === !want && bar.dataset.ids === ids) return;
   bar.dataset.ids = ids;
   bar.hidden = !want;
@@ -2949,13 +2952,13 @@ function renderNudge() {
   // The press is the answer, so the card goes with it: a session that does not
   // leave `ready` at once would otherwise hold it up beside a done Dismiss.
   go.onclick = async () => {
-    nudgeDismissed = ids;
+    nudgeDismissed = new Set(ids.split(','));
     renderNudge();
     for (const x of by) await nudgeAll(x.c);
   };
   const close = el('button', 'railnudge-x', 'Dismiss');
   close.title = 'Hide until a restart cuts other sessions off';
-  close.onclick = () => { nudgeDismissed = ids; renderNudge(); };
+  close.onclick = () => { nudgeDismissed = new Set(ids.split(',')); renderNudge(); };
   acts.append(go, close);
   bar.replaceChildren(mark, say, why, acts);
 }
