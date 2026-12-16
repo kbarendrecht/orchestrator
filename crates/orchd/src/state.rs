@@ -591,7 +591,8 @@ impl Drop for ParkReservation<'_> {
 pub struct Occupancy {
     /// Sessions that occupy it now ([`occupies`]), oldest first.
     pub live: Vec<SessionId>,
-    /// A session auto-resume has not reached yet, which holds its tree as much.
+    /// A session coming back, which holds its tree as much: see
+    /// [`AppState::waiting`].
     pub waiting: Option<SessionId>,
 }
 
@@ -3094,14 +3095,16 @@ impl AppState {
         self.occupancy_in(&inner, workspace)
     }
 
-    /// The session in `workspace` that auto-resume has not reached yet.
+    /// The session in `workspace` that is coming back: one auto-resume has not
+    /// reached yet, one the fold put to sleep, or one stopped from outside.
     ///
-    /// See [`AppState::auto_resuming`]: it holds its tree until auto-resume is
-    /// done, or a resume that failed would hold it for good.
+    /// See [`AppState::auto_resuming`]: the first holds its tree until auto-resume
+    /// is done, or a resume that failed would hold it for good. The other two hold
+    /// it until they are woken or their row is closed (`api::kill_session`): their
+    /// exit already kept the drawer and main for them, so letting a new session
+    /// take the tree handed it both, and the wake was then refused.
     fn waiting(&self, inner: &Inner, workspace: &str) -> Option<SessionId> {
-        if !self.auto_resuming.load(std::sync::atomic::Ordering::SeqCst) {
-            return None;
-        }
+        let resuming = self.auto_resuming.load(std::sync::atomic::Ordering::SeqCst);
         let pending = self
             .pending_resume
             .lock()
@@ -3109,7 +3112,11 @@ impl AppState {
         inner
             .sessions
             .values()
-            .filter(|s| s.workspace == workspace && !s.state.is_live() && pending.contains(&s.id))
+            .filter(|s| {
+                s.workspace == workspace
+                    && !s.state.is_live()
+                    && (s.asleep || s.killed.is_some() || (resuming && pending.contains(&s.id)))
+            })
             .min_by_key(|s| (s.created_at, s.id))
             .map(|s| s.id)
     }
@@ -5307,7 +5314,8 @@ mod tests {
 
     /// The one occupancy rule, in every workspace alike: live state with no pid
     /// yet occupies (the spawn window), live state with a dead pid does not (§8b),
-    /// and a session auto-resume has not reached occupies until auto-resume ends.
+    /// a session auto-resume has not reached occupies until auto-resume ends, and
+    /// a sleeper or a stopped row occupies until it is woken or closed.
     #[tokio::test]
     async fn occupancy_is_one_rule_for_every_workspace() {
         use std::sync::atomic::Ordering::SeqCst;
@@ -5358,6 +5366,30 @@ mod tests {
         assert!(
             app.occupancy("c").await.is_empty(),
             "a resume that never came holds nothing once auto-resume is over"
+        );
+
+        // A sleeper and a row stopped from outside are coming back too, and their
+        // exit kept the drawer and main for them, so the tree stays theirs until
+        // they wake or their row is closed.
+        let (asleep, stopped) = (Uuid::new_v4(), Uuid::new_v4());
+        {
+            let mut inner = app.inner.write().await;
+            for (id, ws) in [(asleep, "d"), (stopped, "e")] {
+                let mut s =
+                    Session::new(id, ws.to_string(), std::path::PathBuf::from("/tmp"), None);
+                s.set_state(State::Exited);
+                inner.sessions.insert(id, s);
+            }
+            inner.sessions.get_mut(&asleep).expect("asleep").asleep = true;
+            inner.sessions.get_mut(&stopped).expect("stopped").killed =
+                Some(crate::model::Killed::Outside);
+        }
+        assert_eq!(app.occupancy("d").await.holder(), Some(asleep));
+        assert_eq!(app.occupancy("e").await.holder(), Some(stopped));
+        app.with_session(asleep, |s| s.asleep = false).await;
+        assert!(
+            app.occupancy("d").await.is_empty(),
+            "a closed row holds nothing"
         );
     }
 
