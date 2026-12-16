@@ -479,7 +479,7 @@ async function openReviewed() {
 /** Ask the host to open a checkout, with what the review answered if it ran.
  *
  *  The resume question is the host's, and it is asked here the same way the rail
- *  asks it — see `rail.addCheckout`, which is the other caller of this route.
+ *  asks it — see `checkouts.addCheckout`, which is the other caller of this route.
  *
  *  @param {string} path
  *  @param {ReturnType<typeof reviewed>} [settings]
