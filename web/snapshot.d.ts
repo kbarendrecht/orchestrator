@@ -466,7 +466,7 @@ children: Array<number>, };
  * PR afresh (`locate::locate_pr`) and refuses on what it finds, and this is what
  * the row offers until then.
  */
-export type Press = { "kind": "open" } | { "kind": "running", session: string, command: string, } | { "kind": "refused", why: string, };
+export type Press = { "kind": "open", verbs: Array<string>, } | { "kind": "running", session: string, command: string, } | { "kind": "refused", why: string, };
 
 export type ProcKind = { "kind": "managed", command: Array<string>, } | { "kind": "shell", exit_code: number | null, };
 
