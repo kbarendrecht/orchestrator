@@ -162,6 +162,37 @@ async function startReview(/** @type {number} */ n) {
   }
 }
 
+/** The shown count at the last draw, and the checkout and filter it was for. A
+ *  drop to zero only counts against the same key, so a checkout switch, the
+ *  filter toggle or the first poll never reads as the queue being worked off. */
+let lastShown = /** @type {{ key: string, n: number } | null} */ (null);
+
+const CONFETTI = ['--attn', '--work', '--ok', '--bad', '--co-1', '--co-3', '--co-5'];
+
+/** A burst out of the pane for an emptied queue. On `body`, so the pane's paint
+ *  signature never sees it, and each piece removes itself when it lands. */
+function confetti(/** @type {HTMLElement} */ from) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = from.getBoundingClientRect();
+  const css = getComputedStyle(document.documentElement);
+  for (let i = 0; i < 40; i++) {
+    const bit = el('div', 'confetti');
+    bit.style.left = `${box.left + Math.random() * box.width}px`;
+    bit.style.top = `${box.top + Math.min(box.height, 60) / 2}px`;
+    bit.style.background = css.getPropertyValue(/** @type {string} */ (CONFETTI[i % CONFETTI.length]));
+    document.body.appendChild(bit);
+    const dx = (Math.random() - 0.5) * 260;
+    const up = 120 + Math.random() * 180;
+    const spin = (Math.random() - 0.5) * 1080;
+    const run = bit.animate([
+      { transform: 'translate(0,0) rotate(0deg)', opacity: 1, easing: 'cubic-bezier(.2,.7,.4,1)' },
+      { transform: `translate(${dx * 0.6}px,${-up}px) rotate(${spin / 2}deg)`, opacity: 1, offset: 0.35, easing: 'cubic-bezier(.5,0,.9,.6)' },
+      { transform: `translate(${dx}px,${box.height / 2 + 40}px) rotate(${spin}deg)`, opacity: 0 },
+    ], { duration: 1300 + Math.random() * 400 });
+    run.onfinish = () => bit.remove();
+  }
+}
+
 function renderReviews() {
   const block = $('rvblock');
   const head = $('rvhead');
@@ -183,6 +214,7 @@ function renderReviews() {
     // Once, not on every render. `render()` reaches this several times a second
     // while an agent works, and the six writes below change nothing after the
     // first — including two that null the paint guards this module exists for.
+    lastShown = null;
     if (!block.hidden) {
       head.replaceChildren();
       list.replaceChildren();
@@ -239,6 +271,8 @@ function renderReviews() {
        simply absent in that case — the block above returns before this — because a
        pane explaining that it does not apply is the chrome a fresh install reads as
        a fault. The compiler agrees: `rv.state` cannot be `'off'` here. */
+    // A failed poll breaks the run, so its recovery to zero is not a celebration.
+    lastShown = null;
     const pending = !rv || rv.state === 'pending';
     // `reason` belongs to the degraded variant alone; the others simply have none.
     const why = rv && 'reason' in rv ? rv.reason : '';
@@ -283,6 +317,9 @@ function renderReviews() {
   const narrow = filterable && requestedOnly;
   const rows = (rv.actionable || []).filter((r) => !narrow || r.requested);
   const blocked = (rv.blocked || []).filter((r) => !narrow || r.requested);
+  const shownKey = `${activeCheckout().path}|${narrow}`;
+  if (lastShown?.key === shownKey && lastShown.n > 0 && !rows.length) confetti(block);
+  lastShown = { key: shownKey, n: rows.length };
   if (drawHead) {
     /* The number alone. `waiting` named what the rows under it already are, and
        the dot that joins it to the age was doing the joining either way — so the

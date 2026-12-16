@@ -2229,6 +2229,8 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 /* A stack of toasts, newest at the bottom. The container ignores the pointer so
    it never swallows a click meant for the terminal under it; an error row turns
    the pointer back on so its text can be selected and copied. */
+/* The review queue's burst when it empties; never in the way of a click. */
+.confetti{position:fixed;width:6px;height:9px;border-radius:1px;pointer-events:none;z-index:98}
 .toaststack{
   position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:99;
   display:flex;flex-direction:column;align-items:center;gap:8px;
