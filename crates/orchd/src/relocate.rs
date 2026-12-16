@@ -451,8 +451,10 @@ const CARRY_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 ///
 /// Pressed from one session, and the branch travels because the conversation is
 /// about it (`git::move_branch_out` carries the uncommitted work with it); main is
-/// left on base rather than detached. Every other live session in main goes too,
-/// because main's one branch is the one leaving — the swap's rule, for its reason.
+/// left on base rather than detached. When main is on a branch, every live session
+/// in main is about that branch, and a worktree takes one, so a second live session
+/// refuses the move. When main is on base, nothing in main moves and only the
+/// pressed session goes.
 ///
 /// The refusals are the swap's, for the same reasons: an agent mid-turn in main
 /// would have the tree replaced under it, and a stopped rebase cannot switch at
@@ -492,14 +494,33 @@ pub async fn move_out_of_main(
              so let that turn finish first"
         );
     }
-    /* **Every live session in main goes with the branch, as in the swap.** Main has
-    one branch, so a live session there is about the branch that is leaving, and one
-    left behind sits on base with its work in another tree — the stranding
-    `check_moves_landed` exists to say out loud. Picked before git runs, like the
-    swap, so a reconcile in between cannot change the answer. The pressed session
-    goes first when it is live, because it is the one the response describes. */
+    /* **Main on base does not move, so nobody else in main goes.** The work gets a
+    branch cut for it and main stays where it was (`git::move_branch_out`), so the
+    other sessions there are about base and not about what is leaving. Taking them
+    along landed several live sessions in one worktree, and a restart then resumed
+    only the oldest. */
+    let main = app.cfg.main_checkout.clone();
+    let on_base = crate::proc::run_blocking("reading main's branch", {
+        let (main, base) = (main.clone(), app.cfg.base());
+        move || {
+            let branch = crate::git::current_branch(&main)?;
+            anyhow::Ok(base.checkout_branch(&main).as_deref() == Some(branch.as_str()))
+        }
+    })
+    .await??;
+    /* **On a branch, every live session in main is about it**, and one left behind
+    sits on base with its work in another tree, the stranding `check_moves_landed`
+    exists to say out loud. A worktree takes one session, so a second one refuses
+    the move rather than piling into it, the swap's `pick_incoming` rule. Picked
+    before git runs, like the swap, so a reconcile in between cannot change the
+    answer. The pressed session goes first when it is live, because it is the one
+    the response describes. */
     let travelling: Vec<(SessionId, crate::model::State)> = {
-        let mut ids = travelling_from(&app, MAIN).await;
+        let mut ids = if on_base {
+            Vec::new()
+        } else {
+            travelling_from(&app, MAIN).await
+        };
         if live {
             ids.retain(|s| *s != id);
             ids.insert(0, id);
@@ -510,8 +531,24 @@ pub async fn move_out_of_main(
         }
         with_state
     };
+    if travelling.len() > 1 {
+        let inner = app.inner.read().await;
+        let other = travelling
+            .iter()
+            .map(|(s, _)| *s)
+            .find(|s| *s != id)
+            .unwrap_or(id);
+        let short = crate::model::short_id(&other);
+        let who = match inner.sessions.get(&other).and_then(|s| s.label()) {
+            Some(label) => format!("{label}, {short}"),
+            None => short,
+        };
+        refuse!(
+            "another live session is on main's branch ({who}); a worktree takes one \
+             session, so close it first"
+        );
+    }
 
-    let main = app.cfg.main_checkout.clone();
     let out = crate::carry::move_out(&app, &held, None).await?;
     let crate::carry::MovedOut {
         name,
@@ -1159,6 +1196,99 @@ mod tests {
             msg.contains(&crate::model::short_id(&busy)),
             "and names who: {msg}"
         );
+    }
+
+    /// A repo with one empty commit on `branch`, and an app over it with several
+    /// sessions allowed in main and a remote base of `upstream/develop`.
+    fn several_in_main(tag: &str, branch: &str) -> (Arc<AppState>, std::path::PathBuf) {
+        let dir = crate::testutil::scratch(tag);
+        let git = |args: &[&str]| crate::testutil::git(&dir, args);
+        git(&["init", "-q", "-b", "develop"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ]);
+        if branch != "develop" {
+            git(&["switch", "-q", "-c", branch]);
+        }
+        let app = crate::testutil::app_at(
+            &dir,
+            r#""upstream_ref":"upstream/develop","allow_several_in_main":true"#,
+        );
+        (app, dir)
+    }
+
+    /// A session in main, in `state`.
+    async fn in_main(
+        app: &Arc<AppState>,
+        dir: &std::path::Path,
+        state: crate::model::State,
+    ) -> SessionId {
+        let mut s = crate::model::Session::new(Uuid::new_v4(), MAIN.into(), dir.into(), None);
+        s.set_state(state);
+        let id = s.id;
+        app.inner.write().await.sessions.insert(id, s);
+        id
+    }
+
+    fn idle() -> crate::model::State {
+        crate::model::State::YourTurn {
+            since: std::time::SystemTime::now(),
+            reason: crate::model::TurnReason::Ready,
+        }
+    }
+
+    /// Main on a branch: every live session there is about it and a worktree
+    /// takes one, so a second one refuses the move instead of piling into the tree.
+    #[tokio::test]
+    async fn a_move_out_of_a_branch_refuses_a_second_live_session() {
+        let (app, dir) = several_in_main("move-out-two-on-branch", "story");
+        let pressed = in_main(&app, &dir, idle()).await;
+        let other = in_main(&app, &dir, idle()).await;
+        let err = move_out_of_main(State(app.clone()), Path(pressed))
+            .await
+            .expect_err("two live sessions cannot share one worktree");
+        let msg = format!("{:#}", err.0);
+        assert!(msg.contains("a worktree takes one"), "says why: {msg}");
+        assert!(
+            msg.contains(&crate::model::short_id(&other)),
+            "and names who: {msg}"
+        );
+        assert_eq!(crate::git::current_branch(&dir).unwrap(), "story");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Main on base does not move, so the other sessions there are about base and
+    /// stay. Taking them along put several live sessions in one worktree, and a
+    /// restart then resumed only the oldest.
+    #[tokio::test]
+    async fn a_move_out_of_base_leaves_the_other_sessions_in_main() {
+        let (app, dir) = several_in_main("move-out-two-on-base", "develop");
+        let pressed = in_main(&app, &dir, crate::model::State::Exited).await;
+        let other = in_main(&app, &dir, idle()).await;
+        let out = match move_out_of_main(State(app.clone()), Path(pressed)).await {
+            Ok(Json(out)) => out,
+            Err(e) => panic!("move out: {:#}", e.0),
+        };
+        let name = out["workspace"].as_str().expect("a new tree").to_string();
+        assert_eq!(out["moved_out"], json!([]), "no live session moved");
+        let inner = app.inner.read().await;
+        assert_eq!(
+            inner.sessions[&pressed].workspace, name,
+            "the pressed one went"
+        );
+        assert_eq!(inner.sessions[&other].workspace, MAIN, "the other stayed");
+        assert!(inner.sessions[&other].state.is_live());
+        drop(inner);
+        assert_eq!(crate::git::current_branch(&dir).unwrap(), "develop");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A conversation travels with its branch, and the *record's* branch is what
