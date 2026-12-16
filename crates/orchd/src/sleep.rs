@@ -269,103 +269,6 @@ fn sleepable(s: &Session) -> bool {
     sheddable(s) && shed_cost(s, false) == Shed::AtPrompt
 }
 
-/// Which sessions sleep in each *other* open project: the project's folder name,
-/// and each sleeper as `ListAgents` would name it without its suffix — its
-/// worktree, or the folder name for one in main.
-///
-/// For the line `ListAgents` gets: a sleeping session has no process, so Claude
-/// Code's own list cannot show it, and this daemon only knows its own. The other
-/// projects' daemons persist `asleep` in their `sessions.json`, under the host's
-/// `checkouts/<key>`, so this **reads** them; it writes nothing that is not its own.
-/// Blocking: call it off the runtime. A file that will not read counts as none.
-pub fn asleep_elsewhere(own: &std::path::Path) -> Vec<(String, Vec<String>)> {
-    let Some(host) = host_dir() else {
-        return Vec::new();
-    };
-    asleep_under(&host, own)
-}
-
-fn host_dir() -> Option<std::path::PathBuf> {
-    let here = crate::config::Config::config_dir().ok()?;
-    Some(crate::instance::host_config_dir(&here))
-}
-
-fn read_json(p: std::path::PathBuf) -> Option<serde_json::Value> {
-    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
-}
-
-/// The other open projects, each with its folder name and its state directory.
-fn other_projects(
-    host: &std::path::Path,
-    own: &std::path::Path,
-) -> Vec<(String, std::path::PathBuf)> {
-    let Some(open) = read_json(host.join("host.json")) else {
-        return Vec::new();
-    };
-    open.get("checkouts")
-        .and_then(|c| c.as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|c| c.as_str().map(std::path::PathBuf::from))
-        .filter(|c| c != own)
-        .filter_map(|c| {
-            let name = c.file_name()?.to_string_lossy().into_owned();
-            Some((
-                name,
-                host.join("checkouts")
-                    .join(crate::instance::checkout_key(&c)),
-            ))
-        })
-        .collect()
-}
-
-/// [`asleep_elsewhere`] under a given host config dir, so a test needs no
-/// process-wide `ORCHD_CONFIG_DIR`.
-fn asleep_under(host: &std::path::Path, own: &std::path::Path) -> Vec<(String, Vec<String>)> {
-    other_projects(host, own)
-        .into_iter()
-        .filter_map(|(project, dir)| {
-            let records = read_json(dir.join("sessions.json"))?;
-            let names: Vec<String> = records
-                .as_array()?
-                .iter()
-                .filter(|r| r.get("asleep").and_then(|a| a.as_bool()) == Some(true))
-                .filter_map(|r| r.get("workspace")?.as_str())
-                .map(|ws| {
-                    if ws == "main" {
-                        project.clone()
-                    } else {
-                        ws.to_string()
-                    }
-                })
-                .collect();
-            (!names.is_empty()).then_some((project, names))
-        })
-        .collect()
-}
-
-/// Each other open project's daemon port, read off the hook settings it wrote:
-/// every HTTP hook there names `http://127.0.0.1:<port>/hooks/…`. For waking a
-/// sleeper over there; a project whose file will not read is left out.
-pub fn other_ports(own: &std::path::Path) -> Vec<(String, u16)> {
-    let Some(host) = host_dir() else {
-        return Vec::new();
-    };
-    ports_under(&host, own)
-}
-
-fn ports_under(host: &std::path::Path, own: &std::path::Path) -> Vec<(String, u16)> {
-    other_projects(host, own)
-        .into_iter()
-        .filter_map(|(project, dir)| {
-            let raw = std::fs::read_to_string(dir.join("hooks.json")).ok()?;
-            let rest = raw.split("http://127.0.0.1:").nth(1)?;
-            let port = rest.split('/').next()?.parse().ok()?;
-            Some((project, port))
-        })
-        .collect()
-}
-
 /// The workspace a `ListAgents` name points at: the name less its two-character
 /// suffix (`striped-rambling-hippo-3a`), and `main` when that is the project's
 /// own folder name, which is what Claude Code calls a session in main. `None`
@@ -381,7 +284,7 @@ pub fn workspace_of_name(name: &str, checkout: &std::path::Path) -> Option<Strin
     })
 }
 
-/// A `ListAgents` name less its two-character suffix: what [`asleep_elsewhere`]
+/// A `ListAgents` name less its two-character suffix: what `siblings::asleep`
 /// lists a sleeper as.
 pub fn base_of_name(name: &str) -> Option<&str> {
     let (base, suffix) = name.rsplit_once('-')?;
@@ -792,60 +695,6 @@ mod tests {
             list_note(1, 0, &[]).as_deref(),
             Some("orchd woke 1 sleeping session in this project for this list.")
         );
-    }
-
-    /// Other projects' sleepers are counted from their own records, this project
-    /// and a project with none are left out, and a closed project is not read.
-    #[test]
-    fn other_projects_sleepers_are_counted_from_their_records() {
-        let host = std::env::temp_dir().join(format!("orchd-sleepers-{}", uuid::Uuid::new_v4()));
-        let (own, other, quiet, closed) = (
-            std::path::Path::new("/w/orchestrator"),
-            std::path::Path::new("/w/scienta"),
-            std::path::Path::new("/w/werkenbij"),
-            std::path::Path::new("/w/old"),
-        );
-        let write = |checkout: &std::path::Path, records: &str| {
-            let dir = host
-                .join("checkouts")
-                .join(crate::instance::checkout_key(checkout));
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("sessions.json"), records).unwrap();
-        };
-        write(own, r#"[{"asleep":true,"workspace":"w"}]"#);
-        write(
-            other,
-            r#"[{"asleep":true,"workspace":"dense"},{"asleep":true,"workspace":"main"},{"asleep":false,"workspace":"x"},{}]"#,
-        );
-        write(quiet, r#"[{"asleep":false,"workspace":"q"}]"#);
-        write(closed, r#"[{"asleep":true,"workspace":"c"}]"#);
-        std::fs::write(
-            host.join("host.json"),
-            r#"{"checkouts":["/w/orchestrator","/w/scienta","/w/werkenbij"]}"#,
-        )
-        .unwrap();
-
-        assert_eq!(
-            asleep_under(&host, own),
-            vec![(
-                "scienta".to_string(),
-                vec!["dense".to_string(), "scienta".to_string()]
-            )],
-            "a sleeper in main goes by the project's folder name"
-        );
-        let hooks = host
-            .join("checkouts")
-            .join(crate::instance::checkout_key(other));
-        std::fs::write(
-            hooks.join("hooks.json"),
-            r#"{"hooks":{"Stop":[{"hooks":[{"type":"http","url":"http://127.0.0.1:41749/hooks/stop"}]}]}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            ports_under(&host, own),
-            vec![("scienta".to_string(), 41749)]
-        );
-        let _ = std::fs::remove_dir_all(&host);
     }
 
     /// A `ListAgents` name points at a worktree, or at main by the project's
