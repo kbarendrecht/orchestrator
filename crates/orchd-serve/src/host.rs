@@ -125,10 +125,10 @@ pub struct Checkout {
     pub icon_file: Option<String>,
 }
 
-/// A badge drawn from the project's name rather than from an image.
+/// A badge style you picked over auto.
 ///
-/// Both are generated in the page from a hash of the name, so a project with no
-/// image of its own gets one too.
+/// The two drawn ones are generated in the page from a hash of the name, so a
+/// project with no image of its own gets one too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(
@@ -141,6 +141,8 @@ pub enum IconStyle {
     Gradient,
     /// A mirrored pixel grid, no letters.
     Identicon,
+    /// The GitHub owner's avatar, skipping an image auto found in the project.
+    Avatar,
 }
 
 /// What you called a checkout and which colour you gave it, keyed on its path in
@@ -521,7 +523,10 @@ impl Host {
                     "auto" => None,
                     "gradient" => Some(IconStyle::Gradient),
                     "identicon" => Some(IconStyle::Identicon),
-                    other => anyhow::bail!("an icon is auto, gradient or identicon, got {other}"),
+                    "avatar" => Some(IconStyle::Avatar),
+                    other => {
+                        anyhow::bail!("an icon is auto, gradient, identicon or avatar, got {other}")
+                    }
                 };
             }
             // "" clears it, back to what the checkout has of its own.

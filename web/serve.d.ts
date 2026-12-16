@@ -159,12 +159,12 @@ label: string,
 source: string, };
 
 /**
- * A badge drawn from the project's name rather than from an image.
+ * A badge style you picked over auto.
  *
- * Both are generated in the page from a hash of the name, so a project with no
- * image of its own gets one too.
+ * The two drawn ones are generated in the page from a hash of the name, so a
+ * project with no image of its own gets one too.
  */
-export type IconStyle = "gradient" | "identicon";
+export type IconStyle = "gradient" | "identicon" | "avatar";
 
 /**
  * A project opened before, newest first. The path is absolute; the name is its

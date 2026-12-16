@@ -122,6 +122,7 @@ function renderProjectColours() {
 function badgeSource(c) {
   if (c.icon === 'identicon') return { says: 'a pattern drawn from its name', image: false };
   if (c.icon === 'gradient') return { says: 'a gradient drawn from its name', image: false };
+  if (c.icon === 'avatar' && ownerAvatar(c)) return { says: `its GitHub owner's avatar, ${c.repo?.split('/')[0]}`, image: true };
   if (c.icon_file) return { says: `${c.icon_file.split('/').pop()}, the file you picked`, image: true };
   if (c.image) return { says: `${c.image_file}, found in the project`, image: true };
   if (ownerAvatar(c)) return { says: `its GitHub owner's avatar, ${c.repo?.split('/')[0]}`, image: true };
@@ -159,6 +160,7 @@ function renderProjectIcon(c, label) {
     ['Auto', `${c.name}'s own image, else its GitHub owner's avatar, else a gradient`, !c.icon && !c.icon_file, () => label({ icon: 'auto', icon_file: '' })],
     ['Gradient', 'two hues and the initial', c.icon === 'gradient', () => label({ icon: 'gradient' })],
     ['Pattern', 'a pattern drawn from the name, no letters', c.icon === 'identicon', () => label({ icon: 'identicon' })],
+    ...(ownerAvatar(c) ? [/** @type {[string, string, boolean, () => void]} */ (['GitHub', `${c.repo?.split('/')[0]}'s avatar, even when the project has an image`, c.icon === 'avatar', () => label({ icon: 'avatar' })])] : []),
     [fileShown ? (c.icon_file?.split('/').pop() ?? 'Image file…') : 'Image file…', c.icon_file ?? 'an image of your own: svg, png, ico, webp or jpg', fileShown, () => void pickFile()],
   ];
   for (const [text, title, on, act] of choices) {

@@ -598,7 +598,7 @@ export function ownerAvatar(/** @type {Target} */ c) {
  *  **Auto is a chain**: the image the host found or was given, then the GitHub
  *  owner's avatar, then the gradient. Each image that fails to load, offline or
  *  gone, hands over to the next rather than leaving a hole. A style you picked
- *  wins over all of it. The colour you picked sets the hue; with none, the name
+ *  wins over all of it, and the avatar style is that chain without the image. The colour you picked sets the hue; with none, the name
  *  does ([`badgeHues`]).
  *
  *  @param {Target} c
@@ -606,7 +606,8 @@ export function ownerAvatar(/** @type {Target} */ c) {
 export function checkoutBadge(c) {
   const node = el('span', 'co-badge');
   node.title = c.name;
-  const images = c.icon ? [] : [c.image, ownerAvatar(c)].filter((src) => src !== null);
+  const chain = c.icon === 'avatar' ? [ownerAvatar(c)] : c.icon ? [] : [c.image, ownerAvatar(c)];
+  const images = chain.filter((src) => src !== null);
   if (images.length) {
     const img = node.appendChild(el('img'));
     img.alt = '';
