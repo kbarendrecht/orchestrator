@@ -4184,7 +4184,10 @@ pub struct PrView {
 )]
 pub enum Press {
     /// A press starts the job, or hands it to the conversation on the branch.
-    Open,
+    /// `verbs` is what the PR asks for, most pressing first: `handle-review` when
+    /// threads wait on you, `fix-pr` when its checks are red or it conflicts. Empty
+    /// when it asks for nothing. The row draws the first; the rest are for a menu.
+    Open { verbs: Vec<String> },
     /// A pass is already working on this PR, and the row goes to it: `fix-pr` for
     /// a fix run, `handle-review` for a review pane.
     Running {
@@ -4248,7 +4251,23 @@ impl Inner {
                 why: Pass::holds_tree(&pass.command, ws),
             };
         }
-        Press::Open
+        Press::Open {
+            verbs: Self::verbs_for(p),
+        }
+    }
+
+    /// What a PR asks for, most pressing first. Handle leads because a reviewer is
+    /// waiting on it; the review pass leaves red CI alone, so a PR that needs both
+    /// still needs a fix after it.
+    fn verbs_for(p: &crate::forge::Pr) -> Vec<String> {
+        [
+            (p.needs_you, Pass::HANDLE_REVIEW),
+            (p.in_trouble(), Pass::FIX_PR),
+        ]
+        .into_iter()
+        .filter(|(asked, _)| *asked)
+        .map(|(_, verb)| verb.to_string())
+        .collect()
     }
 }
 
@@ -5415,6 +5434,37 @@ mod tests {
         drop(start);
     }
 
+    /// An open row names what the PR asks for, handle before fix, and nothing for
+    /// a PR that asks for nothing.
+    #[tokio::test]
+    async fn an_open_press_names_what_the_pr_asks_for() {
+        let app = app().await;
+        let pr =
+            |needs_you: bool, checks: crate::forge::Checks, mergeable: &str| crate::forge::Pr {
+                head_repo: Some("acme/repo".into()),
+                head_pushable: Some(true),
+                needs_you,
+                checks,
+                mergeable: mergeable.into(),
+                ..crate::testutil::pr(9)
+            };
+        let mut inner = app.inner.write().await;
+        inner.viewer = Some("me".into());
+        let verbs = |p| match inner.press_for(&p, None) {
+            Press::Open { verbs } => verbs,
+            other => panic!("not open: {other:?}"),
+        };
+        use crate::forge::Checks::{Failing, Passing};
+        assert!(verbs(pr(false, Passing, "MERGEABLE")).is_empty());
+        assert_eq!(verbs(pr(true, Passing, "MERGEABLE")), [Pass::HANDLE_REVIEW]);
+        assert_eq!(verbs(pr(false, Failing, "MERGEABLE")), [Pass::FIX_PR]);
+        assert_eq!(verbs(pr(false, Passing, "CONFLICTING")), [Pass::FIX_PR]);
+        assert_eq!(
+            verbs(pr(true, Failing, "MERGEABLE")),
+            [Pass::HANDLE_REVIEW, Pass::FIX_PR]
+        );
+    }
+
     /// What a PR row offers, in the order a press asks: a run already going is
     /// "go to it", then someone else's branch and a branch you may not push to are
     /// refused, then another pass holding the tree, and only then is it open.
@@ -5429,7 +5479,10 @@ mod tests {
         };
         let mut inner = app.inner.write().await;
         inner.viewer = Some("me".into());
-        assert_eq!(inner.press_for(&pr(1, true), None), Press::Open);
+        assert_eq!(
+            inner.press_for(&pr(1, true), None),
+            Press::Open { verbs: vec![] }
+        );
         assert!(
             matches!(inner.press_for(&pr(2, false), None), Press::Refused { why } if why.contains("cannot push")),
             "a branch you may not push to offered a button"
@@ -5499,7 +5552,10 @@ mod tests {
                 since: SystemTime::now(),
             });
         }
-        assert_eq!(inner.press_for(&pr, Some(id)), Press::Open);
+        assert_eq!(
+            inner.press_for(&pr, Some(id)),
+            Press::Open { verbs: vec![] }
+        );
     }
 
     /// The page is handed the holder the daemon refuses on, not the bare claim: a

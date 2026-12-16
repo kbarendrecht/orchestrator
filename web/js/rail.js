@@ -1170,15 +1170,14 @@ function prRow(/** @type {any} */ p) {
 
     // Both buttons are hand-triggered, and no poll result ever presses one: a PR
     // going red is not a reason for anything to start, which is what keeps the
-    // guard table a gate you read rather than one that trips behind you. A run can
-    // also arrive here already going, from a review handing on the CI it is not
-    // allowed to fix — still something a person set off, by sending the decisions.
+    // guard table a gate you read rather than one that trips behind you.
     /* **What a press can do is the daemon's answer** (`state::Press`), not rules
        copied here. The page used to work it out — the automation record for
        `fixing`, a session's pass for `handling`, `canPress` for whether a press
        could do what it says — and `canPress` had to change in step with `triage`
        whenever the hand-off learned something. It still missed a PR you may not
-       push to: both buttons, then a refusal on the press. */
+       push to: both buttons, then a refusal on the press. Which verb is the
+       daemon's too: `press.verbs`, most pressing first. */
     const press = p.press;
     const running = press.kind === 'running' ? press : null;
     if (running) {
@@ -1188,11 +1187,11 @@ function prRow(/** @type {any} */ p) {
       b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); setSelected(running.session); };
       row.appendChild(b);
     } else if (press.kind === 'open') {
-      /* **Handle or Fix, never both.** The review pass hands on the CI it is not
-         allowed to fix, so Handle already reaches what Fix would, and two verbs
-         on one row only took the title's room. */
-      if (needsResolve) row.appendChild(reviewButtons(p));
-      else if (needsFix) row.appendChild(actionButton(p, 'fix-pr', 'Fix'));
+      /* **One button, the first verb.** Two on one row only took the title's
+         room; a PR that also needs a fix shows Fix once the review is done. */
+      const [verb] = press.verbs;
+      if (verb === 'handle-review') row.appendChild(reviewButtons(p));
+      else if (verb === 'fix-pr') row.appendChild(actionButton(p, 'fix-pr', 'Fix'));
     } else if (needsResolve || needsFix) {
       /* No button whose only outcome is an error toast, and not silence either: a
          chip where the button would be, carrying the sentence the press would have

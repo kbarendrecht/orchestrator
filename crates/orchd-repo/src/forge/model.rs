@@ -186,6 +186,11 @@ impl Pr {
         }
     }
 
+    /// Red checks or a conflict: what a fix run is for.
+    pub fn in_trouble(&self) -> bool {
+        self.checks == Checks::Failing || self.mergeable == "CONFLICTING"
+    }
+
     /// Sort key for the rail PR group (§9):
     /// needs-resolving → failing → open and clean → draft.
     ///
@@ -202,7 +207,7 @@ impl Pr {
         if self.is_draft {
             return 4;
         }
-        if self.checks == Checks::Failing || self.mergeable == "CONFLICTING" {
+        if self.in_trouble() {
             return 1;
         }
         if self.checks == Checks::Pending {
