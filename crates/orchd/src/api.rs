@@ -828,7 +828,7 @@ pub async fn delete_session(
 /// [`discard_spawned`] so the agent's undo and the rail's delete cannot drift into
 /// meaning different things.
 async fn forget_session(app: &Arc<AppState>, id: SessionId) -> anyhow::Result<()> {
-    let (pty, archived, workspace) = {
+    let (pty, archived, workspace, pass) = {
         let inner = app.inner.read().await;
         let s = inner
             .sessions
@@ -838,6 +838,7 @@ async fn forget_session(app: &Arc<AppState>, id: SessionId) -> anyhow::Result<()
             s.pty.clone(),
             s.archived_transcript.clone(),
             s.workspace.clone(),
+            s.pass.clone(),
         )
     };
 
@@ -855,7 +856,13 @@ async fn forget_session(app: &Arc<AppState>, id: SessionId) -> anyhow::Result<()
         inner.sessions.remove(&id);
     }
     // What the exit watcher does once a session leaves, which it skips when this
-    // removed the record first: the processes, and main back to its base.
+    // removed the record first: the run's end, the processes, and main back to its
+    // base. Settling twice is harmless, a run is let go by the session that held it,
+    // and without it a fix run's record outlived its session and refused every press.
+    if let Some(pass) = pass {
+        app.run_ended(crate::state::RunExit { session: id, pass })
+            .await;
+    }
     crate::spawn::left_workspace(app, &workspace).await;
     if let Some(path) = archived {
         if let Err(e) = std::fs::remove_file(&path) {
