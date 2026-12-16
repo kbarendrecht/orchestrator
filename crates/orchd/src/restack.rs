@@ -106,12 +106,18 @@ pub(crate) fn by_hand(onto: &str, from: Option<&str>) -> String {
 }
 
 impl AppState {
-    /// The base branch's name, which no restack may push to.
-    fn base_branch(&self) -> Option<String> {
-        self.cfg
-            .upstream_ref
-            .split_once('/')
-            .map(|(_, b)| b.to_string())
+    /// The base branch's name, which no restack may push to. Resolved through
+    /// `Base` like every other reader, because a base of `origin/HEAD` names the
+    /// remote's default branch and not a branch called `HEAD`. Reads git, so off
+    /// the runtime.
+    async fn base_branch(&self) -> Option<String> {
+        let (base, main) = (self.cfg.base(), self.cfg.main_checkout.clone());
+        crate::proc::run_blocking("reading the base branch", move || {
+            base.checkout_branch(&main)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// The one restack orchd does unasked: the branch under an unpushed, idle,
@@ -224,7 +230,7 @@ impl AppState {
     /// it stopped at, if it did.
     pub(crate) async fn rebase_stack(&self, chain: Vec<String>, onto: String) -> Option<String> {
         let upstream = self.cfg.upstream_ref.clone();
-        let base = self.base_branch();
+        let base = self.base_branch().await;
         self.inner
             .write()
             .await
@@ -334,7 +340,7 @@ impl AppState {
                 .unwrap_or(lower);
             (path, branch, lower_branch, stack.clone())
         };
-        let (base, up) = (self.base_branch(), self.cfg.upstream_ref.clone());
+        let (base, up) = (self.base_branch().await, self.cfg.upstream_ref.clone());
         let lb = lower_branch.clone();
         orchd_base::proc::run_blocking("restacking", move || {
             let point = crate::overlap::restack_point(&path, &stack, &up);
@@ -442,5 +448,25 @@ impl AppState {
             };
             tell_at_push(&mut *self.inner.write().await, &m.upper, &note);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `origin/HEAD` is the remote's default branch, never a branch called `HEAD`:
+    /// with no remote to ask there is no base name at all, which is what
+    /// `Base::checkout_branch` answers for every other reader.
+    #[tokio::test]
+    async fn a_head_base_is_not_a_branch_called_head() {
+        let (app, _dir) =
+            crate::testutil::app_with("restack-head-base", r#""upstream_ref":"origin/HEAD""#);
+        assert_eq!(app.base_branch().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_named_base_is_its_branch() {
+        let (app, _dir) =
+            crate::testutil::app_with("restack-named-base", r#""upstream_ref":"origin/develop""#);
+        assert_eq!(app.base_branch().await.as_deref(), Some("develop"));
     }
 }
