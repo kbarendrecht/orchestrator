@@ -1834,7 +1834,7 @@ pub async fn tell_session(
         }
         return Ok(Json(json!({ "told": told, "queued": !told })));
     }
-    type_user_turn(&app, id, &text).await?;
+    app.type_user_turn(id, &text).await?;
     Ok(Json(json!({ "told": true })))
 }
 
@@ -1946,16 +1946,6 @@ pub(crate) async fn wake_for_a_message(app: &Arc<AppState>, id: SessionId) -> bo
     let app = app.clone();
     tokio::spawn(async move { wake(&app, vec![id]).await });
     true
-}
-
-/// See [`AppState::type_user_turn`]; kept here for the routes and `bank` that
-/// already call it by this path.
-pub(crate) async fn type_user_turn(
-    app: &Arc<AppState>,
-    id: SessionId,
-    text: &str,
-) -> anyhow::Result<()> {
-    app.type_user_turn(id, text).await
 }
 
 /// The two option values [`allow_outside`] offers, and the one a yes carries.

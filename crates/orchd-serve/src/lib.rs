@@ -1355,7 +1355,7 @@ fn start_pr_poller(app: Arc<AppState>) {
         // And branches asked about this run; see `session_heads_to_ask`.
         let mut heads_asked = std::collections::HashSet::new();
         loop {
-            app.inner.write().await.pr_polling = true;
+            app.inner.write().await.pr_poll.running = true;
             app.notify().await;
             // Off the runtime. The ladder ends at `gh auth token`, a bounded child
             // process whose pipes are drained on threads of their own, and this
@@ -1437,7 +1437,7 @@ fn start_pr_poller(app: Arc<AppState>) {
                             inner.prs = prs;
                             inner.note_session_prs();
                             inner.pr_error = None;
-                            inner.pr_fetched = Some(std::time::SystemTime::now());
+                            inner.pr_poll.fetched = Some(std::time::SystemTime::now());
                             drop(inner);
                             // One request per queued PR per poll, and the queue only
                             // holds PRs whose worktree is still here. A failure is
@@ -1535,8 +1535,7 @@ fn start_pr_poller(app: Arc<AppState>) {
             // Signals the refresh button that a fetch landed, success or not.
             {
                 let mut inner = app.inner.write().await;
-                inner.pr_poll += 1;
-                inner.pr_polling = false;
+                inner.pr_poll.land();
             }
             app.notify().await;
             next_tick(interval, &app.pr_refresh).await;
@@ -1751,7 +1750,7 @@ fn start_review_poller(app: Arc<AppState>) {
             // Fetch straight away on launch, so the queue is not blank for the
             // first period, then again on each period or whenever the refresh
             // button pulses `review_refresh`.
-            app.inner.write().await.reviews_polling = true;
+            app.inner.write().await.reviews_poll.running = true;
             app.notify().await;
             // `fetch` answers for itself: a configured `reviews_command` that
             // exits non-zero or prints something unreadable → `Degraded`, no
@@ -1799,9 +1798,8 @@ fn start_review_poller(app: Arc<AppState>) {
                 inner.reviews = state;
                 // Signals the refresh button that a fetch landed, even when the
                 // queue is byte-for-byte the same as before.
-                inner.reviews_poll = inner.reviews_poll.wrapping_add(1);
-                inner.reviews_polling = false;
-                inner.reviews_fetched = Some(std::time::SystemTime::now());
+                inner.reviews_poll.land();
+                inner.reviews_poll.fetched = Some(std::time::SystemTime::now());
             }
             app.notify().await;
 
