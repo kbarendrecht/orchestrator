@@ -138,7 +138,8 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   sleep.rs        quit agents idle at their prompt to give memory back; resume them later
   review_api.rs   the PR routes that start work, and the file pane's reads and
                   writes
-  state.rs        the daemon's owned state, snapshots, reconcile, durable writes
+  state.rs        the daemon's owned state, reconcile, durable writes; state/ holds
+                  its parts: view (the snapshot), stack, main_claim, inbox, session_prs
   store.rs        session record persistence, orphan reaping
   spawn.rs        session / worktree / process spawning
   worktree.rs     cutting a tree through the repo's own hook; teardown preflight,
