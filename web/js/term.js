@@ -356,7 +356,14 @@ function linkPaths(term, checkout, target) {
      the program asking for the mouse is vim or htop, and a row is theirs.
      The cost: a click on such a row no longer expands or collapses anything in
      Claude Code, and a click on a path that turns out not to be a file does
-     nothing at all. */
+     nothing at all.
+     **A drag from a held press selects, and the selection is ours.** Holding the
+     press kept a selection from ever starting on such a row, and in an agent pane
+     those are the rows people copy from. Replaying the press to Claude Code would
+     give the drag back, and it would also give Claude Code a press on a path it
+     may answer with its own pane. So past `DRAG_PX` the drag draws an xterm
+     selection itself (`term.select`, which works with reporting on), and the
+     release copies it, as Claude Code does with a selection of its own. */
   const claim = (/** @type {MouseEvent} */ e) => {
     const spot = term.element && cellUnder(term, term.element, e, agent);
     if (!spot) return null;
@@ -373,23 +380,64 @@ function linkPaths(term, checkout, target) {
       }, () => {});
     };
   };
+  /** The buffer cell a held press started on, once it has become a drag. */
+  /** @type {{ x: number, y: number } | null} */
+  let anchor = null;
+  let dragging = false;
+  /** The buffer cell under the pointer, clamped to the screen, 0-based. */
+  const spotOf = (/** @type {MouseEvent} */ ev) => {
+    const screen = term.element?.querySelector('.xterm-screen') ?? term.element;
+    const box = screen?.getBoundingClientRect();
+    if (!box || !(box.width > 0) || !(box.height > 0)) return null;
+    const col = Math.floor((ev.clientX - box.left) / (box.width / term.cols));
+    const row = Math.floor((ev.clientY - box.top) / (box.height / term.rows));
+    return {
+      x: Math.max(0, Math.min(term.cols, col)),
+      y: term.buffer.active.viewportY + Math.max(0, Math.min(term.rows - 1, row)),
+    };
+  };
+  const dragged = (/** @type {MouseEvent} */ ev) => {
+    if (!held || !anchor) return;
+    if (!dragging && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) <= DRAG_PX) return;
+    dragging = true;
+    const to = spotOf(ev);
+    if (!to) return;
+    const [a, b] = to.y < anchor.y || (to.y === anchor.y && to.x < anchor.x) ? [to, anchor] : [anchor, to];
+    term.select(a.x, a.y, (b.y - a.y) * term.cols + b.x - a.x);
+  };
+  /* On the window, so a drag released outside the pane still ends, and copies.
+     Only while a press is held, so a closed pane leaves no listener behind. */
+  const released = (/** @type {MouseEvent} */ e) => {
+    if (!held) return unheld();
+    const act = held;
+    const drew = dragging;
+    unheld();
+    if (term.element?.contains(/** @type {Node} */ (e.target))) e.stopPropagation();
+    if (!drew) { act(e); return; }
+    const text = term.getSelection();
+    if (text) void copyText(text).then((ok) => { if (ok) toast('copied the selection'); });
+  };
+  const unheld = () => {
+    held = null;
+    anchor = null;
+    dragging = false;
+    window.removeEventListener('mousemove', dragged, true);
+    window.removeEventListener('mouseup', released, true);
+  };
   term.element?.addEventListener('mousedown', (/** @type {MouseEvent} */ e) => {
     down = { x: e.clientX, y: e.clientY };
-    held = null;
+    unheld();
     if (e.button !== 0 || term.modes.mouseTrackingMode === 'none') return;
     const link = over;
     held = link ? (ev) => { if (over === link) link(ev); } : agent ? claim(e) : null;
     if (!held) return;
+    term.clearSelection();
+    anchor = spotOf(e);
+    window.addEventListener('mousemove', dragged, true);
+    window.addEventListener('mouseup', released, true);
     e.preventDefault();
     e.stopPropagation();
     term.focus();
-  }, true);
-  term.element?.addEventListener('mouseup', (/** @type {MouseEvent} */ e) => {
-    if (!held) return;
-    const act = held;
-    held = null;
-    e.stopPropagation();
-    act(e);
   }, true);
   /* **An OSC 8 hyperlink is xterm's own link, and it never reaches the provider
      below.** xterm checks its built-in OSC 8 provider first, and with no

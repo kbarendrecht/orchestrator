@@ -205,8 +205,13 @@ Shift extends a selection. Claude Code acts on that report: it opens a clicked
 path in a file pane of its own, beside the conversation, over the file this app
 just opened. So `term.js` takes the press in a capture listener on `term.element`,
 above both xterm listeners (the report and the linkifier), and runs the link's
-action from the release itself. Only while reporting is on. The cost is a drag
-that starts on a link, which Claude Code no longer sees and so selects nothing.
+action from the release itself. Only while reporting is on. A drag that starts
+on a held press is not given back to Claude Code, which would hand it a press on
+a path: past `DRAG_PX` the pane draws an xterm selection of its own and copies it
+on release. It used to select nothing at all, which on the rows an agent writes
+paths on is most of what people want to copy. An attempt to measure what Claude
+Code 2.1.351 does with a drag release failed: in a pty it opened no pane even for
+a plain click, so the safe answer is to give it no press at all.
 `page-check` holds it with a shell in SGR mouse mode: the word beside the path
 must be reported, the path must not. SGR because the drawer forwards `onData`
 only, and the older encoding arrives on `onBinary`.

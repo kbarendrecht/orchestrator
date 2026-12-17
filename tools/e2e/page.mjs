@@ -3767,6 +3767,29 @@ try {
   check(plainSent > 0 && besideSent === 0 && !besideOpened && earlyOpened && earlySent === 0,
     `an agent row with a path is ours, beside the path and before the underline, got ${JSON.stringify({ plainSent, besideSent, besideOpened, earlyOpened, earlySent })}`)
   await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('#fvoverlay.on'), null, { timeout: 5000 }).catch(() => {})
+
+  /* **A drag from that row selects**, because those are the rows people copy
+     from, and the selection is the pane's own: the agent still sees nothing, so
+     it has no press on a path to answer with a pane of its own. */
+  const beforeDrag = agentSent()
+  await page.waitForTimeout(600)
+  await page.mouse.move(rowed.path.x, rowed.path.y)
+  await page.waitForTimeout(300)
+  await page.mouse.down()
+  await page.mouse.move(rowed.beside.x, rowed.beside.y, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  const dragSent = agentSent() - beforeDrag
+  const dragOpened = await page.$eval('#fvoverlay', (o) => o.classList.contains('on')).catch(() => false)
+  const dragPicked = await page.evaluate(async (id) => {
+    const core = await import('/js/core.js')
+    for (const [key, entry] of core.terms) if (key.endsWith(`session:${id}`)) return entry.term.getSelection()
+    return null
+  }, mouser)
+  check(dragSent === 0 && !dragOpened && /p\.txt:2 in/.test(dragPicked ?? ''),
+    `a drag that starts on an agent row with a path selects it and the agent sees nothing, got ${JSON.stringify({ dragSent, dragOpened, dragPicked })}`)
+  if (dragOpened) await page.keyboard.press('Escape')
   await page.click(`#rail .sess[data-id="${session}"]`)
 
   /* --- sleep from a row's menu ------------------------------------------------ */
