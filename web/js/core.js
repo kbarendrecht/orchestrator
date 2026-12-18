@@ -2530,7 +2530,14 @@ export function setProcOrder(/** @type {string | null} */ wsId, /** @type {strin
    An id the list has never seen is a session created since you last dragged one,
    and `rail.js` puts those *above* the rows you placed — a worktree you have just
    cut is the newest thing there is, and sent to the bottom it fell off the end of
-   the rail the moment it appeared. See `inRailOrder`. */
+   the rail the moment it appeared. See `inRailOrder`.
+
+   **A group is an entry in the same list**, holding its members in their order.
+   Groups and the order are one value so that a drop which moves a row *and*
+   changes a group is one write, the property `dropSessionRow` relies on for the
+   order alone. A list written before groups existed is a list with none. */
+/** @typedef {{ g: string, name: string, members: string[], folded?: boolean }} RailGroup */
+/** @type {Record<string, (string | RailGroup)[]>} */
 export let sessionOrder = (() => {
   try {
     return JSON.parse(localStorage.getItem('orch.sessionOrder') || '{}') || {};
@@ -2539,7 +2546,7 @@ export let sessionOrder = (() => {
   }
 })();
 
-/** @param {string} path @param {string[]} ids — empty clears the manual order. */
+/** @param {string} path @param {(string | RailGroup)[]} ids — empty clears the manual order. */
 export function setSessionOrder(path, ids) {
   sessionOrder = { ...sessionOrder };
   if (ids.length) sessionOrder[path] = ids;

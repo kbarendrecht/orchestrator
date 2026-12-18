@@ -680,10 +680,37 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .sess[data-menu-open]{background:var(--hover);box-shadow:inset 0 0 0 1px var(--faint-solid)}
 .sess[aria-current="true"][data-menu-open]{background:var(--raised)}
 .sess[aria-current="true"]{background:var(--raised)}
-/* Where a dragged session will land: a line on the edge of the row under the
-   pointer. An inset shadow rather than a border, so the line moves nothing. */
-.sess.drop-before{box-shadow:inset 0 2px 0 var(--text)}
-.sess.drop-after{box-shadow:inset 0 -2px 0 var(--text)}
+/* Where a dragged session will land: a straight bar in the gap on that edge of the
+   row under the pointer. It was an inset shadow, which follows the row's rounded
+   corners and bent into a curve at both ends. A pseudo-element, so it moves
+   nothing either. */
+.sess.drop-before::before,.sess.drop-after::after{
+  content:'';position:absolute;left:10px;right:10px;height:2px;border-radius:1px;
+  background:var(--text);pointer-events:none;
+}
+.sess.drop-before::before{top:-1px}
+.sess.drop-after::after{bottom:-1px}
+/* Held on the middle of a row long enough to group (`GROUP_HOLD_MS` in rail.js):
+   the row lights up on its own shape, no stroke. Mixed from `--raised` rather
+   than the panel, so it is one step past the selected row's fill in either
+   theme: from the panel, the light theme landed on the selected fill exactly, and
+   grouping onto the row you were on showed nothing. */
+.sess.drop-into,.sess.drop-into[aria-current="true"]{background:color-mix(in srgb,var(--text) 10%,var(--raised))}
+
+/* ---------- a group of sessions in the rail ----------
+   A head that is a row like any other, so it lines up and hovers like one. The
+   caret sits in the dot's column and the members indent by its width; the rail
+   draws no rules, so there is no guide line either. No count: the rows under it
+   are the count, and a folded head says what matters about them with the most
+   urgent member's dot and word. */
+.ghead{cursor:pointer}
+.gcaret{display:inline-flex;justify-content:center;width:6px;flex:0 0 auto;color:var(--ghost);line-height:0}
+.gcaret .caretr{display:inline-block;transition:transform .13s}
+.ghead[aria-expanded="true"] .gcaret .caretr{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.gcaret .caretr{transition:none}}
+.ghead:hover .gcaret{color:var(--text)}
+.ghead .sess-name{font-weight:450;color:var(--dim);opacity:1}
+.sess.member{padding-left:28px}
 .sess-row{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;height:var(--sess-h)}
 .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;background:#6B6B6B}
 .dot.blocked{background:var(--attn)}

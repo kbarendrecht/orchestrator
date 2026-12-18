@@ -351,7 +351,7 @@ let dragging = null;
  *  sessions and the worktrees' are drawn as two runs with main always first, so a
  *  drop from one onto the other could only move a row somewhere it would not be
  *  drawn; those drops are refused rather than silently ignored. */
-/** @type {{ id: string, path: string, list: string } | null} */
+/** @type {{ id: string | null, g: string | null, path: string, list: string } | null} */
 let rowDrag = null;
 
 /* **A drag that never said it ended is ended by the next pointer event.** Pointer
@@ -378,7 +378,7 @@ for (const ev of /** @type {const} */ (['pointermove', 'pointerdown'])) {
     if (ended) {
       rowDrag = null;
       dragging = null;
-      markDrop(null, false);
+      markDrop(null);
       renderRail();
     }
   }, true);
@@ -431,17 +431,77 @@ for (const type of /** @type {const} */ (['dragover', 'drop'])) {
 /** @type {HTMLElement | null} */
 let dropMark = null;
 
-/** Draw the drop line above or below `row`, or take it away with `null`.
+/** Draw where a drop on `row` lands — a line above or below it, or the row lit as
+ *  the one it would group with — or take the mark away with `null`. `first` is the
+ *  lower half of an open group's head, which is the top of the group, so it draws
+ *  the line under the head.
  *
  *  A class rather than a node, so a rail rebuild cannot leave a stray one behind:
  *  a rebuilt row is a fresh node without it, and the next `dragover`, a few
  *  hundred milliseconds later at most, puts it back. */
-function markDrop(/** @type {HTMLElement | null} */ row, /** @type {boolean} */ after) {
-  if (dropMark && dropMark !== row) dropMark.classList.remove('drop-before', 'drop-after');
+function markDrop(/** @type {HTMLElement | null} */ row, /** @type {DropZone | null} */ zone = null) {
+  if (dropMark && dropMark !== row) dropMark.classList.remove('drop-before', 'drop-after', 'drop-into');
   dropMark = row;
   if (!row) return;
-  row.classList.toggle('drop-before', !after);
-  row.classList.toggle('drop-after', after);
+  row.classList.toggle('drop-before', zone === 'before');
+  row.classList.toggle('drop-after', zone === 'after' || zone === 'first');
+  row.classList.toggle('drop-into', zone === 'into');
+}
+
+/** @typedef {'before' | 'after' | 'first' | 'into'} DropZone */
+/** @typedef {import('./core.js').RailGroup} RailGroup */
+/** @typedef {import('../snapshot').SessionView} SessionView */
+/** One line of a checkout's worktree run: a session, or a group and its live members. */
+/** @typedef {{ s: SessionView } | { g: RailGroup, members: SessionView[] }} RailItem */
+
+/** How long a drag has to rest on the middle of a row before a drop there groups.
+ *
+ *  **Sorting is the gesture you get, grouping the one you ask for.** Without the
+ *  hold the middle of every row was a group target, and a drag that only meant to
+ *  sort grouped whatever it crossed when let go a little early. While the pointer
+ *  moves, each row splits in two halves and a drop sorts, as it always did; held
+ *  still on the middle half this long, the row lights up and a drop groups.
+ *  0.7s was tried in the mock-up first and asked to be a fifth shorter. */
+const GROUP_HOLD_MS = 560;
+
+/** Where the pointer has rested during the current drag, and since when. A key
+ *  rather than the node, because a rebuild may replace the node under a pointer
+ *  that never moved. */
+let rest = { key: '', since: 0 };
+
+/** @returns {e is RailGroup} */
+const isGroup = (/** @type {string | RailGroup} */ e) => typeof e !== 'string';
+
+/** What a drop on `row` would do, from where the pointer is on it and how long it
+ *  has rested there.
+ *
+ *  @param {DragEvent} ev
+ *  @param {HTMLElement} row
+ *  @param {{ key: string, head: boolean, open: boolean, sameGroup: boolean }} on
+ *    `head` for a group's head, `open` for an unfolded one, `sameGroup` when the
+ *    row is a member of the group the dragged row is already in — where the only
+ *    thing to do is sort.
+ *  @returns {DropZone}
+ */
+function dropZone(ev, row, on) {
+  const box = row.getBoundingClientRect();
+  const f = box.height ? (ev.clientY - box.top) / box.height : 0;
+  const middle = f >= 0.25 && f <= 0.75;
+  const key = on.key + (middle ? ':mid' : '');
+  const now = performance.now();
+  if (rest.key !== key) rest = { key, since: now };
+  // Past the middle means after, which is the only way to reach the bottom.
+  /** @type {DropZone} */
+  let zone = f > 0.5 ? 'after' : 'before';
+  const groupable = rowDrag !== null && rowDrag.g === null && !on.sameGroup;
+  if (middle && groupable && now - rest.since >= GROUP_HOLD_MS) zone = 'into';
+  /* **The lower half of an open head is the top of its group.** Aiming at the
+     first place in a group is aiming at the line between the head and the first
+     member; read as "after the head" that dropped the row into the group's last
+     place, so nothing seemed to move. A group being dragged is never put inside
+     one, so for it this stays "after the whole group". */
+  if (on.head && on.open && zone === 'after' && rowDrag?.g === null) zone = 'first';
+  return zone;
 }
 
 /** The rail's own order for one checkout, with anything the order has never seen
@@ -453,12 +513,18 @@ function markDrop(/** @type {HTMLElement | null} */ row, /** @type {boolean} */ 
  *  @param {import('../snapshot').SessionView[]} list
  */
 function inRailOrder(path, list) {
-  /** @type {string[]} */
   const order = sessionOrder[path] ?? [];
   if (!order.length) return list.slice().sort(byNewest);
   // Built once rather than `indexOf` per comparison, which walks the list again
   // for every pair the sort looks at.
-  const at = new Map(order.map((id, i) => [id, i]));
+  /* A group's members rank at the group's place, in the group's own order, so the
+     list reads as one sequence whether or not the group is drawn. */
+  /** @type {Map<string, number>} */
+  const at = new Map();
+  order.forEach((e, i) => {
+    if (!isGroup(e)) at.set(e, i);
+    else e.members.forEach((m, j) => at.set(m, i + (j + 1) / (e.members.length + 1)));
+  });
   /* A session the order has never seen ranks **above** every placed row, not
      below. `created_ms` is an age, so `byNewest` ascending is newest first — and a
      worktree you have just cut is the newest thing there is. Sent to the bottom it
@@ -468,30 +534,232 @@ function inRailOrder(path, list) {
   return list.slice().sort((a, b) => rank(a) - rank(b) || byNewest(a, b));
 }
 
-/** Move one row to where another sits, and remember the whole list.
+/** The worktree run as it is drawn: each session on its own line, unless it is in
+ *  a group with at least one other live member, in which case the group stands at
+ *  its first member's place with every live member under it.
  *
- *  The whole list rather than the pair, for the reason `reorderCheckouts` gives:
- *  an order stored as a list is one write that cannot half-apply, and it is what
- *  the next render reads. Both runs go in, so main's order and the worktrees' are
- *  one key and a session moving in or out of main keeps its place.
+ *  **A group of one is drawn as its row.** An archived member leaves the list
+ *  rather than the group, so a group can shrink to one live member without a
+ *  write; a head over a single row says nothing, so it is not drawn, and the next
+ *  write drops the group (`placeRow`).
  *
  *  @param {string} path
- *  @param {string} moved
- *  @param {string} onto
- *  @param {boolean} after whether the pointer was past the target row's middle
- *  @param {import('../snapshot').SessionView[]} shown
+ *  @param {SessionView[]} rows the run in rail order — see `inRailOrder`
+ *  @returns {RailItem[]}
  */
-function dropSessionRow(path, moved, onto, after, shown) {
-  const ids = shown.map((s) => s.id).filter((id) => id !== moved);
-  const at = ids.indexOf(onto);
-  /* **Which side of the row you let go on**, which is what makes the bottom of the
-     list reachable at all. It landed before the target in both directions, so a
-     drop on the last row put the moved one second-from-last and no gesture could
-     put it last — while the comment claimed parity with `startTabDrag`, whose
-     `placeAt` compares against each tab's *middle* and appends past the final one. */
-  ids.splice(at < 0 ? ids.length : at + (after ? 1 : 0), 0, moved);
-  setSessionOrder(path, ids);
+function railLayout(path, rows) {
+  const groups = (sessionOrder[path] ?? []).filter(isGroup);
+  const live = new Map(rows.map((s) => [s.id, s]));
+  /** @type {RailItem[]} */
+  const out = [];
+  const placed = new Set();
+  for (const s of rows) {
+    if (placed.has(s.id)) continue;
+    const g = groups.find((x) => x.members.includes(s.id));
+    const members = g ? g.members.flatMap((m) => live.get(m) ?? []) : [];
+    if (g && members.length > 1) {
+      for (const m of members) placed.add(m.id);
+      out.push({ g, members });
+    } else {
+      out.push({ s });
+    }
+  }
+  return out;
+}
+
+/** The order to write back for what is drawn: main's ids, then the worktree run
+ *  with each group carrying only its live members. Built from the drawing rather
+ *  than the stored list for the reason `dropSessionRow` used to give — a session
+ *  that has gone takes its place with it.
+ *
+ *  @param {SessionView[]} mainRows
+ *  @param {RailItem[]} layout
+ *  @returns {(string | RailGroup)[]}
+ */
+function layoutEntries(mainRows, layout) {
+  return [
+    ...mainRows.map((s) => s.id),
+    ...layout.map((it) => ('g' in it ? { ...it.g, members: it.members.map((m) => m.id) } : it.s.id)),
+  ];
+}
+
+/** Move a row or a group to where a drop put it, and return the whole new list.
+ *
+ *  The whole list rather than a pair, for the reason `reorderCheckouts` gives: an
+ *  order stored as a list is one write that cannot half-apply, and a drop that
+ *  moves a row *and* makes or empties a group is still one.
+ *
+ *  @param {(string | RailGroup)[]} entries from `layoutEntries`
+ *  @param {{ id: string | null, g: string | null }} moved
+ *  @param {{ id: string | null, g: string | null, zone: DropZone }} onto
+ *  @param {(id: string) => string} nameOf the name a new group takes from the row it was dropped on
+ */
+function placeRow(entries, moved, onto, nameOf) {
+  const list = entries.map((e) => (isGroup(e) ? { ...e, members: [...e.members] } : e));
+  const groupAt = (/** @type {string} */ gid) => list.findIndex((e) => isGroup(e) && e.g === gid);
+  /** @returns {{ arr: string[] | (string | RailGroup)[], i: number, group: RailGroup | null } | null} */
+  const find = (/** @type {string} */ id) => {
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (e === id) return { arr: list, i, group: null };
+      if (isGroup(e)) {
+        const j = e.members.indexOf(id);
+        if (j >= 0) return { arr: e.members, i: j, group: e };
+      }
+    }
+    return null;
+  };
+  /** @type {string | RailGroup} */
+  let item;
+  if (moved.g !== null) {
+    const i = groupAt(moved.g);
+    if (i < 0) return entries;
+    item = /** @type {RailGroup} */ (list.splice(i, 1)[0]);
+  } else {
+    const at = moved.id === null ? null : find(moved.id);
+    if (!at || moved.id === null) return entries;
+    at.arr.splice(at.i, 1);
+    item = moved.id;
+  }
+  const target = onto.g !== null ? /** @type {RailGroup | undefined} */ (list[groupAt(onto.g)]) : undefined;
+  if (onto.g !== null && !target) return entries;
+  if ((onto.zone === 'into' || onto.zone === 'first') && typeof item === 'string') {
+    if (target) {
+      if (onto.zone === 'first') target.members.unshift(item);
+      else target.members.push(item);
+    } else if (onto.id !== null) {
+      const at = find(onto.id);
+      if (!at) return entries;
+      if (at.group) at.group.members.splice(at.i + 1, 0, item);
+      else {
+        // A random id, not a counter: two windows on one checkout share the list.
+        const g = { g: `g${Math.random().toString(36).slice(2, 10)}`, name: nameOf(onto.id), members: [onto.id, item] };
+        list.splice(at.i, 1, g);
+      }
+    }
+  } else if (target) {
+    list.splice(groupAt(target.g) + (onto.zone === 'before' ? 0 : 1), 0, item);
+  } else if (onto.id !== null) {
+    const at = find(onto.id);
+    if (!at) return entries;
+    if (at.group && typeof item !== 'string') return entries; // a group never goes inside a group
+    at.arr.splice(at.i + (onto.zone === 'before' ? 0 : 1), 0, /** @type {any} */ (item));
+  }
+  // Under two members a group is a head over one row, so it becomes that row again.
+  return list.flatMap((e) => (isGroup(e) && e.members.length < 2 ? e.members : [e]));
+}
+
+/** Rewrite one group of a checkout's list — fold it, rename it, or with `null`
+ *  dissolve it into its members where it stands. */
+function editGroup(/** @type {string} */ path, /** @type {string} */ gid, /** @type {((g: RailGroup) => RailGroup) | null} */ edit) {
+  const order = sessionOrder[path] ?? [];
+  setSessionOrder(path, order.flatMap((e) => {
+    if (!isGroup(e) || e.g !== gid) return [e];
+    return edit ? [edit(e)] : e.members;
+  }));
   renderRail();
+}
+
+/** The member a folded group speaks for: the one that needs you most, by the same
+ *  classes the dots wear, and the first in the group's order on a tie. Rule 4 in
+ *  `CLAUDE.md` is why: a fold must never hide an agent that is waiting on you. */
+function mostUrgent(/** @type {SessionView[]} */ members) {
+  const rank = (/** @type {SessionView} */ s) => {
+    const d = dotClass(s);
+    if (d === 'blocked') return 0;
+    if (d === 'build' || d === 'bad') return 1;
+    if (d === 'done') return 2;
+    if (d === 'working') return 3;
+    return 4;
+  };
+  return members.reduce((best, s) => (rank(s) < rank(best) ? s : best));
+}
+
+/** A group's head: the caret, its name, and when folded the most urgent member's
+ *  dot and word. A press folds or opens it; the menu renames or ungroups it.
+ *
+ *  **Current while folded over the session you are on**, so the rail never loses
+ *  the row the centre pane is showing — `MOD Space` can land on a member of a
+ *  folded group, and the head is then what says where you are. */
+function groupHead(/** @type {string} */ path, /** @type {RailGroup} */ g, /** @type {SessionView[]} */ members) {
+  const btn = el('button', 'sess ghead');
+  btn.dataset.group = g.g;
+  btn.setAttribute('aria-expanded', String(!g.folded));
+  btn.setAttribute('aria-current', String(!!g.folded && !startingShown() && members.some((m) => m.id === selected)));
+  const row = el('div', 'sess-row');
+  row.appendChild(el('span', 'gcaret')).appendChild(caret());
+  row.appendChild(el('span', 'sess-name', g.name));
+  btn.appendChild(row);
+  if (g.folded) {
+    const top = mostUrgent(members);
+    const sub = el('div', 'sess-sub');
+    sub.appendChild(el('span', sessionDot(top)));
+    const word = stateLabel(top);
+    const st = sub.appendChild(el('span', `sess-state ${stateClass(top)}`, word));
+    st.title = `${railName(top, { id: top.workspace })}: ${stateLabel(top, true)}`;
+    btn.appendChild(sub);
+  }
+  btn.onclick = () => editGroup(path, g.g, (x) => ({ ...x, folded: !x.folded || undefined }));
+  btn.oncontextmenu = (ev) => openMenu(ev, [
+    ['rename', null, () => renameGroup(path, g)],
+    ['ungroup', null, () => editGroup(path, g.g, null)],
+  ]);
+  return btn;
+}
+
+/** Rename a group in place, the way `renameSession` renames a row: the rail holds
+ *  still while the box is open, Enter or a blur keeps the name, Escape drops it,
+ *  and a blank name keeps the old one rather than leaving a head with none. */
+function renameGroup(/** @type {string} */ path, /** @type {RailGroup} */ g) {
+  const head = $('rail').querySelector(`[data-group="${g.g}"]`);
+  const span = head?.querySelector('.sess-name');
+  if (!head || !span) return;
+  editingName = `g:${g.g}`;
+  const input = document.createElement('input');
+  input.className = 'sess-rename';
+  input.draggable = false;
+  const row = /** @type {HTMLElement} */ (head);
+  row.draggable = false;
+  input.value = g.name;
+  span.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (/** @type {boolean} */ commit) => {
+    if (done) return;
+    done = true;
+    editingName = null;
+    input.replaceWith(span);
+    row.draggable = true;
+    const given = input.value.trim();
+    if (commit && given && given !== g.name) editGroup(path, g.g, (x) => ({ ...x, name: given }));
+    else renderRail();
+  };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    e.stopPropagation();
+  };
+  input.onblur = () => finish(true);
+  input.onclick = (e) => e.stopPropagation();
+  input.onpointerdown = (e) => e.stopPropagation();
+}
+
+/** What each worktree row's menu offers for groups, filled by `fillSessions` on
+ *  every build because the answer depends on the row drawn above it. A row with
+ *  no entry is a main row, and its menu offers nothing. */
+/** @type {Map<string, { join: (() => void) | null, leave: (() => void) | null }>} */
+const groupActs = new Map();
+
+/** The menu's way to group, for the keyboard and for anyone who would rather not
+ *  drag — the reorder has no key path, so the menu is it. */
+function groupMenu(/** @type {SessionView} */ s) {
+  const acts = groupActs.get(s.id);
+  if (!acts) return [];
+  /** @type {import('./core.js').MenuItem[]} */
+  const items = [['group with the row above', null, acts.join]];
+  if (acts.leave) items.push(['leave group', null, acts.leave]);
+  return items;
 }
 
 /** ` in alpha`, for a message read away from the rail — or nothing at all when
@@ -1144,61 +1412,114 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
      itself, and the rest are cut from it. */
   const mainRows = inRailOrder(c.path, mainActive);
   const treeRows = inRailOrder(c.path, treeActive);
-  const shown = [...mainRows, ...treeRows];
+  /* **Groups live in the worktree run only.** Main holds one session nearly
+     always, and a group that spanned the two runs would have to be drawn in one
+     of them while a member sat in the other. A member that moves into main is
+     drawn there as a plain row and leaves the group on the next write. */
+  const layout = railLayout(c.path, treeRows);
   /* **The drop handler closes over this list**, so it belongs in every row's
      signature: a reused row keeps the closures it was built with, and one holding
-     last repaint's order would write the wrong order back. Ids rather than the
-     sessions, because the order is the only part the handler reads. */
-  const order = shown.map((/** @type {import('../snapshot').SessionView} */ s) => s.id);
+     last repaint's order would write the wrong order back. */
+  const entries = layoutEntries(mainRows, layout);
+  const order = JSON.stringify(entries);
+  /** @type {Map<string, string>} which group each drawn member is in */
+  const memberOf = new Map();
+  for (const it of layout) if ('g' in it) for (const m of it.members) memberOf.set(m.id, it.g.g);
+  const nameOf = (/** @type {string} */ id) => {
+    const s = treeRows.find((x) => x.id === id);
+    return s ? railName(s, { id: s.workspace }) : 'group';
+  };
+  const place = (/** @type {{ id: string | null, g: string | null }} */ moved, /** @type {{ id: string | null, g: string | null, zone: DropZone }} */ onto) => {
+    setSessionOrder(c.path, placeRow(entries, moved, onto, nameOf));
+    renderRail();
+  };
 
-  const draggable = (/** @type {HTMLElement} */ row, /** @type {import('../snapshot').SessionView} */ s, /** @type {string} */ list) => {
+  /** Make a row or a group head draggable, and a place to drop.
+   *  @param {HTMLElement} row
+   *  @param {{ id: string | null, g: string | null, list: string, member: string | null, open: boolean }} me
+   *    `g` for a head; `member` is the group a session row is drawn inside. */
+  const draggable = (row, me) => {
     row.draggable = true;
     // Which run this row is in, so a drag over the rail's empty space can find
     // the nearest row that would take it (see `nearestRow`).
-    row.dataset.list = list;
+    row.dataset.list = me.list;
     row.dataset.checkout = c.path;
     row.ondragstart = (ev) => {
-      rowDrag = { id: s.id, path: c.path, list };
+      rowDrag = { id: me.id, g: me.g, path: c.path, list: me.list };
+      rest = { key: '', since: 0 };
       // Absent only for a synthetic event nothing here dispatches.
       if (!ev.dataTransfer) return;
       ev.dataTransfer.effectAllowed = 'move';
       // Firefox starts no drag at all without a payload, even one nothing reads.
-      ev.dataTransfer.setData('text/plain', s.id);
+      ev.dataTransfer.setData('text/plain', me.id ?? me.g ?? '');
     };
-    row.ondragend = () => { rowDrag = null; markDrop(null, false); renderRail(); };
+    row.ondragend = () => { rowDrag = null; markDrop(null); renderRail(); };
     // No `preventDefault` is the refusal: the pointer keeps the no-drop cursor
     // over a row in another checkout or the other run, so the gesture says so
     // before it is let go.
     /* One predicate for both handlers. It was written twice — once here and once
        with `moved.id !== s.id` bolted on in `ondrop` — which is two places to edit
        when a third run or a third refusal arrives, and a drop the two disagree
-       about would write another checkout's ids into this one's order. */
-    const accepts = (/** @type {typeof rowDrag} */ d) => !!d && d.path === c.path && d.list === list;
-    /* Past the middle means after, which is the only way to reach the bottom. The
-       line says which, so the drop lands where you can see it will. The row being
-       dragged gets no line: dropping it on itself moves nothing. */
-    const below = (/** @type {DragEvent} */ ev) => {
-      const box = row.getBoundingClientRect();
-      return ev.clientY > box.top + box.height / 2;
-    };
+       about would write another checkout's ids into this one's order. A group
+       is refused over a member row, because a group never goes inside a group,
+       and over its own head, which would move nothing. */
+    const accepts = (/** @type {typeof rowDrag} */ d) => !!d && d.path === c.path && d.list === me.list
+      && !(d.g !== null && (me.member !== null || d.g === me.g));
+    const on = () => ({
+      key: me.id ?? `g:${me.g}`,
+      head: me.g !== null,
+      open: me.open,
+      sameGroup: rowDrag?.id != null && memberOf.get(rowDrag.id) != null
+        && memberOf.get(rowDrag.id) === (me.member ?? me.g),
+    });
     row.ondragover = (ev) => {
       if (!accepts(rowDrag)) return;
       ev.preventDefault();
-      markDrop(rowDrag?.id === s.id ? null : row, below(ev));
+      // The row being dragged gets no mark: dropping it on itself moves nothing.
+      markDrop(rowDrag?.id !== null && rowDrag?.id === me.id ? null : row, dropZone(ev, row, on()));
     };
     row.ondrop = (ev) => {
       ev.preventDefault();
       const moved = rowDrag;
+      const zone = moved && accepts(moved) ? dropZone(ev, row, on()) : null;
       rowDrag = null;
-      markDrop(null, false);
-      if (moved && accepts(moved) && moved.id !== s.id) {
-        dropSessionRow(c.path, moved.id, s.id, below(ev), shown);
+      markDrop(null);
+      if (moved && zone && !(moved.id !== null && moved.id === me.id)) {
+        place(moved, { id: me.id, g: me.g, zone });
       } else {
         renderRail();
       }
     };
     return row;
   };
+
+  /* The menu's group verbs depend on the row drawn above, so they are worked out
+     from the drawing — a folded group is one row — and handed to `groupMenu`. */
+  /** @type {{ id: string | null, g: RailGroup | null, folded: boolean }[]} */
+  const drawnRows = [];
+  for (const it of layout) {
+    if ('g' in it) {
+      drawnRows.push({ id: null, g: it.g, folded: !!it.g.folded });
+      if (!it.g.folded) for (const m of it.members) drawnRows.push({ id: m.id, g: it.g, folded: false });
+    } else {
+      drawnRows.push({ id: it.s.id, g: null, folded: false });
+    }
+  }
+  for (const s of mainRows) groupActs.delete(s.id);
+  drawnRows.forEach((r, i) => {
+    if (r.id === null) return;
+    const id = r.id;
+    const above = drawnRows[i - 1];
+    /** @type {(() => void) | null} */
+    let join = null;
+    if (above && above.g !== r.g) {
+      join = above.id === null && above.g
+        ? () => place({ id, g: null }, { id: null, g: above.g?.g ?? null, zone: 'into' })
+        : () => place({ id, g: null }, { id: above.id, g: null, zone: 'into' });
+    }
+    const own = r.g;
+    groupActs.set(id, { join, leave: own ? () => place({ id, g: null }, { id: null, g: own.g, zone: 'after' }) : null });
+  });
 
   /* One signature per row, over the session and the workspace it takes its name
      from, with `NOT_DRAWN` taking out the same fields the rail as a whole ignores
@@ -1213,7 +1534,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
      snapshot that knew better. Naming the derived values rather than the PR object
      is deliberate: they are exactly what is on screen, so the guard cannot drift
      from the drawing again. */
-  const rowSig = (/** @type {import('../snapshot').SessionView} */ s, /** @type {any} */ w, /** @type {boolean} */ fromMain) =>
+  const rowSig = (/** @type {SessionView} */ s, /** @type {any} */ w, /** @type {boolean} */ fromMain) =>
     paintSig([s, w, s.id === selected, startingShown(), fromMain, order, c.path,
       stateLabel(s), stateClass(s), dotClass(s), hasPr(s), overlapMark(state, s.workspace),
       runningOf(state, s)], NOT_DRAWN);
@@ -1221,17 +1542,37 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
     items.push({
       key: `s:${s.id}`,
       sig: rowSig(s, main, true),
-      build: () => draggable(sessionRow(s, main, true, overlapMark(state, s.workspace), runningOf(state, s)), s, 'main'),
+      build: () => draggable(sessionRow(s, main, true, overlapMark(state, s.workspace), runningOf(state, s)),
+        { id: s.id, g: null, list: 'main', member: null, open: false }),
     });
   }
   if (starting && !creatingIntoMain()) items.push(placeholder);
   // The workspace is only needed for the name it lends the row.
-  for (const s of treeRows) {
+  const treeRow = (/** @type {SessionView} */ s, /** @type {string | null} */ member) => ({
+    key: `s:${s.id}`,
+    sig: rowSig(s, { id: s.workspace }, false),
+    build: () => {
+      const row = sessionRow(s, { id: s.workspace }, false, overlapMark(state, s.workspace), runningOf(state, s));
+      if (member) row.classList.add('member');
+      return draggable(row, { id: s.id, g: null, list: 'tree', member, open: false });
+    },
+  });
+  for (const it of layout) {
+    if (!('g' in it)) {
+      items.push(treeRow(it.s, null));
+      continue;
+    }
+    const { g, members } = it;
+    /* The head draws the most urgent member when folded, so what that member
+       shows is in its signature; open, it draws only its name. */
+    const top = g.folded ? mostUrgent(members) : null;
     items.push({
-      key: `s:${s.id}`,
-      sig: rowSig(s, { id: s.workspace }, false),
-      build: () => draggable(sessionRow(s, { id: s.workspace }, false, overlapMark(state, s.workspace), runningOf(state, s)), s, 'tree'),
+      key: `g:${g.g}`,
+      sig: paintSig([g, order, c.path, startingShown(), g.folded && members.some((m) => m.id === selected),
+        top && [top.id, stateLabel(top), stateClass(top), dotClass(top), hasPr(top)]], NOT_DRAWN),
+      build: () => draggable(groupHead(c.path, g, members), { id: null, g: g.g, list: 'tree', member: null, open: !g.folded }),
     });
+    if (!g.folded) for (const m of members) items.push(treeRow(m, g.g));
   }
 
   /* **Signed by what it draws, not by `chrome`.** `chrome` moves on every
@@ -2408,6 +2749,8 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   // one meant switching to it first.
   btn.oncontextmenu = (ev) => openMenu(ev, [
     ['rename', null, () => renameSession(s)],
+    // Only a worktree row has these; `fillSessions` works them out per build.
+    ...groupMenu(s),
     // Nothing to branch off until the conversation has had a turn.
     ['fork', null, s.has_transcript && agentHere(s) ? () => forkSession(s) : null],
     // The agent's own picker, reached rather than rebuilt — Claude Code's, the one

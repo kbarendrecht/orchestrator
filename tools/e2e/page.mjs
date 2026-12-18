@@ -985,6 +985,86 @@ try {
   await page.waitForFunction((want) => [...document.querySelectorAll('#rail .sess[data-id] .sess-name')]
     .map((n) => n.textContent).join('|') === want, after.join('|'), { timeout: 5000 })
 
+  /* **Grouping is a drag held still on the middle of a row.** Sorting stays the
+     gesture you get: a drag that only passes over a row's middle draws the sort
+     line, and only one that rests there for `GROUP_HOLD_MS` lights the row and
+     groups on the drop. Then the group folds, keeps that over a reload, and a
+     member dragged back out dissolves it, since a group of one is not drawn. The
+     order is put back from storage afterwards, so the checks below see the rail
+     they were written for. */
+  const savedOrder = await page.evaluate(() => localStorage.getItem('orch.sessionOrder'))
+  const grouping = await page.evaluate(async () => {
+    const tree = () => [...document.querySelectorAll('#rail .sess[data-list="tree"][data-id]')]
+    const [onto, from] = tree()
+    if (!onto || !from) return { skipped: true }
+    const ontoId = onto.getAttribute('data-id')
+    const fromId = from.getAttribute('data-id')
+    const ontoName = onto.querySelector('.sess-name')?.textContent
+    const fire = (/** @type {Element} */ node, /** @type {string} */ type, /** @type {number} */ y) => node.dispatchEvent(
+      new DragEvent(type, { bubbles: true, cancelable: true, clientY: y, dataTransfer: new DataTransfer() }))
+    const mid = (/** @type {Element} */ n) => { const b = n.getBoundingClientRect(); return b.top + b.height / 2 }
+    fire(from, 'dragstart', mid(from))
+    fire(onto, 'dragover', mid(onto))
+    const passing = onto.classList.contains('drop-into') ? 'into' : onto.className.match(/drop-\w+/)?.[0] ?? 'none'
+    await new Promise((r) => setTimeout(r, 700))
+    fire(onto, 'dragover', mid(onto))
+    const held = onto.classList.contains('drop-into')
+    fire(onto, 'drop', mid(onto))
+    fire(from, 'dragend', mid(from))
+    return { skipped: false, passing, held, ontoId, fromId, ontoName }
+  })
+  if (!grouping.skipped) {
+    check(grouping.passing !== 'into', `a drag passing over a row's middle sorts rather than groups, got ${grouping.passing}`)
+    check(grouping.held, 'a drag held on a row\'s middle lights that row as the one it groups with')
+    const grouped = await page.waitForFunction(({ ontoId, fromId }) => {
+      const head = document.querySelector('#rail .ghead')
+      const members = [...document.querySelectorAll('#rail .sess.member')].map((r) => r.getAttribute('data-id'))
+      return head && members.join('|') === `${ontoId}|${fromId}` ? head.querySelector('.sess-name')?.textContent : false
+    }, grouping, { timeout: 5000 }).then((h) => h.jsonValue(), () => null)
+    check(grouped === grouping.ontoName,
+      `the drop makes a group named after the row it landed on, with both rows under it, got ${JSON.stringify(grouped)}`)
+
+    await page.click('#rail .ghead')
+    const folded = await page.waitForFunction(() => {
+      const head = document.querySelector('#rail .ghead')
+      return head?.getAttribute('aria-expanded') === 'false' && !document.querySelector('#rail .sess.member')
+        && !!head.querySelector('.sess-sub .dot') && !!head.querySelector('.sess-sub .sess-state')
+    }, null, { timeout: 5000 }).then(() => true, () => false)
+    check(folded, 'a pressed group head folds, and the folded head carries a member\'s dot and state')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 15_000 })
+    await page.waitForTimeout(1500)
+    check(await page.evaluate(() => document.querySelector('#rail .ghead')?.getAttribute('aria-expanded')) === 'false',
+      'a group and its fold survive a reload and the snapshots after it')
+
+    await page.click('#rail .ghead')
+    await page.waitForFunction(() => document.querySelectorAll('#rail .sess.member').length === 2, null, { timeout: 5000 })
+    const outed = await page.evaluate(({ fromId }) => {
+      const from = document.querySelector(`#rail .sess.member[data-id="${fromId}"]`)
+      const head = document.querySelector('#rail .ghead')
+      if (!from || !head) return 'no group'
+      const y = head.getBoundingClientRect().top + 2
+      for (const [node, type] of [[from, 'dragstart'], [head, 'dragover'], [head, 'drop'], [from, 'dragend']]) {
+        node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientY: y, dataTransfer: new DataTransfer() }))
+      }
+      return 'dropped'
+    }, grouping)
+    const dissolved = outed === 'dropped' && await page.waitForFunction(
+      () => !document.querySelector('#rail .ghead') && !document.querySelector('#rail .sess.member'),
+      null, { timeout: 5000 }).then(() => true, () => false)
+    check(dissolved, 'a member dragged out of a two-row group ends the group')
+    check([...await railNames()].sort().join('|') === [...after].sort().join('|'),
+      'grouping and ungrouping neither lose a row nor invent one')
+  }
+  await page.evaluate((saved) => {
+    if (saved === null) localStorage.removeItem('orch.sessionOrder')
+    else localStorage.setItem('orch.sessionOrder', saved)
+  }, savedOrder)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 15_000 })
+  await page.waitForFunction((want) => [...document.querySelectorAll('#rail .sess[data-id] .sess-name')]
+    .map((n) => n.textContent).join('|') === want, after.join('|'), { timeout: 10_000 })
+
   /* A drag whose `dragend` never reached the page left the rail frozen: it stands
      still while a drag is in flight, so the highlight stayed on one row while a
      click selected another and the terminal followed. A `dragstart` with no end is
