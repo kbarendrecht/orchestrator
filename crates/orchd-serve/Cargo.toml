@@ -48,6 +48,9 @@ uuid = { version = "1", features = ["v4", "serde"] }
 # `orch preview capture` compares two screenshots pixel by pixel. Already in the
 # tree through the desktop crate, so the version follows the one tauri pulls in.
 png = "0.18"
+# The voice model's pinned hash (`voice.rs`). Already in the tree, so this adds an
+# edge rather than a version.
+sha2 = "0.10"
 
 [dev-dependencies]
 orchd = { path = "../orchd", features = ["test-util"] }

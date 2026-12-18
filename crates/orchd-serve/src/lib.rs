@@ -18,6 +18,7 @@ pub mod link;
 pub mod ping;
 pub mod serving;
 pub mod siblings;
+pub mod voice;
 pub mod ws;
 
 use anyhow::{Context, Result};

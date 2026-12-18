@@ -165,6 +165,7 @@ crates/orchd-serve/   the daemon: the server, and everything it starts.
   ping.rs         the daily usage ping: install id, version, platform
   hooks.rs        hook receiver and the generated settings file
   siblings.rs     the other open projects, read-only: who sleeps there, which port
+  voice.rs        the record button's host half: its models, their fetch, the recording
   ws.rs           event stream + pty attach
   firstrun.rs     judging a folder, reading a repo, writing its config, the recents
   main.rs         the `orchd` binary; bin/orch.rs is the `orch` CLI a session gets

@@ -2002,6 +2002,14 @@ body.sheet-resizing{cursor:var(--sheetcur);user-select:none}
 /* A checkbox in a settings row: pushed right like `.settings-in`, but never
    stretched to its 62% width. */
 .settings-check{justify-self:end}
+/* The voice model's state: a dot and a word, the dot coloured only when it says
+   something (ready, failed). */
+.voice-model{display:inline-flex;align-items:center;gap:6px;color:var(--dim);font-variant-numeric:tabular-nums}
+.voice-model::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--faint-solid)}
+.voice-model.ready::before{background:var(--ok)}
+.voice-model.failed{color:var(--bad)}
+.voice-model.failed::before{background:var(--bad)}
+.voice-dir{font-family:var(--mono);font-size:var(--t-meta);color:var(--dim);overflow-wrap:anywhere}
 /* A feature is on or off for the whole install, so it is drawn as a switch.
    Still a checkbox underneath: the label, the keyboard and `checked` work as
    they did. */

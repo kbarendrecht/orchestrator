@@ -510,6 +510,8 @@
     <span class="settings-tgroup">App</span>
     <button class="settings-tab" type="button" role="tab" data-tab="theme">Theme</button>
     <button class="settings-tab" type="button" role="tab" data-tab="other">Other</button>
+    <!-- Hidden until the host says this Mac can have a record button at all. -->
+    <button class="settings-tab" type="button" role="tab" data-tab="voice" id="settabvoice" hidden>Voice</button>
     <div class="settings-projects" id="setprojects">
       <button class="settings-tab" type="button" role="tab" data-tab="git" data-project>Git</button>
       <button class="settings-tab" type="button" role="tab" data-tab="tracker" data-project>Tracker</button>
@@ -1126,6 +1128,44 @@
       </label>
       <p class="settings-help">Built, not on by default: the session queue, the grill
         tab and the preview tab, in every project. Changing it restarts the app.</p>
+    </section>
+    <!-- The record button. The install's, kept in host.json, applied the moment it
+         is ticked: on starts the model download, off stops one and deletes nothing. -->
+    <section class="settings-sec" data-tab="voice">
+      <div class="settings-group">Voice</div>
+      <label class="settings-field">
+        <span class="settings-k">Voice
+          <span class="settings-hint">a record button per session, transcribed on this Mac
+            with Whisper large-v3-turbo, Dutch and English</span>
+        </span>
+        <input class="settings-check" id="setvoice" type="checkbox">
+      </label>
+      <div class="settings-row">
+        <span class="settings-k">Model
+          <span class="settings-hint">ggml-large-v3-turbo · 1.6 GB, downloaded once</span>
+        </span>
+        <span class="settings-step">
+          <span class="voice-model" id="setvoicemodel"></span>
+          <button class="settings-reset" id="setvoiceremove" type="button" hidden>Remove model</button>
+        </span>
+      </div>
+      <div class="settings-row">
+        <span class="settings-k">Record button
+          <span class="settings-hint">a mic in each session's top bar; the transcript goes
+            into that session's prompt, unsent</span>
+        </span>
+        <span class="settings-step">mic + system audio</span>
+      </div>
+    </section>
+    <section class="settings-sec" data-tab="voice">
+      <div class="settings-group">Transcripts</div>
+      <div class="settings-row">
+        <span class="settings-k">Folder
+          <span class="settings-hint">a long recording, or one with the other side of a
+            call in it, is kept here as markdown</span>
+        </span>
+        <span class="settings-step"><code class="voice-dir" id="setvoicedir"></code></span>
+      </div>
     </section>
   </div>
   <div class="settings-foot">

@@ -1160,6 +1160,11 @@ pub struct HostFile {
     /// ping, so turning it off takes effect without a restart.
     #[serde(default = "default_usage_ping")]
     pub usage_ping: bool,
+    /// Whether this Mac has the record button (`crate::voice`). Off by default,
+    /// from Settings → App → Voice: turning it on downloads a 1.6 GB model, which
+    /// nobody should get without asking. The install's, like `usage_ping`.
+    #[serde(default)]
+    pub voice: bool,
     /// Features that are built but not on by default, turned on for every
     /// checkout from Settings → Other → Features. Handed to each daemon as
     /// `--feature` when it starts, so a change applies on the next start.
@@ -1188,6 +1193,7 @@ impl Default for HostFile {
             checkout_retention_days: default_checkout_retention_days(),
             see_through_window: false,
             usage_ping: default_usage_ping(),
+            voice: false,
             features: Features::default(),
             labels: std::collections::BTreeMap::new(),
         }
@@ -1521,6 +1527,17 @@ pub fn usage_ping() -> bool {
 /// opposite of what the file holds.
 pub fn set_usage_ping(on: bool) -> anyhow::Result<()> {
     update_host_file(|file| file.usage_ping = on)
+}
+
+/// Whether the record button is on. See [`HostFile::voice`].
+pub fn voice() -> bool {
+    read_host_file().is_some_and(|f| f.voice)
+}
+
+/// Turn the record button on or off. An error rather than a log line, for the
+/// reason [`set_usage_ping`] gives.
+pub fn set_voice(on: bool) -> anyhow::Result<()> {
+    update_host_file(|file| file.voice = on)
 }
 
 /// The app's features, for the checkboxes and for each daemon's start.
@@ -1978,6 +1995,8 @@ pub fn router(host: Arc<Host>) -> Router {
             get(get_usage_ping).post(post_usage_ping),
         )
         .route("/api/host/features", get(get_features).post(post_features))
+        .route("/api/host/voice", get(get_voice).post(post_voice))
+        .route("/api/host/voice/remove", post(remove_voice_model))
         .route("/api/host/pick", post(pick))
         .route("/api/host/validate", post(validate))
         .route("/api/host/git-init", post(git_init))
@@ -2434,6 +2453,66 @@ async fn post_usage_ping(Json(body): Json<UsagePing>) -> Response {
     match orchd::proc::run_blocking("writing the host file", move || set_usage_ping(body.on)).await
     {
         Ok(Ok(())) => Json(json!({ "ok": true, "on": body.on })).into_response(),
+        Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// The record button's setting and its models, for the Voice tab and the button.
+///
+/// `window` because a browser tab has no mic the host can open: the capture runs
+/// in the app's process, so the button is only drawn where that process is.
+async fn get_voice(State(host): State<Arc<Host>>) -> Response {
+    let window = host.window().is_some();
+    let read = orchd::proc::run_blocking("reading the voice state", || {
+        let dir = crate::voice::recordings_dir().ok();
+        (voice(), crate::voice::status(), dir)
+    })
+    .await;
+    match read {
+        Ok((on, model, recordings)) => Json(json!({
+            "supported": crate::voice::supported(),
+            "on": on,
+            "window": window,
+            "model": model,
+            "recordings": recordings,
+        }))
+        .into_response(),
+        Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// Turn the record button on, which starts the model download, or off, which
+/// stops one in flight and deletes nothing.
+#[derive(serde::Deserialize)]
+struct VoiceSwitch {
+    on: bool,
+}
+
+async fn post_voice(Json(body): Json<VoiceSwitch>) -> Response {
+    let on = body.on;
+    if on && !crate::voice::supported() {
+        return refusal("voice needs a Mac with Apple Silicon");
+    }
+    let write = orchd::proc::run_blocking("writing the host file", move || {
+        set_voice(on)?;
+        if on {
+            crate::voice::fetch()
+        } else {
+            crate::voice::cancel();
+            Ok(())
+        }
+    })
+    .await;
+    match write {
+        Ok(Ok(())) => Json(json!({ "ok": true, "on": on })).into_response(),
+        Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// The Voice tab's "remove model": the 1.6 GB back, the setting left as it is.
+async fn remove_voice_model() -> Response {
+    match orchd::proc::run_blocking("removing the voice model", crate::voice::remove).await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
         Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
     }
 }

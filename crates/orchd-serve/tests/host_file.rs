@@ -109,6 +109,17 @@ fn a_missing_host_file_falls_back_to_the_configured_checkout() {
     orchd_serve::host::set_usage_ping(true).unwrap();
     assert!(orchd_serve::host::usage_ping());
 
+    // Voice is off when absent: on means a 1.6 GB download, which nobody gets
+    // without ticking the box. And it sticks through the writes that follow.
+    assert!(!orchd_serve::host::voice(), "absent must be off");
+    orchd_serve::host::set_voice(true).unwrap();
+    orchd_serve::host::remember_checkouts(&[]);
+    assert!(
+        orchd_serve::host::voice(),
+        "recording the checkouts turned voice off"
+    );
+    orchd_serve::host::set_voice(false).unwrap();
+
     /* **A file that will not parse is moved aside, not read past.** The writer
     starts from `read_host_file().unwrap_or_default()`, so a torn file read as
     "none" was overwritten by the next add or close — the list and every hand-set

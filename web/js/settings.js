@@ -344,6 +344,7 @@ function openSettings() {
   void loadConfigInto();
   void loadUsagePing();
   void loadFeatures();
+  void loadVoice();
 }
 
 /** The usage ping's last write, so a read waits for it rather than racing it. */
@@ -442,6 +443,76 @@ function saveFeatures() {
     }
   })();
   return featuresSaving;
+}
+
+/** The voice switch's last write, the usage ping's guard for the same race. */
+let voiceSaving = Promise.resolve();
+/** The poll that follows a model download while the pane is open. */
+let voicePoll = 0;
+
+/** What the model row says, from `GET /api/host/voice`'s `model`. */
+function voiceModelText(/** @type {{state: string, done: number, total: number, error: string | null}} */ model) {
+  switch (model.state) {
+    case 'ready': return 'ready';
+    case 'downloading': return `downloading ${Math.floor((100 * model.done) / Math.max(model.total, 1))}%`;
+    case 'failed': return `failed: ${model.error || 'unknown'}`;
+    default: return model.done ? 'paused' : 'not downloaded';
+  }
+}
+
+/** Read the voice setting and the model's state into the Voice tab.
+ *
+ *  The tab itself is only shown where the host says voice can run, so an Intel
+ *  Mac or a Linux box never sees a switch for a button it will not get. While the
+ *  model downloads, this reads again every second for as long as the pane is open. */
+async function loadVoice() {
+  clearTimeout(voicePoll);
+  const box = ctl('setvoice');
+  box.disabled = true;
+  try {
+    await voiceSaving;
+    const v = await getHost('/api/host/voice');
+    $('settabvoice').hidden = !v.supported;
+    if (!v.supported && $('settings').dataset.tab === 'voice') showTab('theme');
+    box.checked = !!v.on;
+    box.disabled = false;
+    const model = $('setvoicemodel');
+    model.textContent = voiceModelText(v.model);
+    model.className = `voice-model ${v.model.state}`;
+    $('setvoiceremove').hidden = !v.model.done || v.model.state === 'downloading';
+    $('setvoicedir').textContent = v.recordings || '';
+    if (v.model.state === 'downloading' && settingsOpen()) {
+      voicePoll = window.setTimeout(() => void loadVoice(), 1000);
+    }
+  } catch (e) {
+    $('setnote').textContent = `could not read the voice setting: ${reason(e)}`;
+  }
+}
+
+/** Write the switch to `host.json` at once. On starts the download, which the
+ *  next read shows; a write that fails puts the box back. */
+function saveVoice() {
+  const box = ctl('setvoice');
+  const on = !!box.checked;
+  box.disabled = true;
+  voiceSaving = (async () => {
+    try {
+      await callHost('/api/host/voice', { on });
+    } catch (e) {
+      box.checked = !on;
+      $('setnote').textContent = `could not save the voice setting: ${reason(e)}`;
+    }
+  })();
+  return voiceSaving.then(loadVoice);
+}
+
+async function removeVoiceModel() {
+  try {
+    await callHost('/api/host/voice/remove');
+  } catch (e) {
+    $('setnote').textContent = `could not remove the voice model: ${reason(e)}`;
+  }
+  await loadVoice();
 }
 
 async function loadConfigInto(force = false) {
@@ -906,6 +977,7 @@ const TABS = {
   agent: 'This checkout\'s config. A draft until Save.',
   processes: 'This checkout\'s config. A draft until Save, and a save restarts the daemon.',
   other: 'For the whole app. Wheel speed applies at once and is kept in this browser; the usage ping applies at once; a feature applies when the app next starts.',
+  voice: 'This Mac only. Nothing leaves it: the model runs here, the audio is deleted once it is transcribed, and a long transcript stays in the folder below.',
 };
 const TAB_KEY = 'orch.settings.tab';
 
@@ -1110,6 +1182,8 @@ function setupSettings() {
   $('wsreset').onclick = () => saveWheel(setWheel(WHEEL.def));
   ctl('setping').onchange = () => void saveUsagePing();
   ctl('setgrill').onchange = () => void saveFeatures();
+  ctl('setvoice').onchange = () => void saveVoice();
+  $('setvoiceremove').onclick = () => void removeVoiceModel();
   ctl('thcompact').checked = railCompact();
   ctl('thcompact').onchange = () => setRailCompact(!!ctl('thcompact').checked);
   ctl('thbadges').checked = badgesAlways();
