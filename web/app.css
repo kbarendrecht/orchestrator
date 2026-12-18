@@ -711,6 +711,14 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .ghead:hover .gcaret{color:var(--text)}
 .ghead .sess-name{font-weight:450;color:var(--dim);opacity:1}
 .sess.member{padding-left:28px}
+/* The members' box folds like `.co-body`: the grid row goes to `0fr`, so the
+   height moves to its real value without being measured. The clip is on only
+   while it moves or is shut — see `groupBody` in rail.js for why. */
+.gbody{display:grid;grid-template-rows:1fr;transition:grid-template-rows .18s ease-out,opacity .18s ease-out}
+.gbody.shut{grid-template-rows:0fr;opacity:0}
+.gbody-in{min-height:0}
+.gbody.moving>.gbody-in,.gbody.shut>.gbody-in{overflow:hidden}
+@media (prefers-reduced-motion:reduce){.gbody{transition:none}}
 .sess-row{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;height:var(--sess-h)}
 .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;background:#6B6B6B}
 .dot.blocked{background:var(--attn)}

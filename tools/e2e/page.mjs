@@ -1024,6 +1024,20 @@ try {
     check(grouped === grouping.ontoName,
       `the drop makes a group named after the row it landed on, with both rows under it, got ${JSON.stringify(grouped)}`)
 
+    /* **A fold moves.** The members stay in a shutting box for the length of the
+       move and go after it, so a box that went shut with its rows still inside it
+       is the move having happened. Watched by an observer installed before the
+       press, rather than sampled after it, because the move is 180ms and a
+       sample is a race with it. */
+    await page.evaluate(() => {
+      const w = /** @type {any} */ (window)
+      w.__foldMoved = false
+      const box = document.querySelector('#rail .gbody')
+      if (!box) return
+      new MutationObserver(() => {
+        if (box.classList.contains('shut') && box.querySelector('.sess.member')) w.__foldMoved = true
+      }).observe(box, { attributes: true, attributeFilter: ['class'] })
+    })
     await page.click('#rail .ghead')
     const folded = await page.waitForFunction(() => {
       const head = document.querySelector('#rail .ghead')
@@ -1031,6 +1045,8 @@ try {
         && !!head.querySelector('.sess-sub .dot') && !!head.querySelector('.sess-sub .sess-state')
     }, null, { timeout: 5000 }).then(() => true, () => false)
     check(folded, 'a pressed group head folds, and the folded head carries a member\'s dot and state')
+    check(await page.evaluate(() => /** @type {any} */ (window).__foldMoved) === true,
+      'a group folds by moving, its rows kept until the box has shut')
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 15_000 })
     await page.waitForTimeout(1500)

@@ -114,7 +114,7 @@ function renderRail() {
      both of them exist to cover. */
   /* `arcQuery` and `arcHits` are view state the snapshot cannot see: typing in
      the palette and the answer coming back both change what it draws. */
-  if (unchanged(drawn, [states, CHECKOUTS, activeCheckout().path, [...folded], [...closing],
+  if (unchanged(drawn, [states, CHECKOUTS, activeCheckout().path, [...folded], [...closing], [...groupClosing],
     arcQuery, arcHits, showPrs, picked, selected, swapInFlight, creating(), creatingIn(),
     sessionOrder, badgesShown()], NOT_DRAWN)) {
     return;
@@ -675,6 +675,59 @@ function mostUrgent(/** @type {SessionView[]} */ members) {
   return members.reduce((best, s) => (rank(s) < rank(best) ? s : best));
 }
 
+/* **A group folds the way a checkout does** (`setFolded`): the members stay while
+   the body's grid row shrinks to `0fr`, and go once it has. Opening draws them
+   into a shut body and opens it. The body is one kept node per group, so the
+   move has a start; see `groupBody`. */
+/** Groups folding away right now, whose rows stay until the fold is over. */
+const groupClosing = new Set();
+/** Groups whose caret should turn from where it was, once, on the next head. */
+const groupTurning = new Set();
+
+function foldGroup(/** @type {string} */ path, /** @type {string} */ gid, /** @type {boolean} */ on) {
+  if (!stillMotion()) {
+    groupTurning.add(gid);
+    if (on) {
+      groupClosing.add(gid);
+      setTimeout(() => { groupClosing.delete(gid); renderRail(); }, FOLD_MS + 40);
+    }
+  }
+  editGroup(path, gid, (x) => ({ ...x, folded: on || undefined }));
+}
+
+/** The box a group's member rows are drawn in, kept across builds: its signature
+ *  never moves, and `fill` reconciles the rows inside it on every pass. A box
+ *  rebuilt on each fold would have no height to move from.
+ *
+ *  **Clipped only while it moves or is shut.** Its rows need `overflow:hidden`
+ *  to shrink, and that would also cut the drop line off the first member's top
+ *  edge and the focus ring off every member, so `moving` holds the clip for the
+ *  length of the move and an open body clips nothing.
+ *
+ *  @param {RailGroup} g
+ *  @param {{ key: string, sig: string, build: () => Element }[]} rows the members to draw now
+ */
+function groupBody(g, rows) {
+  return {
+    key: `gb:${g.g}`,
+    sig: 'gbody',
+    build: () => {
+      const box = el('div', `gbody${g.folded ? ' shut' : ''}`);
+      box.appendChild(el('div', 'gbody-in'));
+      return box;
+    },
+    fill: (/** @type {HTMLElement} */ box) => {
+      reconcile(/** @type {Element} */ (box.firstElementChild), rows);
+      const shut = !!g.folded;
+      if (shut === box.classList.contains('shut')) return;
+      if (!shut) void box.offsetHeight; // the rows land shut first, so the opening has a start
+      box.classList.add('moving');
+      box.classList.toggle('shut', shut);
+      setTimeout(() => box.classList.remove('moving'), FOLD_MS + 40);
+    },
+  };
+}
+
 /** A group's head: the caret, its name, and when folded the most urgent member's
  *  dot and word. A press folds or opens it; the menu renames or ungroups it.
  *
@@ -687,7 +740,13 @@ function groupHead(/** @type {string} */ path, /** @type {RailGroup} */ g, /** @
   btn.setAttribute('aria-expanded', String(!g.folded));
   btn.setAttribute('aria-current', String(!!g.folded && !startingShown() && members.some((m) => m.id === selected)));
   const row = el('div', 'sess-row');
-  row.appendChild(el('span', 'gcaret')).appendChild(caret());
+  const turn = row.appendChild(el('span', 'gcaret')).appendChild(caret());
+  /* A new head after every fold, so the caret's own transition would never run:
+     it starts where it was and turns on the next frame, as `checkoutHead`'s does. */
+  if (groupTurning.delete(g.g)) {
+    turn.style.transform = g.folded ? 'rotate(90deg)' : 'none';
+    requestAnimationFrame(() => { void turn.getBoundingClientRect(); turn.style.transform = ''; });
+  }
   row.appendChild(el('span', 'sess-name', g.name));
   btn.appendChild(row);
   if (g.folded) {
@@ -699,7 +758,7 @@ function groupHead(/** @type {string} */ path, /** @type {RailGroup} */ g, /** @
     st.title = `${railName(top, { id: top.workspace })}: ${stateLabel(top, true)}`;
     btn.appendChild(sub);
   }
-  btn.onclick = () => editGroup(path, g.g, (x) => ({ ...x, folded: !x.folded || undefined }));
+  btn.onclick = () => foldGroup(path, g.g, !g.folded);
   btn.oncontextmenu = (ev) => openMenu(ev, [
     ['rename', null, () => renameGroup(path, g)],
     ['ungroup', null, () => editGroup(path, g.g, null)],
@@ -1572,7 +1631,8 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
         top && [top.id, stateLabel(top), stateClass(top), dotClass(top), hasPr(top)]], NOT_DRAWN),
       build: () => draggable(groupHead(c.path, g, members), { id: null, g: g.g, list: 'tree', member: null, open: !g.folded }),
     });
-    if (!g.folded) for (const m of members) items.push(treeRow(m, g.g));
+    const showRows = !g.folded || groupClosing.has(g.g);
+    items.push(groupBody(g, showRows ? members.map((m) => treeRow(m, g.g)) : []));
   }
 
   /* **Signed by what it draws, not by `chrome`.** `chrome` moves on every
