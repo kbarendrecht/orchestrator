@@ -52,6 +52,13 @@ png = "0.18"
 # edge rather than a version.
 sha2 = "0.10"
 
+# `orch transcribe` (`src/bin/orch/transcribe.rs`): whisper.cpp on Metal, with its
+# own Silero VAD so no onnx runtime comes along. macOS only, so Linux never builds
+# whisper.cpp, which needs cmake. `hound` reads the WAVs the app wrote.
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
+hound = "3.5"
+
 [dev-dependencies]
 orchd = { path = "../orchd", features = ["test-util"] }
 orchd-base = { path = "../orchd-base", features = ["test-util"] }

@@ -27,6 +27,8 @@ accepted = [
     "Unicode-3.0",
     "Unlicense",
     "AGPL-3.0-only",
+    # `libloading`, via the bindgen that builds whisper.cpp's bindings.
+    "ISC",
 ]
 # The two targets a release is actually built for. Without this, `cargo about`
 # walks every platform's dependencies and lists crates no bundle contains.

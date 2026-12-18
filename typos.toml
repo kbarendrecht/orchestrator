@@ -26,6 +26,8 @@ filesname = "filesname"
 # The Rust terminal UI library Codex is built on, named where the terminal's
 # character widths are matched to it.
 ratatui = "ratatui"
+# Dutch, in the filler Whisper hallucinates on silence ("dank je wel").
+wel = "wel"
 
 [default.extend-identifiers]
 # `PN` is the start of `PNGs`.

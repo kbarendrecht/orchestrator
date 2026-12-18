@@ -56,6 +56,9 @@ allow = [
     "MPL-2.0",
     "Zlib",
     "Apache-2.0 WITH LLVM-exception",
+    # `libloading`, via bindgen, which generates whisper.cpp's bindings at build
+    # time and is not in the binary. ISC is MIT with the wording trimmed.
+    "ISC",
 ]
 
 [bans]

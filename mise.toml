@@ -24,6 +24,10 @@ gh = "latest"
 # A task dependency for the same reason: `mise run release` ends in `mise run
 # sweep`, and this machine had it only from a `cargo install` nothing declared.
 "cargo:cargo-sweep" = "latest"
+# whisper.cpp builds with cmake, and `orch transcribe` links it on macOS. A Mac
+# without it fails the build inside whisper-rs-sys's build script, which says
+# only that cmake panicked. CI's macOS runner image ships one.
+cmake = "latest"
 
 # The SPA checks and the browser-driving tasks need `tools/node_modules`, and that
 # was a sentence in a comment and an error in the pre-commit hook. Declared as a

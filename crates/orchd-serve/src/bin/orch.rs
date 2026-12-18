@@ -22,6 +22,8 @@
 // binary of its own.
 #[path = "orch/capture.rs"]
 mod capture;
+#[path = "orch/transcribe.rs"]
+mod transcribe;
 
 use serde_json::{json, Value};
 use std::process::ExitCode;
@@ -1070,12 +1072,15 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     };
 
-    /* **Two commands nobody types, answered before anything else.** What follows
+    /* **Three commands nobody types, answered before anything else.** What follows
     `exec-disclaimed --` is an agent's whole argv, which may hold `--help` or any
     other word, so it must not reach help or the argv guard below. */
     match cmd {
         "exec-disclaimed" => return disclaim::exec(&args[1..]),
         "responsible-pid" => return disclaim::responsible(&args[1..]),
+        // The app's, once per Stop of the record button. Not a session's, so it
+        // needs none of the session environment the guard below asks for.
+        "transcribe" => return transcribe::run(&args[1..]),
         _ => {}
     }
 

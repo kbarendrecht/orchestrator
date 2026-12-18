@@ -137,9 +137,9 @@ fn with_fetch<T>(f: impl FnOnce(&mut Fetch) -> T) -> T {
 /// the hash was checked before the rename, and rehashing 1.6 GB per poll is not a
 /// status read.
 pub fn ready_in(dir: &Path) -> bool {
-    MODELS.iter().all(|m| {
-        std::fs::metadata(dir.join(m.name)).is_ok_and(|meta| meta.len() == m.size)
-    })
+    MODELS
+        .iter()
+        .all(|m| std::fs::metadata(dir.join(m.name)).is_ok_and(|meta| meta.len() == m.size))
 }
 
 /// The models' state, for the Voice tab and the record button. Blocking file IO.
@@ -294,7 +294,10 @@ fn fetch_one(
     if !sha256_matches(&part, model.sha256)? {
         // A partial that hashes wrong never becomes right by resuming it.
         let _ = std::fs::remove_file(&part);
-        bail!("{} did not match its pinned hash, so it was thrown away", model.name);
+        bail!(
+            "{} did not match its pinned hash, so it was thrown away",
+            model.name
+        );
     }
     std::fs::rename(&part, &path).with_context(|| format!("moving {} into place", model.name))
 }
@@ -329,6 +332,127 @@ pub fn remove() -> Result<()> {
     Ok(())
 }
 
+// --- what `orch transcribe` prints ----------------------------------------------
+
+/// Which side of a call a channel is. The mic is you; system audio is whoever
+/// else the Mac is playing, which on a call is the other side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Mic,
+    System,
+}
+
+impl Source {
+    /// The file the app writes the channel to, in the recording's directory.
+    pub fn file(self) -> &'static str {
+        match self {
+            Source::Mic => "mic.wav",
+            Source::System => "system.wav",
+        }
+    }
+
+    /// Who the line is, in a transcript file.
+    pub fn speaker(self) -> &'static str {
+        match self {
+            Source::Mic => "me",
+            Source::System => "others",
+        }
+    }
+}
+
+/// One stretch of speech, in milliseconds from the start of the recording.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Segment {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// One channel's transcript.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Channel {
+    pub source: Source,
+    pub segments: Vec<Segment>,
+    /// Every sample was zero. **Not the same as quiet**: a refused audio-capture
+    /// permission records digital silence rather than failing, so this is the one
+    /// sign that the system channel never heard anything.
+    pub silent: bool,
+}
+
+/// What `orch transcribe` prints as JSON: one entry per channel it found.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Transcript {
+    pub channels: Vec<Channel>,
+}
+
+/// Whisper's stock answer to silence or noise, and nothing else.
+///
+/// It was trained on subtitled video, so a pause comes back as the line a video
+/// ends on. VAD takes most of them away; this takes the ones it lets through.
+/// Only a segment that is **wholly** one of these goes, so "thank you, that
+/// fixes it" stays.
+pub fn is_filler(text: &str) -> bool {
+    const FILLER: &[&str] = &[
+        "thank you",
+        "thanks for watching",
+        "thank you for watching",
+        "thank you very much",
+        "bedankt",
+        "bedankt voor het kijken",
+        "dank je wel",
+        "dank u wel",
+        "you",
+    ];
+    let bare: String = text
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase();
+    let bare = bare.split_whitespace().collect::<Vec<_>>().join(" ");
+    bare.is_empty() || FILLER.contains(&bare.as_str())
+}
+
+/// One line of a two-sided transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub source: Source,
+    pub start_ms: u64,
+    pub text: String,
+}
+
+/// Merge the channels into lines in time order, one speaker per line.
+///
+/// Segments are ordered by when they start, a tie going to the mic. Consecutive
+/// segments of the same speaker join into one line, so a long turn reads as a
+/// paragraph rather than as Whisper's 30-second windows.
+pub fn merge(channels: &[Channel]) -> Vec<Line> {
+    let mut all: Vec<(Source, &Segment)> = channels
+        .iter()
+        .flat_map(|c| c.segments.iter().map(move |s| (c.source, s)))
+        .collect();
+    all.sort_by_key(|(source, s)| (s.start_ms, *source == Source::System));
+    let mut lines: Vec<Line> = Vec::new();
+    for (source, seg) in all {
+        let text = seg.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        match lines.last_mut() {
+            Some(last) if last.source == source => {
+                last.text.push(' ');
+                last.text.push_str(text);
+            }
+            _ => lines.push(Line {
+                source,
+                start_ms: seg.start_ms,
+                text: text.to_string(),
+            }),
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +480,65 @@ mod tests {
         std::fs::write(dir.join(WHISPER.name), b"short").unwrap();
         assert!(!ready_in(&dir), "a truncated model is not ready");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn seg(start_ms: u64, text: &str) -> Segment {
+        Segment {
+            start_ms,
+            end_ms: start_ms + 1000,
+            text: text.to_string(),
+        }
+    }
+
+    fn channel(source: Source, segments: Vec<Segment>) -> Channel {
+        Channel {
+            source,
+            segments,
+            silent: false,
+        }
+    }
+
+    #[test]
+    fn filler_is_only_a_whole_segment_of_it() {
+        assert!(is_filler(" Thank you."));
+        assert!(is_filler("Bedankt voor het kijken!"));
+        assert!(is_filler("  "));
+        assert!(!is_filler("Thank you, that fixes it."));
+        assert!(!is_filler("bedankt voor de review"));
+    }
+
+    #[test]
+    fn the_channels_merge_in_time_order_one_speaker_per_line() {
+        let mic = channel(
+            Source::Mic,
+            vec![seg(0, "Hoi."), seg(1500, "Hoor je me?"), seg(9000, "Mooi.")],
+        );
+        let system = channel(
+            Source::System,
+            vec![seg(4000, "Ja, prima."), seg(6000, " Ga je gang. ")],
+        );
+        let lines = merge(&[system, mic]);
+        let got: Vec<(&str, u64, &str)> = lines
+            .iter()
+            .map(|l| (l.source.speaker(), l.start_ms, l.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("me", 0, "Hoi. Hoor je me?"),
+                ("others", 4000, "Ja, prima. Ga je gang."),
+                ("me", 9000, "Mooi."),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tie_goes_to_the_mic_and_empty_segments_vanish() {
+        let mic = channel(Source::Mic, vec![seg(100, "first")]);
+        let system = channel(Source::System, vec![seg(100, "second"), seg(200, "   ")]);
+        let lines = merge(&[system, mic]);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].source, Source::Mic);
+        assert_eq!(lines[1].text, "second");
     }
 }

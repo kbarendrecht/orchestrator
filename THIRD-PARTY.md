@@ -105,6 +105,12 @@ MPL-2.0 crates reached through Tauri and `dirs` — `cssparser`,
 authorises combination under a GPL-family secondary licence, so all of it is
 one-way compatible into AGPL-3.0.
 
+On macOS `orch` links **whisper.cpp 1.8.3** and the **ggml** it carries (MIT,
+"Copyright (c) 2023-2024 The ggml authors"), compiled from the source inside
+`whisper-rs-sys`. The crate's own licence is what `THIRD-PARTY-RUST.md` lists,
+so the C++ under it is named here. Its licence is the MIT text under *JavaScript
+and CSS*, with this copyright line.
+
 On Linux the desktop shell links **WebKitGTK** (LGPL-2.1 and BSD) as a system
 library. The package depends on `libwebkit2gtk-4.1-0` rather than bundling it,
 which is what keeps the LGPL's relinking obligation off this project.

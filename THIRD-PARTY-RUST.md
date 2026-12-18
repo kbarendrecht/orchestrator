@@ -673,7 +673,7 @@ Used by [deranged 0.5.8](https://github.com/jhpratt/deranged)
 
 ## Apache License 2.0
 
-Used by [embed_plist 1.2.2](https://github.com/nvzqz/embed-plist-rs), [encoding_rs 0.8.41](https://github.com/hsivonen/encoding_rs), [multiversion-macros 0.9.0](https://github.com/calebzulawski/multiversion), [multiversion 0.9.0](https://github.com/calebzulawski/multiversion), [multiversion_no_op 1.0.0](https://github.com/hsivonen/multiversion_no_op), [utf8_iter 1.0.4](https://github.com/hsivonen/utf8_iter)
+Used by [clang-sys 1.9.1](https://github.com/KyleMayes/clang-sys), [embed_plist 1.2.2](https://github.com/nvzqz/embed-plist-rs), [encoding_rs 0.8.41](https://github.com/hsivonen/encoding_rs), [hound 3.5.1](https://github.com/ruuda/hound), [multiversion-macros 0.9.0](https://github.com/calebzulawski/multiversion), [multiversion 0.9.0](https://github.com/calebzulawski/multiversion), [multiversion_no_op 1.0.0](https://github.com/hsivonen/multiversion_no_op), [utf8_iter 1.0.4](https://github.com/hsivonen/utf8_iter)
 
 ```
 
@@ -4248,7 +4248,7 @@ limitations under the License.
 
 ## Apache License 2.0
 
-Used by [atomic-waker 1.1.2](https://github.com/smol-rs/atomic-waker), [autocfg 1.5.1](https://github.com/cuviper/autocfg), [base64 0.21.7](https://github.com/marshallpierce/rust-base64), [base64 0.22.1](https://github.com/marshallpierce/rust-base64), [bitflags 1.3.2](https://github.com/bitflags/bitflags), [bitflags 2.13.1](https://github.com/bitflags/bitflags), [bstr 1.13.1](https://github.com/BurntSushi/bstr), [camino 1.2.5](https://github.com/camino-rs/camino), [cc 1.4.3](https://github.com/rust-lang/cc-rs), [cfg-if 1.0.4](https://github.com/rust-lang/cfg-if), [core-foundation-sys 0.8.7](https://github.com/servo/core-foundation-rs), [core-foundation 0.10.1](https://github.com/servo/core-foundation-rs), [core-graphics-types 0.2.0](https://github.com/servo/core-foundation-rs), [core-graphics 0.25.0](https://github.com/servo/core-foundation-rs), [crossbeam-channel 0.5.16](https://github.com/crossbeam-rs/crossbeam), [crossbeam-deque 0.8.8](https://github.com/crossbeam-rs/crossbeam), [crossbeam-epoch 0.9.21](https://github.com/crossbeam-rs/crossbeam), [crossbeam-utils 0.8.22](https://github.com/crossbeam-rs/crossbeam), [data-url 0.3.2](https://github.com/servo/rust-url), [displaydoc 0.2.7](https://github.com/yaahc/displaydoc), [encoding_rs_io 0.1.8](https://github.com/BurntSushi/encoding_rs_io), [equivalent 1.0.2](https://github.com/indexmap-rs/equivalent), [errno 0.3.14](https://github.com/lambda-fairy/rust-errno), [fastrand 2.5.0](https://github.com/smol-rs/fastrand), [find-msvc-tools 0.1.11](https://github.com/rust-lang/cc-rs), [flate2 1.1.9](https://github.com/rust-lang/flate2-rs), [fnv 1.0.7](https://github.com/servo/rust-fnv), [form_urlencoded 1.2.3](https://github.com/servo/rust-url), [glob 0.3.4](https://github.com/rust-lang/glob), [hashbrown 0.12.3](https://github.com/rust-lang/hashbrown), [hashbrown 0.17.1](https://github.com/rust-lang/hashbrown), [heck 0.4.1](https://github.com/withoutboats/heck), [heck 0.5.0](https://github.com/withoutboats/heck), [html5ever 0.38.0](https://github.com/servo/html5ever), [httparse 1.10.1](https://github.com/seanmonstar/httparse), [idna 1.1.0](https://github.com/servo/rust-url/), [idna_adapter 1.2.2](https://github.com/hsivonen/idna_adapter), [indexmap 1.9.3](https://github.com/bluss/indexmap), [indexmap 2.14.0](https://github.com/indexmap-rs/indexmap), [lazy_static 1.5.0](https://github.com/rust-lang-nursery/lazy-static.rs), [lock_api 0.4.14](https://github.com/Amanieu/parking_lot), [log 0.4.33](https://github.com/rust-lang/log), [markup5ever 0.38.0](https://github.com/servo/html5ever), [mime 0.3.17](https://github.com/hyperium/mime), [muda 0.19.3](https://github.com/tauri-apps/muda), [once_cell 1.21.4](https://github.com/matklad/once_cell), [parking_lot 0.12.5](https://github.com/Amanieu/parking_lot), [parking_lot_core 0.9.12](https://github.com/Amanieu/parking_lot), [percent-encoding 2.3.2](https://github.com/servo/rust-url/), [pkg-config 0.3.34](https://github.com/rust-lang/pkg-config-rs), [png 0.17.16](https://github.com/image-rs/image-png), [png 0.18.1](https://github.com/image-rs/image-png), [regex-automata 0.4.18](https://github.com/rust-lang/regex), [regex-syntax 0.8.11](https://github.com/rust-lang/regex), [regex 1.13.1](https://github.com/rust-lang/regex), [rustc_version 0.4.1](https://github.com/djc/rustc-version-rs), [scopeguard 1.2.0](https://github.com/bluss/scopeguard), [serde_with 3.22.0](https://github.com/jonasbb/serde_with/), [serde_with_macros 3.22.0](https://github.com/jonasbb/serde_with/), [servo_arc 0.4.3](https://github.com/servo/stylo), [signal-hook-registry 1.4.8](https://github.com/vorner/signal-hook), [smallvec 1.15.2](https://github.com/servo/rust-smallvec), [socket2 0.6.5](https://github.com/rust-lang/socket2), [stable_deref_trait 1.2.1](https://github.com/storyyeller/stable_deref_trait), [string_cache 0.9.0](https://github.com/servo/string-cache), [string_cache_codegen 0.6.1](https://github.com/servo/string-cache), [syn 1.0.109](https://github.com/dtolnay/syn), [system-deps 6.2.2](https://github.com/gdesmott/system-deps), [tendril 0.5.1](https://github.com/servo/html5ever), [thread_local 1.1.10](https://github.com/Amanieu/thread_local-rs), [toml_datetime 0.6.3](https://github.com/toml-rs/toml), [tungstenite 0.24.0](https://github.com/snapview/tungstenite-rs), [unicode-segmentation 1.13.3](https://github.com/unicode-rs/unicode-segmentation), [url 2.5.9](https://github.com/servo/rust-url), [uuid 1.24.0](https://github.com/uuid-rs/uuid), [version_check 0.9.5](https://github.com/SergioBenitez/version_check), [web_atoms 0.2.6](https://github.com/servo/html5ever), [window-vibrancy 0.6.0](https://github.com/tauri-apps/tauri-plugin-vibrancy), [wry 0.55.1](https://github.com/tauri-apps/wry)
+Used by [atomic-waker 1.1.2](https://github.com/smol-rs/atomic-waker), [autocfg 1.5.1](https://github.com/cuviper/autocfg), [base64 0.21.7](https://github.com/marshallpierce/rust-base64), [base64 0.22.1](https://github.com/marshallpierce/rust-base64), [bitflags 1.3.2](https://github.com/bitflags/bitflags), [bitflags 2.13.1](https://github.com/bitflags/bitflags), [bstr 1.13.1](https://github.com/BurntSushi/bstr), [camino 1.2.5](https://github.com/camino-rs/camino), [cc 1.4.3](https://github.com/rust-lang/cc-rs), [cexpr 0.6.0](https://github.com/jethrogb/rust-cexpr), [cfg-if 1.0.4](https://github.com/rust-lang/cfg-if), [cmake 0.1.58](https://github.com/rust-lang/cmake-rs), [core-foundation-sys 0.8.7](https://github.com/servo/core-foundation-rs), [core-foundation 0.10.1](https://github.com/servo/core-foundation-rs), [core-graphics-types 0.2.0](https://github.com/servo/core-foundation-rs), [core-graphics 0.25.0](https://github.com/servo/core-foundation-rs), [crossbeam-channel 0.5.16](https://github.com/crossbeam-rs/crossbeam), [crossbeam-deque 0.8.8](https://github.com/crossbeam-rs/crossbeam), [crossbeam-epoch 0.9.21](https://github.com/crossbeam-rs/crossbeam), [crossbeam-utils 0.8.22](https://github.com/crossbeam-rs/crossbeam), [data-url 0.3.2](https://github.com/servo/rust-url), [displaydoc 0.2.7](https://github.com/yaahc/displaydoc), [either 1.19.0](https://github.com/rayon-rs/either), [encoding_rs_io 0.1.8](https://github.com/BurntSushi/encoding_rs_io), [equivalent 1.0.2](https://github.com/indexmap-rs/equivalent), [errno 0.3.14](https://github.com/lambda-fairy/rust-errno), [fastrand 2.5.0](https://github.com/smol-rs/fastrand), [find-msvc-tools 0.1.11](https://github.com/rust-lang/cc-rs), [flate2 1.1.9](https://github.com/rust-lang/flate2-rs), [fnv 1.0.7](https://github.com/servo/rust-fnv), [form_urlencoded 1.2.3](https://github.com/servo/rust-url), [glob 0.3.4](https://github.com/rust-lang/glob), [hashbrown 0.12.3](https://github.com/rust-lang/hashbrown), [hashbrown 0.17.1](https://github.com/rust-lang/hashbrown), [heck 0.4.1](https://github.com/withoutboats/heck), [heck 0.5.0](https://github.com/withoutboats/heck), [html5ever 0.38.0](https://github.com/servo/html5ever), [httparse 1.10.1](https://github.com/seanmonstar/httparse), [idna 1.1.0](https://github.com/servo/rust-url/), [idna_adapter 1.2.2](https://github.com/hsivonen/idna_adapter), [indexmap 1.9.3](https://github.com/bluss/indexmap), [indexmap 2.14.0](https://github.com/indexmap-rs/indexmap), [itertools 0.13.0](https://github.com/rust-itertools/itertools), [lazy_static 1.5.0](https://github.com/rust-lang-nursery/lazy-static.rs), [lock_api 0.4.14](https://github.com/Amanieu/parking_lot), [log 0.4.33](https://github.com/rust-lang/log), [markup5ever 0.38.0](https://github.com/servo/html5ever), [mime 0.3.17](https://github.com/hyperium/mime), [muda 0.19.3](https://github.com/tauri-apps/muda), [once_cell 1.21.4](https://github.com/matklad/once_cell), [parking_lot 0.12.5](https://github.com/Amanieu/parking_lot), [parking_lot_core 0.9.12](https://github.com/Amanieu/parking_lot), [percent-encoding 2.3.2](https://github.com/servo/rust-url/), [pkg-config 0.3.34](https://github.com/rust-lang/pkg-config-rs), [png 0.17.16](https://github.com/image-rs/image-png), [png 0.18.1](https://github.com/image-rs/image-png), [regex-automata 0.4.18](https://github.com/rust-lang/regex), [regex-syntax 0.8.11](https://github.com/rust-lang/regex), [regex 1.13.1](https://github.com/rust-lang/regex), [rustc_version 0.4.1](https://github.com/djc/rustc-version-rs), [scopeguard 1.2.0](https://github.com/bluss/scopeguard), [serde_with 3.22.0](https://github.com/jonasbb/serde_with/), [serde_with_macros 3.22.0](https://github.com/jonasbb/serde_with/), [servo_arc 0.4.3](https://github.com/servo/stylo), [signal-hook-registry 1.4.8](https://github.com/vorner/signal-hook), [smallvec 1.15.2](https://github.com/servo/rust-smallvec), [socket2 0.6.5](https://github.com/rust-lang/socket2), [stable_deref_trait 1.2.1](https://github.com/storyyeller/stable_deref_trait), [string_cache 0.9.0](https://github.com/servo/string-cache), [string_cache_codegen 0.6.1](https://github.com/servo/string-cache), [syn 1.0.109](https://github.com/dtolnay/syn), [system-deps 6.2.2](https://github.com/gdesmott/system-deps), [tendril 0.5.1](https://github.com/servo/html5ever), [thread_local 1.1.10](https://github.com/Amanieu/thread_local-rs), [toml_datetime 0.6.3](https://github.com/toml-rs/toml), [tungstenite 0.24.0](https://github.com/snapview/tungstenite-rs), [unicode-segmentation 1.13.3](https://github.com/unicode-rs/unicode-segmentation), [url 2.5.9](https://github.com/servo/rust-url), [uuid 1.24.0](https://github.com/uuid-rs/uuid), [version_check 0.9.5](https://github.com/SergioBenitez/version_check), [web_atoms 0.2.6](https://github.com/servo/html5ever), [window-vibrancy 0.6.0](https://github.com/tauri-apps/tauri-plugin-vibrancy), [wry 0.55.1](https://github.com/tauri-apps/wry)
 
 ```
                               Apache License
@@ -4457,7 +4457,7 @@ limitations under the License.
 
 ## Apache License 2.0
 
-Used by [bit-set 0.8.0](https://github.com/contain-rs/bit-set), [bit-vec 0.8.0](https://github.com/contain-rs/bit-vec), [cfg-expr 0.15.8](https://github.com/EmbarkStudios/cfg-expr), [downcast-rs 1.2.1](https://github.com/marcianx/downcast-rs)
+Used by [bit-set 0.8.0](https://github.com/contain-rs/bit-set), [bit-vec 0.8.0](https://github.com/contain-rs/bit-vec), [cfg-expr 0.15.8](https://github.com/EmbarkStudios/cfg-expr), [downcast-rs 1.2.1](https://github.com/marcianx/downcast-rs), [minimal-lexical 0.2.1](https://github.com/Alexhuszagh/minimal-lexical)
 
 ```
                               Apache License
@@ -6533,7 +6533,7 @@ limitations under the License.
 
 ## Apache License 2.0
 
-Used by [anyhow 1.0.104](https://github.com/dtolnay/anyhow), [async-trait 0.1.92](https://github.com/dtolnay/async-trait), [cargo_toml 0.22.3](https://gitlab.com/lib.rs/cargo_toml), [dirs-sys 0.5.0](https://github.com/dirs-dev/dirs-sys-rs), [dirs 6.0.0](https://github.com/soc/dirs-rs), [dispatch2 0.3.1](https://github.com/madsmtm/objc2), [dtoa 1.0.11](https://github.com/dtolnay/dtoa), [dunce 1.0.5](https://gitlab.com/kornelski/dunce), [dyn-clone 1.0.20](https://github.com/dtolnay/dyn-clone), [erased-serde 0.4.10](https://github.com/dtolnay/erased-serde), [fdeflate 0.3.7](https://github.com/image-rs/fdeflate), [field-offset 0.3.6](https://github.com/Diggsey/rust-field-offset), [ident_case 1.0.1](https://github.com/TedDriggs/ident_case), [itoa 1.0.18](https://github.com/dtolnay/itoa), [libc 0.2.189](https://github.com/rust-lang/libc), [miniz_oxide 0.8.9](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide), [num-conv 0.2.2](https://github.com/jhpratt/num-conv), [objc2-app-kit 0.3.2](https://github.com/madsmtm/objc2), [objc2-cloud-kit 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-data 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-foundation 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-graphics 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-image 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-text 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-video 0.3.2](https://github.com/madsmtm/objc2), [objc2-exception-helper 0.1.1](https://github.com/madsmtm/objc2), [objc2-quartz-core 0.3.2](https://github.com/madsmtm/objc2), [objc2-web-kit 0.3.2](https://github.com/madsmtm/objc2), [pin-project-lite 0.2.17](https://github.com/taiki-e/pin-project-lite), [proc-macro2 1.0.107](https://github.com/dtolnay/proc-macro2), [quote 1.0.47](https://github.com/dtolnay/quote), [rand 0.8.7](https://github.com/rust-random/rand), [raw-window-handle 0.6.2](https://github.com/rust-windowing/raw-window-handle), [rustc-hash 2.1.3](https://github.com/rust-lang/rustc-hash), [rustversion 1.0.23](https://github.com/dtolnay/rustversion), [ryu 1.0.23](https://github.com/dtolnay/ryu), [semver 1.0.28](https://github.com/dtolnay/semver), [serde-untagged 0.1.9](https://github.com/dtolnay/serde-untagged), [serde 1.0.229](https://github.com/serde-rs/serde), [serde_core 1.0.229](https://github.com/serde-rs/serde), [serde_derive 1.0.229](https://github.com/serde-rs/serde), [serde_derive_internals 0.29.1](https://github.com/serde-rs/serde), [serde_json 1.0.157](https://github.com/serde-rs/json), [serde_path_to_error 0.1.20](https://github.com/dtolnay/path-to-error), [serde_repr 0.1.21](https://github.com/dtolnay/serde-repr), [serde_urlencoded 0.7.1](https://github.com/nox/serde_urlencoded), [serial2 0.2.39](https://github.com/de-vri-es/serial2-rs), [shlex 2.0.1](https://github.com/comex/rust-shlex), [simdutf8 0.1.5](https://github.com/rusticstuff/simdutf8), [siphasher 1.0.3](https://github.com/jedisct1/rust-siphash), [syn 2.0.119](https://github.com/dtolnay/syn), [syn 3.0.3](https://github.com/dtolnay/syn), [sync_wrapper 1.0.2](https://github.com/Actyx/sync_wrapper), [tauri-build 2.6.3](https://github.com/tauri-apps/tauri), [tauri-codegen 2.6.3](https://github.com/tauri-apps/tauri), [tauri-macros 2.6.3](https://github.com/tauri-apps/tauri), [tauri-plugin-dialog 2.7.2](https://github.com/tauri-apps/plugins-workspace), [tauri-plugin-fs 2.5.1](https://github.com/tauri-apps/plugins-workspace), [tauri-plugin 2.6.3](https://github.com/tauri-apps/tauri), [tauri-runtime-wry 2.11.4](https://github.com/tauri-apps/tauri), [tauri-runtime 2.11.3](https://github.com/tauri-apps/tauri), [tauri-utils 2.9.3](https://github.com/tauri-apps/tauri), [tauri 2.11.5](https://github.com/tauri-apps/tauri), [thiserror-impl 1.0.69](https://github.com/dtolnay/thiserror), [thiserror-impl 2.0.20](https://github.com/dtolnay/thiserror), [thiserror 1.0.69](https://github.com/dtolnay/thiserror), [thiserror 2.0.20](https://github.com/dtolnay/thiserror), [time-core 0.1.9](https://github.com/time-rs/time), [time-macros 0.2.32](https://github.com/time-rs/time), [time 0.3.55](https://github.com/time-rs/time), [typeid 1.0.3](https://github.com/dtolnay/typeid), [unic-char-property 0.9.0](https://github.com/open-i18n/rust-unic/), [unic-char-range 0.9.0](https://github.com/open-i18n/rust-unic/), [unic-common 0.9.0](https://github.com/open-i18n/rust-unic/), [unic-ucd-ident 0.9.0](https://github.com/open-i18n/rust-unic/), [unic-ucd-version 0.9.0](https://github.com/open-i18n/rust-unic/), [unicode-ident 1.0.24](https://github.com/dtolnay/unicode-ident), [utf-8 0.7.6](https://github.com/SimonSapin/rust-utf8)
+Used by [anyhow 1.0.104](https://github.com/dtolnay/anyhow), [async-trait 0.1.92](https://github.com/dtolnay/async-trait), [cargo_toml 0.22.3](https://gitlab.com/lib.rs/cargo_toml), [dirs-sys 0.5.0](https://github.com/dirs-dev/dirs-sys-rs), [dirs 6.0.0](https://github.com/soc/dirs-rs), [dispatch2 0.3.1](https://github.com/madsmtm/objc2), [dtoa 1.0.11](https://github.com/dtolnay/dtoa), [dunce 1.0.5](https://gitlab.com/kornelski/dunce), [dyn-clone 1.0.20](https://github.com/dtolnay/dyn-clone), [erased-serde 0.4.10](https://github.com/dtolnay/erased-serde), [fdeflate 0.3.7](https://github.com/image-rs/fdeflate), [field-offset 0.3.6](https://github.com/Diggsey/rust-field-offset), [ident_case 1.0.1](https://github.com/TedDriggs/ident_case), [itoa 1.0.18](https://github.com/dtolnay/itoa), [libc 0.2.189](https://github.com/rust-lang/libc), [miniz_oxide 0.8.9](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide), [num-conv 0.2.2](https://github.com/jhpratt/num-conv), [objc2-app-kit 0.3.2](https://github.com/madsmtm/objc2), [objc2-cloud-kit 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-data 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-foundation 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-graphics 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-image 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-text 0.3.2](https://github.com/madsmtm/objc2), [objc2-core-video 0.3.2](https://github.com/madsmtm/objc2), [objc2-exception-helper 0.1.1](https://github.com/madsmtm/objc2), [objc2-quartz-core 0.3.2](https://github.com/madsmtm/objc2), [objc2-web-kit 0.3.2](https://github.com/madsmtm/objc2), [pin-project-lite 0.2.17](https://github.com/taiki-e/pin-project-lite), [prettyplease 0.2.37](https://github.com/dtolnay/prettyplease), [proc-macro2 1.0.107](https://github.com/dtolnay/proc-macro2), [quote 1.0.47](https://github.com/dtolnay/quote), [rand 0.8.7](https://github.com/rust-random/rand), [raw-window-handle 0.6.2](https://github.com/rust-windowing/raw-window-handle), [rustc-hash 2.1.3](https://github.com/rust-lang/rustc-hash), [rustversion 1.0.23](https://github.com/dtolnay/rustversion), [ryu 1.0.23](https://github.com/dtolnay/ryu), [semver 1.0.28](https://github.com/dtolnay/semver), [serde-untagged 0.1.9](https://github.com/dtolnay/serde-untagged), [serde 1.0.229](https://github.com/serde-rs/serde), [serde_core 1.0.229](https://github.com/serde-rs/serde), [serde_derive 1.0.229](https://github.com/serde-rs/serde), [serde_derive_internals 0.29.1](https://github.com/serde-rs/serde), [serde_json 1.0.157](https://github.com/serde-rs/json), [serde_path_to_error 0.1.20](https://github.com/dtolnay/path-to-error), [serde_repr 0.1.21](https://github.com/dtolnay/serde-repr), [serde_urlencoded 0.7.1](https://github.com/nox/serde_urlencoded), [serial2 0.2.39](https://github.com/de-vri-es/serial2-rs), [shlex 1.3.0](https://github.com/comex/rust-shlex), [shlex 2.0.1](https://github.com/comex/rust-shlex), [simdutf8 0.1.5](https://github.com/rusticstuff/simdutf8), [siphasher 1.0.3](https://github.com/jedisct1/rust-siphash), [syn 2.0.119](https://github.com/dtolnay/syn), [syn 3.0.3](https://github.com/dtolnay/syn), [sync_wrapper 1.0.2](https://github.com/Actyx/sync_wrapper), [tauri-build 2.6.3](https://github.com/tauri-apps/tauri), [tauri-codegen 2.6.3](https://github.com/tauri-apps/tauri), [tauri-macros 2.6.3](https://github.com/tauri-apps/tauri), [tauri-plugin-dialog 2.7.2](https://github.com/tauri-apps/plugins-workspace), [tauri-plugin-fs 2.5.1](https://github.com/tauri-apps/plugins-workspace), [tauri-plugin 2.6.3](https://github.com/tauri-apps/tauri), [tauri-runtime-wry 2.11.4](https://github.com/tauri-apps/tauri), [tauri-runtime 2.11.3](https://github.com/tauri-apps/tauri), [tauri-utils 2.9.3](https://github.com/tauri-apps/tauri), [tauri 2.11.5](https://github.com/tauri-apps/tauri), [thiserror-impl 1.0.69](https://github.com/dtolnay/thiserror), [thiserror-impl 2.0.20](https://github.com/dtolnay/thiserror), [thiserror 1.0.69](https://github.com/dtolnay/thiserror), [thiserror 2.0.20](https://github.com/dtolnay/thiserror), [time-core 0.1.9](https://github.com/time-rs/time), [time-macros 0.2.32](https://github.com/time-rs/time), [time 0.3.55](https://github.com/time-rs/time), [typeid 1.0.3](https://github.com/dtolnay/typeid), [unic-char-property 0.9.0](https://github.com/open-i18n/rust-unic/), [unic-char-range 0.9.0](https://github.com/open-i18n/rust-unic/), [unic-common 0.9.0](https://github.com/open-i18n/rust-unic/), [unic-ucd-ident 0.9.0](https://github.com/open-i18n/rust-unic/), [unic-ucd-version 0.9.0](https://github.com/open-i18n/rust-unic/), [unicode-ident 1.0.24](https://github.com/dtolnay/unicode-ident), [utf-8 0.7.6](https://github.com/SimonSapin/rust-utf8)
 
 ```
 Apache License
@@ -6713,6 +6713,43 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## BSD 3-Clause "New" or "Revised" License
 
+Used by [bindgen 0.72.1](https://github.com/rust-lang/rust-bindgen)
+
+```
+BSD 3-Clause License
+
+Copyright (c) 2013, Jyun-Yan You
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+```
+
+## BSD 3-Clause "New" or "Revised" License
+
 Used by [alloc-no-stdlib 2.0.4](https://github.com/dropbox/rust-alloc-no-stdlib), [brotli 8.0.4](https://github.com/dropbox/rust-brotli)
 
 ```
@@ -6781,6 +6818,26 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+```
+
+## ISC License
+
+Used by [libloading 0.8.9](https://github.com/nagisa/rust_libloading/)
+
+```
+Copyright © 2015, Simonas Kazlauskas
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+fee is hereby granted, provided that the above copyright notice and this permission notice appear
+in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
 
 ```
 
@@ -6930,6 +6987,34 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+```
+
+## MIT License
+
+Used by [nom 7.1.3](https://github.com/Geal/nom)
+
+```
+Copyright (c) 2014-2019 Geoffroy Couprie
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 
@@ -7461,6 +7546,35 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+```
+
+## MIT License
+
+Used by [fs_extra 1.3.0](https://github.com/webdesus/fs_extra)
+
+```
+MIT License
+
+Copyright (c) 2017 Denis Kurilenko
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ```
 
@@ -9838,6 +9952,55 @@ SPDX-License-Identifier: Unicode-3.0
 
 Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+
+```
+
+## The Unlicense
+
+Used by [whisper-rs 0.16.0](https://codeberg.org/tazz4843/whisper-rs)
+
+```
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <https://unlicense.org>
+```
+
+## The Unlicense
+
+Used by [whisper-rs-sys 0.15.0](https://codeberg.org/tazz4843/whisper-rs)
+
+```
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or distribute this software, either in source code form or as a compiled binary, for any purpose, commercial or non-commercial, and by any means.
+
+In jurisdictions that recognize copyright laws, the author or authors of this software dedicate any and all copyright interest in the software to the public domain. We make this dedication for the benefit of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of relinquishment in perpetuity of all present and future rights to this software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
 
 ```
 
