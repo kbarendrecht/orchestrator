@@ -500,7 +500,7 @@ const HELP_ITEM: &str = "help";
 /// one place a user looks first and found nothing. Only there: everywhere else this
 /// window is frameless and carries no menu bar at all.
 ///
-/// Built by amending [`Menu::default`] rather than by writing the whole menu out,
+/// Built by amending [`Menu::default`](tauri::menu::Menu::default) rather than by writing the whole menu out,
 /// so About, Services, Hide and Quit stay whatever Tauri makes them. The app
 /// submenu is its first item, and About plus its separator are that submenu's
 /// first two, which is why the pair goes in at 2: About, separator, `Settings…`,
