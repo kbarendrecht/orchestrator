@@ -2131,6 +2131,10 @@ pub struct SpawnBody {
     /// What to call that worktree. Absent means the daemon names it.
     #[serde(default)]
     pub name: Option<String>,
+    /// Another project of the app to start it in, by its name on the rail. Asks
+    /// the person first; see [`crate::elsewhere`].
+    #[serde(default)]
+    pub project: Option<String>,
     /// Typed into the new session once it is up. Without one it sits at a prompt.
     #[serde(default)]
     pub prompt: Option<String>,
@@ -2255,32 +2259,159 @@ pub async fn spawn_from_session(
             .ok_or_else(|| crate::state::no_such_session(id))?
     };
 
-    let trimmed = |v: &Option<String>| {
-        v.as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(String::from)
-    };
-    let launch = crate::agent::Launch {
-        model: trimmed(&body.model),
-        effort: trimmed(&body.effort),
-    };
+    let launch = launch_of(&body);
     // Before anything is cut: a value the agent refuses is a session that exits
     // the moment it starts, and nothing here would say so.
     if let Err(why) = launch.check(agent) {
         refuse!("{why}");
     }
 
-    let named = body
-        .workspace
-        .as_deref()
-        .map(str::trim)
-        .filter(|w| !w.is_empty());
+    let named = trimmed(&body.workspace);
     // Two names for one place is a request nobody can honour, and guessing which
     // half was meant is how a fixer ends up in the tree you were reading.
     if named.is_some() && body.worktree {
         refuse!("name a workspace or ask for a worktree, not both");
     }
+
+    /* **Another project is a question to the person first, every time.** The ask
+    token's authority is this checkout: a session that could start agents in every
+    repo the app has open, unasked, is a session that can reach work nobody pointed
+    it at. The lookup comes before the question, so an unknown name is refused
+    rather than asked about; and naming your own project is just a spawn. */
+    if let Some(project) = trimmed(&body.project) {
+        let found = crate::elsewhere::find(
+            app.cfg.host_origin.as_deref(),
+            &app.cfg.main_checkout,
+            &project,
+        )
+        .await
+        .map_err(ApiError)?;
+        if let Some(to) = found {
+            let forwarded = crate::elsewhere::Forwarded {
+                agent,
+                workspace: named.clone(),
+                name: trimmed(&body.name),
+                prompt: trimmed(&body.prompt),
+                model: launch.model.clone(),
+                effort: launch.effort.clone(),
+            };
+            {
+                let mut inner = app.inner.write().await;
+                let where_ = match &forwarded.workspace {
+                    Some(w) => format!("{project}'s {w}"),
+                    None => format!("a new worktree in {project}"),
+                };
+                let what = forwarded
+                    .prompt
+                    .as_deref()
+                    .map(|p| format!(", to: \"{}\"", p.chars().take(200).collect::<String>()))
+                    .unwrap_or_default();
+                let question =
+                    format!("This session wants to start a session in {where_}{what}. Start it?");
+                let caller = inner
+                    .sessions
+                    .get_mut(&id)
+                    .ok_or_else(|| crate::state::no_such_session(id))?;
+                if let Some(ask) = approve(
+                    caller,
+                    Approval::Spawn(project.clone(), forwarded.clone()),
+                    question,
+                    "It runs in that project, on this session's agent, and shows in that \
+                     project's rail. This session cannot end or rename it afterwards.",
+                )? {
+                    drop(inner);
+                    app.notify().await;
+                    return Ok(Json(asked(ask)));
+                }
+            }
+            app.notify().await;
+            let mut out = crate::elsewhere::spawn(to, forwarded)
+                .await
+                .map_err(ApiError)?;
+            out["project"] = json!(project);
+            return Ok(Json(out));
+        }
+    }
+
+    let (child, workspace, path) = spawn_here(
+        &app,
+        agent,
+        named.as_deref(),
+        trimmed(&body.name).as_deref(),
+        trimmed(&body.prompt),
+        launch,
+    )
+    .await?;
+    {
+        let mut inner = app.inner.write().await;
+        if let Some(s) = inner.sessions.get_mut(&child) {
+            // What makes this spawn undoable — see `discard_spawned`. Recorded on the
+            // child rather than kept as a list on the parent, so the answer survives
+            // the parent being forgotten and cannot go stale.
+            s.spawned_by = Some(id);
+            s.spawn_cut_worktree = named.is_none();
+        }
+    }
+    app.notify().await;
+    Ok(Json(
+        json!({ "session": child, "workspace": workspace, "path": path }),
+    ))
+}
+
+/// Another checkout's daemon starting a session here, after its own session's
+/// person said yes ([`crate::elsewhere`]). On the app token, which only the host
+/// and the page hold; no `spawned_by`, because the caller is not a session of this
+/// daemon.
+pub async fn spawn_for_another_project(
+    State(app): State<Arc<AppState>>,
+    Json(body): Json<crate::elsewhere::Forwarded>,
+) -> ApiResult<serde_json::Value> {
+    let launch = crate::agent::Launch {
+        model: trimmed(&body.model),
+        effort: trimmed(&body.effort),
+    };
+    if let Err(why) = launch.check(body.agent) {
+        refuse!("{why}");
+    }
+    let (child, workspace, path) = spawn_here(
+        &app,
+        body.agent,
+        trimmed(&body.workspace).as_deref(),
+        trimmed(&body.name).as_deref(),
+        trimmed(&body.prompt),
+        launch,
+    )
+    .await?;
+    app.notify().await;
+    Ok(Json(
+        json!({ "session": child, "workspace": workspace, "path": path }),
+    ))
+}
+
+fn trimmed(v: &Option<String>) -> Option<String> {
+    v.as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from)
+}
+
+fn launch_of(body: &SpawnBody) -> crate::agent::Launch {
+    crate::agent::Launch {
+        model: trimmed(&body.model),
+        effort: trimmed(&body.effort),
+    }
+}
+
+/// Start a session in this checkout: in the named workspace, which must exist and
+/// be free, or in a fresh worktree. Answers its id, workspace and path.
+async fn spawn_here(
+    app: &Arc<AppState>,
+    agent: crate::agent::Agent,
+    named: Option<&str>,
+    name: Option<&str>,
+    prompt: Option<String>,
+    launch: crate::agent::Launch,
+) -> Result<(Uuid, String, String), ApiError> {
     // An unknown name is an error, and it now says what the names *are*. The old
     // message ("unknown workspace dependabot-management-api") reads as a rule you
     // have to go and discover, when the list that would settle it is one read away.
@@ -2303,40 +2434,21 @@ pub async fn spawn_from_session(
     only one of the pair (`first_per_workspace`), so the helper vanished with
     nothing said; both sessions were also credited with every PR on the branch.
     Main was already a fresh worktree here, because the caller holds it. */
-    let name = body
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty());
-    let cut = named.is_none();
     let child = match named {
         Some(w) => {
-            refuse_if_occupied(&app, w, None).await?;
-            spawn::spawn_session_with(&app, w, None, spawn::Source::New(agent), launch).await?
+            refuse_if_occupied(app, w, None).await?;
+            spawn::spawn_session_with(app, w, None, spawn::Source::New(agent), launch).await?
         }
-        None => spawn::spawn_worktree_session_with(&app, name, agent, None, launch).await?,
+        None => spawn::spawn_worktree_session_with(app, name, agent, None, launch).await?,
     };
-    {
+    if let Some(prompt) = prompt {
         let mut inner = app.inner.write().await;
         if let Some(s) = inner.sessions.get_mut(&child) {
-            if let Some(prompt) = body
-                .prompt
-                .as_deref()
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-            {
-                // The same path a vendored prompt takes: typed in at `SessionStart`,
-                // because an interactive session honours nothing else.
-                s.pending_prompt = Some(prompt.to_string());
-            }
-            // What makes this spawn undoable — see `discard_spawned`. Recorded on the
-            // child rather than kept as a list on the parent, so the answer survives
-            // the parent being forgotten and cannot go stale.
-            s.spawned_by = Some(id);
-            s.spawn_cut_worktree = cut;
+            // The same path a vendored prompt takes: typed in at `SessionStart`,
+            // because an interactive session honours nothing else.
+            s.pending_prompt = Some(prompt);
         }
     }
-    app.notify().await;
     // Read back off the record rather than echoed, because when the default cut a
     // worktree the caller never named it and has no other way to learn where its
     // request landed. It can still be the `…creating` placeholder for a record an
@@ -2355,9 +2467,7 @@ pub async fn spawn_from_session(
         .get(&child)
         .map(|s| (s.workspace.clone(), s.cwd.to_string_lossy().into_owned()))
         .unwrap_or_default();
-    Ok(Json(
-        json!({ "session": child, "workspace": workspace, "path": path }),
-    ))
+    Ok((child, workspace, path))
 }
 
 #[derive(Deserialize)]
@@ -5686,6 +5796,43 @@ mod tests {
     /// said yes to the daemon's own question. Only the refusals and the ask are
     /// driven here, since accepting forgets a record and tears a worktree down,
     /// which is what the e2e flows are for.
+    /// A daemon nobody hosts has no other projects, and says so rather than ask
+    /// the person about a spawn it could never make.
+    #[tokio::test]
+    async fn spawn_in_another_project_is_refused_without_a_host() {
+        use crate::model::{Session, MAIN};
+
+        let (app, dir) = crate::testutil::app("elsewhere");
+        let caller = Uuid::new_v4();
+        app.inner
+            .write()
+            .await
+            .sessions
+            .insert(caller, Session::new(caller, MAIN.to_string(), dir, None));
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-orch-token", "t".parse().unwrap());
+        let body = SpawnBody {
+            workspace: None,
+            worktree: false,
+            name: None,
+            project: Some("other".into()),
+            prompt: None,
+            model: None,
+            effort: None,
+        };
+        let said = format!(
+            "{:#}",
+            spawn_from_session(State(app.clone()), Path(caller), headers, Json(body))
+                .await
+                .expect_err("must refuse")
+                .0
+        );
+        assert!(said.contains("no other projects"), "{said}");
+        assert!(app.inner.read().await.sessions[&caller]
+            .interaction
+            .is_none());
+    }
+
     #[tokio::test]
     async fn discard_asks_before_ending_a_session_the_caller_did_not_spawn() {
         use crate::model::{Session, MAIN};

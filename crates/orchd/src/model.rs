@@ -633,6 +633,8 @@ pub enum Approval {
     Kill(SessionId),
     Rename(SessionId, Option<String>),
     Teardown(WorkspaceId),
+    /// `orch new --project`: a session in another checkout, by its name there.
+    Spawn(String, crate::elsewhere::Forwarded),
 }
 
 /// An outstanding [`Approval`] question, and whether the person said yes.

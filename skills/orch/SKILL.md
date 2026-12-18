@@ -16,7 +16,7 @@ Then none of this applies, and you must not simulate it.
 
 | | |
 | --- | --- |
-| `orch new` | Start another session, in a worktree of its own or a free one you name |
+| `orch new` | Start another session, in a worktree of its own or a free one you name; in another project of the app after the user says yes |
 | `orch kill` | End a session: your own spawns at once, any other after the user says yes |
 | `orch rename` | Name a session once you know what its work is: your own spawns at once, any other after the user says yes |
 | `orch teardown` | Remove a worktree once it is done: one your spawns used at once, any other after the user says yes |
@@ -34,6 +34,8 @@ enforces it, so this file does not repeat it and cannot be out of date with it.
 
 A workspace is a git index, so it holds one session, and yours is taken by you.
 `orch new` cuts a worktree for the new session unless you name a free one, and
-takes `--model` and `--effort` when the work wants a different one than yours. Read
+takes `--model` and `--effort` when the work wants a different one than yours.
+`--project` starts it in another project the app has open, such as a fix to a
+skill you found while working here. Read
 `orch ls` before you touch a branch: the same branch in two rows means one
 branch.

@@ -866,6 +866,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/preview-open", post(api::preview_open))
         .route("/api/session/:id/delete", post(api::delete_session))
         .route("/api/worktree", post(api::new_worktree))
+        .route("/api/spawn", post(api::spawn_for_another_project))
         .route("/api/workspace/:id/shell", post(api::new_shell))
         .route("/api/workspace/:id/reconcile", post(api::reconcile))
         .route("/api/workspace/:id/rebase", post(bank::rebase))

@@ -29,9 +29,10 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 orch — talk to the orchestrator you are running inside
 
-  orch new [--worktree [<name>] | --workspace <name>] [--prompt <text>]
-           [--model <model>] [--effort <level>]
-      Start another session. Prints its id, workspace and path.
+  orch new [--project <name>] [--worktree [<name>] | --workspace <name>]
+           [--prompt <text>] [--model <model>] [--effort <level>]
+      Start another session. Prints its id, workspace and path. In another
+      project it asks the user first.
 
   orch kill <id>
       End a session. Your own spawns go at once, with the worktree if that
@@ -101,12 +102,18 @@ Environment (set for you): ORCH_URL, ORCH_SESSION_ID, ORCH_ASK_TOKEN
 ";
 
 const HELP_NEW: &str = "\
-orch new [--worktree [<name>] | --workspace <name>] [--prompt <text>]
-         [--model <model>] [--effort <level>]
+orch new [--project <name>] [--worktree [<name>] | --workspace <name>]
+         [--prompt <text>] [--model <model>] [--effort <level>]
 
 Start another session, and print `<id>  <workspace>  <path>` — where it landed as
 well as what it is, so confirming the spawn went where you meant takes no second
 command.
+
+  --project <name>     Start it in another project the app has open, by its
+                       name on the rail. The user is asked first, and it starts
+                       only on a yes. --worktree and --workspace then mean that
+                       project's. You cannot `orch kill` or `orch rename` it
+                       afterwards, and `orch ls` does not list it.
 
   --worktree [<name>]  Cut a fresh worktree, on its own branch, and run there.
                        Without a name the daemon picks one. This is the shape you
@@ -489,6 +496,7 @@ enum Arity {
 fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
     Some(match cmd {
         "new" => &[
+            ("--project", Arity::Value),
             ("--workspace", Arity::Value),
             ("--worktree", Arity::Maybe),
             ("--prompt", Arity::Value),
@@ -862,8 +870,8 @@ fn await_answer(base: &str, me: &str, token: &str, ask: &str) -> Result<(String,
     }
 }
 
-/// POST a `kill`, `rename` or `teardown`, and when it touches something you did
-/// not spawn, wait on the person's answer and POST again to spend the yes.
+/// POST a `kill`, `rename`, `teardown` or `new --project`, and when it reaches past
+/// what you spawned, wait on the person's answer and POST again to spend the yes.
 /// `None` is a no.
 fn approved_post(
     base: &str,
@@ -1453,7 +1461,7 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
             if let Some(w) = a.value("--workspace") {
                 body["workspace"] = json!(w);
             }
-            for flag in ["--model", "--effort"] {
+            for flag in ["--project", "--model", "--effort"] {
                 if let Some(v) = a.value(flag) {
                     body[flag.trim_start_matches('-')] = json!(v);
                 }
@@ -1465,13 +1473,17 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                     name => body["name"] = json!(name),
                 }
             }
-            let out = http(
-                "POST",
-                &format!("{base}/api/session/{me}/spawn"),
+            // Through `approved_post`, because another project asks the user first.
+            let Some(v) = approved_post(
+                &base,
+                &me,
                 &token,
+                &format!("{base}/api/session/{me}/spawn"),
                 Some(&body.to_string()),
-            )?;
-            let v = reply(&out)?;
+            )?
+            else {
+                return Ok("not started — the user said no".into());
+            };
             // Where as well as what: a bare uuid left the caller with no way to
             // confirm the spawn landed where it was aimed.
             Ok(format!(
