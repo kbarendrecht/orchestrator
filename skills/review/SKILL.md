@@ -16,7 +16,7 @@ the arguments and ask `gh` for the rest.
 another ref, or reset it. A fix you want to propose goes into a comment as code.
 
 **Reviewing never posts.** Findings go to the pane. Posting is the last step, and
-only after the person picks `Approve` ([Post](#post)).
+only after the person picks `Post` ([Post](#post)).
 
 ## Gather
 
@@ -176,7 +176,7 @@ there, no "I ran", no CI status, no rebase or push talk.
    is in another language. Each inline comment anchors to a line inside a hunk of
    `pr.diff`: count from the `@@ -a,b +c,d @@` header (`c` is the first new-side
    line). A line outside every hunk takes no inline comment; fold it into the body.
-3. **Ask for the go** with one `AskUserQuestion`: `Approve` posts all of it, `Hold`
+3. **Ask for the go** with one `AskUserQuestion`: `Post` posts all of it, `Hold`
    posts nothing. A change comes back through the tool's Other field: apply it,
    show the new draft, ask again. An agent with no question tool asks the same in
    one line and waits for the answer.

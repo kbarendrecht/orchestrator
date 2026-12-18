@@ -121,7 +121,7 @@ carries the full context so the PR never has to be opened:
 ## Replies
 
 Draft, show, then ask for the go with one `AskUserQuestion`, not a prose "say go":
-options `Approve` (post all of it) and `Hold` (post nothing). A change comes back
+options `Post` (post all of it) and `Hold` (post nothing). A change comes back
 through the tool's own Other field; apply it, show the new draft and ask again.
 
 **A thread you applied as asked, with nothing to add, gets a 👍 and no reply.**
