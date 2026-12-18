@@ -2004,6 +2004,32 @@ body.sheet-resizing{cursor:var(--sheetcur);user-select:none}
 .settings-check{justify-self:end}
 /* The voice model's state: a dot and a word, the dot coloured only when it says
    something (ready, failed). */
+/* The record button. The mic is quiet like the tabs beside it; recording is the
+   one red thing in the bar, because a live mic is something to know about. */
+.ctx-voice{display:inline-flex;align-items:center;flex:none}
+.ctx-voice[hidden],.ctx-rec[hidden],.ctx-mic[hidden],.voicebusy[hidden]{display:none}
+.ctx-mic{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:var(--r);color:var(--faint-solid)}
+.ctx-mic:hover:not(:disabled){color:var(--text);background:var(--bg)}
+.ctx-mic:disabled{color:var(--ghost);cursor:default}
+.ctx-rec{
+  display:inline-flex;align-items:center;gap:8px;height:24px;padding:0 4px 0 10px;
+  border:1px solid color-mix(in srgb,var(--bad) 55%,transparent);border-radius:999px;
+  background:color-mix(in srgb,var(--bad) 10%,transparent);
+}
+.ctx-recdot{width:7px;height:7px;border-radius:50%;background:var(--bad)}
+.ctx-rectime{font-family:var(--mono);font-size:var(--t-meta);color:var(--text);font-variant-numeric:tabular-nums}
+.ctx-recstop{
+  height:18px;padding:0 8px;border-radius:999px;font-size:var(--t-meta);color:var(--text);
+  background:color-mix(in srgb,var(--bad) 18%,transparent);
+}
+.ctx-recstop:hover{background:color-mix(in srgb,var(--bad) 30%,transparent)}
+.voicebusy{
+  position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:4;
+  display:flex;align-items:center;gap:10px;max-width:calc(100% - 32px);
+  padding:8px 14px;border:1px solid var(--line);border-radius:999px;
+  background:var(--surface);color:var(--text);font-size:var(--t-meta);white-space:nowrap;
+}
+.voicebusy-hint{color:var(--faint-solid);overflow:hidden;text-overflow:ellipsis}
 .voice-model{display:inline-flex;align-items:center;gap:6px;color:var(--dim);font-variant-numeric:tabular-nums}
 .voice-model::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--faint-solid)}
 .voice-model.ready::before{background:var(--ok)}

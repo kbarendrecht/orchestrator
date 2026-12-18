@@ -1,0 +1,135 @@
+/* The record button: a mic in the session's top bar, and what follows a Stop.
+ *
+ * The recording is the host's (`orchd_serve::voice`), not this page's: one at a
+ * time for the whole app, owned by the session it started in. This module asks
+ * the host what it is doing, draws that, and when a transcript is ready types it
+ * into the owning session's prompt, unsent. Polled while something is under way,
+ * and once at boot and whenever the settings change it; idle, it costs nothing. */
+
+import { $, CHECKOUTS, activeCheckout, callHost, copyText, currentSession, getHost, reason, toast } from './core.js';
+import * as Term from './term.js';
+
+/** The host's last answer to `GET /api/host/voice`.
+ *  @type {any} */
+let state = null;
+/** The next poll, while a recording or a transcription is under way. */
+let poll = 0;
+/** The pill's clock, while recording. */
+let clock = 0;
+
+/** Ask the host again and redraw. */
+export async function refresh() {
+  clearTimeout(poll);
+  try {
+    state = await getHost('/api/host/voice');
+  } catch (e) {
+    // An older host without the route, or one that is restarting: no button.
+    state = null;
+  }
+  await deliver();
+  render();
+  const r = state?.recording?.state;
+  if (r === 'recording' || r === 'transcribing') poll = window.setTimeout(() => void refresh(), 1000);
+}
+
+/** Can this page show a record button at all? */
+function usable() {
+  return !!state && state.supported && state.on && state.window && state.model?.state === 'ready';
+}
+
+/** `m:ss`, or `h:mm:ss` past the hour. */
+function elapsed(/** @type {number} */ ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const two = (/** @type {number} */ n) => String(n).padStart(2, '0');
+  const h = Math.floor(s / 3600);
+  return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+}
+
+/** "Transcribing 24 min", or seconds for a short one. */
+function length(/** @type {number} */ seconds) {
+  return seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
+}
+
+/** Draw the button for the session on screen. Called from the context bar's
+ *  render as well as after each poll, so a session switch redraws it. */
+export function render() {
+  const box = $('ctxvoice');
+  const s = currentSession();
+  const rec = state?.recording;
+  box.hidden = !usable() || !s;
+  const mine = !!s && !!rec && rec.session === s.id && rec.checkout === activeCheckout().path;
+  const recording = rec?.state === 'recording';
+  $('ctxrec').hidden = !(recording && mine);
+  const mic = /** @type {HTMLButtonElement} */ ($('ctxmic'));
+  mic.hidden = recording && mine;
+  /* One recording for the app: another session's mic says whose it is rather
+     than starting a second one. */
+  const elsewhere = !!rec && (rec.state === 'recording' || rec.state === 'transcribing') && !mine;
+  mic.disabled = elsewhere || !s?.alive;
+  mic.title = elsewhere
+    ? 'Another session is recording or transcribing'
+    : 'Record, then put the transcript in this session\'s prompt, unsent';
+  clearInterval(clock);
+  if (recording && mine) {
+    const tick = () => { $('ctxrectime').textContent = elapsed(Date.now() - rec.started_ms); };
+    tick();
+    clock = window.setInterval(tick, 1000);
+  }
+  const busy = $('voicebusy');
+  busy.hidden = !(rec?.state === 'transcribing' && mine);
+  if (!busy.hidden) $('voicebusywhat').textContent = `Transcribing ${length(rec.seconds)}`;
+}
+
+async function start() {
+  const s = currentSession();
+  if (!s) return;
+  try {
+    const r = await callHost('/api/host/voice/start', { checkout: activeCheckout().path, session: s.id });
+    if (state) state.recording = r.recording;
+  } catch (e) {
+    toast(`could not start recording: ${reason(e)}`, true);
+  }
+  void refresh();
+}
+
+async function stop() {
+  try {
+    const r = await callHost('/api/host/voice/stop');
+    if (state) state.recording = r.recording;
+  } catch (e) {
+    toast(`could not stop recording: ${reason(e)}`, true);
+  }
+  void refresh();
+}
+
+/** A finished transcript goes into its session's prompt; a failure is said once.
+ *  Either way the host is told, so the next poll does not deliver it again. */
+async function deliver() {
+  const rec = state?.recording;
+  if (rec?.state !== 'done' && rec?.state !== 'failed') return;
+  if (rec.state === 'failed') {
+    toast(`the recording was not transcribed: ${rec.error}`, true);
+  } else {
+    const checkout = CHECKOUTS.find((c) => c.path === rec.checkout);
+    /* The pane of the session that recorded, which is still open because the
+       button was pressed in it. A session ended meanwhile has no pane left, and
+       the text is offered on a toast instead of being dropped. */
+    const pasted = !!checkout && Term.pasteInto(checkout, `session:${rec.session}`, rec.text);
+    if (!pasted) {
+      toast('the transcript is ready, but its session is gone', false, {
+        label: 'Copy',
+        run: async () => { await copyText(rec.text); },
+      });
+    }
+  }
+  try {
+    await callHost('/api/host/voice/ack');
+    state.recording = { state: 'idle' };
+  } catch (e) { /* the next poll tries again */ }
+}
+
+export function setup() {
+  $('ctxmic').onclick = () => void start();
+  $('ctxrecstop').onclick = () => void stop();
+  void refresh();
+}

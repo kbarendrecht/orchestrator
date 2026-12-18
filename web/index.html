@@ -126,6 +126,18 @@
       <!-- The session's tabs, drawn by grill.js: Agent and PRs always, Grill and
            Preview while the checkout has grill_preview on. The segmented control
            Changes | Files uses. -->
+      <!-- The record button (voice.js): a mic, and while it records a red pill
+           with the time and Stop. Here, beside the session's name, so it is plain
+           which session gets the transcript. Hidden unless voice is on, its model
+           is ready and the app's window is here to record with. -->
+      <span class="ctx-voice" id="ctxvoice" hidden>
+        <button class="ctx-mic" id="ctxmic" type="button" aria-label="Record"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25"/></svg></button>
+        <span class="ctx-rec" id="ctxrec" hidden>
+          <span class="ctx-recdot" aria-hidden="true"></span>
+          <span class="ctx-rectime" id="ctxrectime">0:00</span>
+          <button class="ctx-recstop" id="ctxrecstop" type="button">Stop</button>
+        </span>
+      </span>
       <span class="fnmode ctxtabs" id="ctxtabs" role="tablist" hidden></span>
       <button class="ctx-close" id="killbtn" title="End this session" aria-label="End this session"><svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </span>
@@ -326,6 +338,13 @@
       <div class="grillpane previewpane" id="previewpane" tabindex="-1" hidden></div>
       <!-- The PRs tab (prtab.js): the session's linked PRs, over the terminal too. -->
       <div class="grillpane prtabpane" id="prtabpane" tabindex="-1" hidden></div>
+      <!-- While a Stop is transcribing (voice.js): over the bottom of the agent
+           pane of the session that gets the text. Not a signal, it asks nothing. -->
+      <div class="voicebusy" id="voicebusy" role="status" hidden>
+        <span class="qspin" aria-hidden="true"></span>
+        <span class="voicebusy-what" id="voicebusywhat">Transcribing</span>
+        <span class="voicebusy-hint">then it goes into this session's prompt, unsent</span>
+      </div>
       <!-- The split's header, drawn only while the pane sits under a diff or a
            file (`body.agentsplit`, see split.js). Its name and dot are the
            context bar's, painted beside it in app.js. -->

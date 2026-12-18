@@ -239,6 +239,15 @@ try {
   check(seen.wctl === 1, `one window-button group${seen.wctl === 1 ? '' : `, found ${seen.wctl}`}`)
   check(seen.buttons === 3, `three window buttons${seen.buttons === 3 ? '' : `, found ${seen.buttons}`}`)
 
+  /* **The record button is the app's.** The capture runs in the process that owns
+     the window, so a browser tab draws no mic and the host refuses a start from it
+     with a sentence rather than a recording nothing is making. */
+  check(await page.$eval('#ctxvoice', (b) => b.hidden), 'a browser tab draws no record button')
+  const voiceStart = await t.api('POST', '/api/host/voice/start', { checkout: '/x', session: 'x' })
+    .then(() => 'started', (e) => e.message)
+  check(voiceStart === 'no native window attached',
+    `and the host refuses a recording from it, got ${JSON.stringify(voiceStart)}`)
+
   /* **A pane header that does not fit its own pane.** `Changes` came back as
      `Chang…` at the default 296px, because the title and the `since <sha>` beside
      it could both shrink and the longer string won. It is a layout fault, but it

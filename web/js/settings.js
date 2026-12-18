@@ -10,6 +10,7 @@ import { currentPreset, detectedFonts, FONTS, fontStack, onThemeChange, PRESETS,
    parser `loadTheme` uses, so the pane and the store cannot disagree about what
    counts as a colour. */
 import * as Palette from './palette.js';
+import * as Voice from './voice.js';
 
 const settingsOpen = () => !$('settings').hidden;
 
@@ -483,6 +484,9 @@ async function loadVoice() {
     $('setvoicedir').textContent = v.recordings || '';
     if (v.model.state === 'downloading' && settingsOpen()) {
       voicePoll = window.setTimeout(() => void loadVoice(), 1000);
+    } else {
+      // The switch or the model changed what the top bar may show.
+      void Voice.refresh();
     }
   } catch (e) {
     $('setnote').textContent = `could not read the voice setting: ${reason(e)}`;

@@ -923,6 +923,7 @@ function renderContext() {
   $('ctxstate').textContent = prBit;
   /** @type {HTMLElement} */ ($('ctxstate').previousElementSibling).hidden = !prBit;
   $('killbtn').style.display = s && s.alive ? '' : 'none';
+  Voice.render();
 }
 
 // ---------------------------------------------------------------------------
@@ -1067,6 +1068,7 @@ import * as Grill from './js/grill.js';
 import * as Annotate from './js/annotate.js';
 import * as PrTab from './js/prtab.js';
 import * as Notes from './js/notes.js';
+import * as Voice from './js/voice.js';
 Notes.onChange(renderContext);
 FileView.onCompare((ws, path, ev) => void Diff.compareWith(ws, path, ev));
 
@@ -3193,6 +3195,7 @@ import * as Settings from './js/settings.js';
 import * as Open from './js/open.js';
 
 Settings.setup();
+Voice.setup();
 // Badges on or off redraws everything that wears one.
 onBadgesChange(() => render());
 setupColumns();
