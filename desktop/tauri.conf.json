@@ -44,6 +44,7 @@
     },
     "macOS": {
       "signingIdentity": "-",
+      "minimumSystemVersion": "11.0",
       "entitlements": "Entitlements.plist",
       "files": {
         "MacOS/orch": "../target/release/orch",
