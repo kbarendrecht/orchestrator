@@ -8872,7 +8872,7 @@ developed by Chen Jiaju, licensed under the MIT License and the Apache License 2
 
 ## MIT License
 
-Used by [block2 0.6.2](https://github.com/madsmtm/objc2), [brotli-decompressor 5.0.3](https://github.com/dropbox/rust-brotli-decompressor), [dlopen2 0.8.2](https://github.com/OpenByteDev/dlopen2), [dlopen2_derive 0.4.3](https://github.com/OpenByteDev/dlopen2), [dpi 0.1.2](https://github.com/rust-windowing/winit), [objc2-encode 4.1.0](https://github.com/madsmtm/objc2), [objc2-foundation 0.3.2](https://github.com/madsmtm/objc2), [objc2 0.6.4](https://github.com/madsmtm/objc2), [tree-sitter-typescript 0.23.2](https://github.com/tree-sitter/tree-sitter-typescript), [ts-rs-macros 12.0.1](https://github.com/Aleph-Alpha/ts-rs), [ts-rs 12.0.1](https://github.com/Aleph-Alpha/ts-rs)
+Used by [block2 0.6.2](https://github.com/madsmtm/objc2), [brotli-decompressor 5.0.3](https://github.com/dropbox/rust-brotli-decompressor), [cidre-macros 0.13.0](https://crates.io/crates/cidre-macros), [cidre 0.30.1](https://github.com/yury/cidre.git), [dlopen2 0.8.2](https://github.com/OpenByteDev/dlopen2), [dlopen2_derive 0.4.3](https://github.com/OpenByteDev/dlopen2), [dpi 0.1.2](https://github.com/rust-windowing/winit), [objc2-encode 4.1.0](https://github.com/madsmtm/objc2), [objc2-foundation 0.3.2](https://github.com/madsmtm/objc2), [objc2 0.6.4](https://github.com/madsmtm/objc2), [tree-sitter-typescript 0.23.2](https://github.com/tree-sitter/tree-sitter-typescript), [ts-rs-macros 12.0.1](https://github.com/Aleph-Alpha/ts-rs), [ts-rs 12.0.1](https://github.com/Aleph-Alpha/ts-rs)
 
 ```
 MIT License

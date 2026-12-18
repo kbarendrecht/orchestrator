@@ -1,4 +1,5 @@
-//! The record button's capture: the mic into `mic.wav`, 16 kHz mono.
+//! The record button's capture: the mic into `mic.wav` and system audio into
+//! `system.wav`, each 16 kHz mono.
 //!
 //! **In the app's process**, because macOS grants the microphone to the process
 //! that opens it; a capture in the daemon or in `orch` would prompt as something
@@ -32,23 +33,26 @@ struct Active {
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 
-/// Start recording the default input device into `dir/mic.wav`.
+/// Start recording the default input device into `dir/mic.wav`, and what the
+/// Mac plays into `dir/system.wav`.
 ///
-/// Returns once the stream is running, or with the reason it would not start
-/// (no input device, a refused permission that CoreAudio reports as an error),
-/// so the button never shows a recording that is not happening.
+/// Returns once the mic is running, or with the reason it would not start (no
+/// input device, a refused permission that CoreAudio reports as an error), so the
+/// button never shows a recording that is not happening. **System audio is a
+/// bonus, not a condition**: a Mac older than 14.2 or a tap that will not open
+/// records the mic alone, and says so in the log.
 pub fn start(dir: &Path) -> Result<()> {
     let mut active = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
     if active.is_some() {
         bail!("already recording");
     }
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let path = dir.join("mic.wav");
+    let dir = dir.to_path_buf();
     let (stop_tx, stop_rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
     let thread = std::thread::Builder::new()
-        .name("voice-mic".into())
-        .spawn(move || record(path, stop_rx, ready_tx))
+        .name("voice-capture".into())
+        .spawn(move || record(dir, stop_rx, ready_tx))
         .context("starting the recording thread")?;
     match ready_rx.recv() {
         Ok(Ok(())) => {
@@ -83,40 +87,55 @@ pub fn stop() -> Result<()> {
         .map_err(|_| anyhow!("the recording thread panicked"))?
 }
 
-/// The recording thread: open the stream, write what it hears until told to stop.
-fn record(path: PathBuf, stop: mpsc::Receiver<()>, ready: mpsc::Sender<Result<()>>) -> Result<()> {
-    let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(256);
-    let opened = open_mic(tx);
-    let (stream, rate) = match opened {
+/// The recording thread: open the streams, write what they hear until told to stop.
+fn record(dir: PathBuf, stop: mpsc::Receiver<()>, ready: mpsc::Sender<Result<()>>) -> Result<()> {
+    let (mic_tx, mic_rx) = mpsc::sync_channel::<Vec<f32>>(256);
+    let opened = open_mic(mic_tx)
+        .and_then(|(stream, rate)| Ok((stream, WavSink::create(&dir.join("mic.wav"), rate)?)));
+    let (mic_stream, mut mic) = match opened {
         Ok(s) => s,
         Err(e) => {
             let _ = ready.send(Err(e));
             return Ok(());
         }
     };
-    let mut sink = match WavSink::create(&path, rate) {
-        Ok(s) => s,
+    let (sys_tx, sys_rx) = mpsc::sync_channel::<Vec<f32>>(256);
+    let system = tap::Tap::open(sys_tx).and_then(|tap| {
+        let sink = WavSink::create(&dir.join("system.wav"), tap.rate)?;
+        Ok((tap, sink))
+    });
+    let (tap, mut sys) = match system {
+        Ok((tap, sink)) => (Some(tap), Some(sink)),
         Err(e) => {
-            let _ = ready.send(Err(e));
-            return Ok(());
+            tracing::warn!("recording the mic only, system audio would not open: {e:#}");
+            (None, None)
         }
     };
     let _ = ready.send(Ok(()));
-    loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(chunk) => sink.push(&chunk)?,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+    let drain = |rx: &mpsc::Receiver<Vec<f32>>, sink: &mut WavSink| -> Result<()> {
+        while let Ok(chunk) = rx.try_recv() {
+            sink.push(&chunk)?;
         }
-        if stop.try_recv().is_ok() {
+        Ok(())
+    };
+    loop {
+        drain(&mic_rx, &mut mic)?;
+        if let Some(sys) = sys.as_mut() {
+            drain(&sys_rx, sys)?;
+        }
+        if stop.recv_timeout(Duration::from_millis(50)).is_ok() {
             break;
         }
     }
-    drop(stream);
-    while let Ok(chunk) = rx.try_recv() {
-        sink.push(&chunk)?;
+    drop(mic_stream);
+    drop(tap);
+    drain(&mic_rx, &mut mic)?;
+    mic.finish()?;
+    if let Some(mut sys) = sys {
+        drain(&sys_rx, &mut sys)?;
+        sys.finish()?;
     }
-    sink.finish()
+    Ok(())
 }
 
 /// Open the default input device. Each callback's frames go down `tx` as mono
@@ -266,6 +285,150 @@ fn write(
         wav.write_sample((s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)?;
     }
     Ok(())
+}
+
+/// What the Mac plays, through a Core Audio process tap.
+///
+/// A global mono tap of every process, in a private aggregate device of its own
+/// so nothing the person sees in Sound settings changes. **A refused permission
+/// is not an error here**: macOS hands the tap zeros, which `orch transcribe`
+/// reports as a silent channel and the landing says out loud.
+///
+/// The workspace denies `unsafe_code`; this module opts in for one line, reading
+/// the samples Core Audio hands the IO proc as a raw pointer and a byte count.
+/// cidre has no safe view of an `AudioBuffer`'s data.
+#[allow(unsafe_code)]
+mod tap {
+    use std::sync::mpsc;
+
+    use anyhow::{bail, Context, Result};
+    use cidre::core_audio::{aggregate_device_keys as agg, sub_device_keys as sub};
+    use cidre::{cat, cf, core_audio as ca, ns, os};
+
+    /// Process taps arrived in macOS 14.2. CoreAudio is weak-linked (`build.rs`),
+    /// so on anything older the functions are null and must not be called.
+    fn supported() -> bool {
+        let v = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+        (v.majorVersion, v.minorVersion) >= (14, 2)
+    }
+
+    /// Enough buffers for the output device's own input streams ahead of the tap's
+    /// (a headset is both); only `number_buffers` of them are ever read.
+    const MAX_BUFFERS: usize = 4;
+
+    struct Ctx {
+        tx: mpsc::SyncSender<Vec<f32>>,
+    }
+
+    /// Runs on Core Audio's IO thread: copy the tap's samples out and return.
+    extern "C" fn io(
+        _device: ca::Device,
+        _now: &cat::AudioTimeStamp,
+        input: &cat::AudioBufList<MAX_BUFFERS>,
+        _input_time: &cat::AudioTimeStamp,
+        _output: &mut cat::AudioBufList<1>,
+        _output_time: &cat::AudioTimeStamp,
+        ctx: Option<&mut Ctx>,
+    ) -> os::Status {
+        let Some(ctx) = ctx else {
+            return os::Status::default();
+        };
+        let count = (input.number_buffers as usize).min(MAX_BUFFERS);
+        // The tap's stream comes after the sub device's, so it is the last one.
+        let Some(buf) = count
+            .checked_sub(1)
+            .and_then(|last| input.buffers.get(last))
+        else {
+            return os::Status::default();
+        };
+        if buf.data.is_null() || buf.number_channels != 1 {
+            return os::Status::default();
+        }
+        let n = buf.data_bytes_size as usize / std::mem::size_of::<f32>();
+        // SAFETY: Core Audio hands the IO proc `data_bytes_size` bytes of mono
+        // f32 at `data` (the tap's format is checked as f32 mono in `open`), and
+        // they stay valid until the proc returns; the slice is copied before that.
+        let samples = unsafe { std::slice::from_raw_parts(buf.data.cast::<f32>(), n) };
+        let _ = ctx.tx.try_send(samples.to_vec());
+        os::Status::default()
+    }
+
+    /// A running tap. Dropping it stops the device, then destroys the aggregate
+    /// device and the tap, in that order.
+    pub struct Tap {
+        pub rate: u32,
+        started: Option<ca::hardware::StartedDevice<ca::AggregateDevice>>,
+        _ctx: Box<Ctx>,
+        _tap: ca::TapGuard,
+    }
+
+    impl Drop for Tap {
+        fn drop(&mut self) {
+            // Stop the IO proc before `_ctx` goes, which it points into.
+            self.started.take();
+        }
+    }
+
+    impl Tap {
+        pub fn open(tx: mpsc::SyncSender<Vec<f32>>) -> Result<Self> {
+            if !supported() {
+                bail!("system audio needs macOS 14.2 or later");
+            }
+            let output = ca::System::default_output_device().context("no default output device")?;
+            let output_uid = output.uid().context("the output device's uid")?;
+            let desc = ca::TapDesc::with_mono_global_tap_excluding_processes(&ns::Array::new());
+            let tap = desc
+                .create_process_tap()
+                .context("creating the process tap")?;
+            let asbd = tap.asbd().context("the tap's format")?;
+            if asbd.channels_per_frame != 1
+                || asbd.bits_per_channel != 32
+                || !asbd.format_flags.contains(cat::AudioFormatFlags::IS_FLOAT)
+            {
+                bail!("the tap is not mono f32: {asbd:?}");
+            }
+            let sub_device =
+                cf::DictionaryOf::with_keys_values(&[sub::uid()], &[output_uid.as_type_ref()]);
+            let tap_uid = tap.uid().context("the tap's uid")?;
+            let sub_tap =
+                cf::DictionaryOf::with_keys_values(&[sub::uid()], &[tap_uid.as_type_ref()]);
+            let dict = cf::DictionaryOf::with_keys_values(
+                &[
+                    agg::is_private(),
+                    agg::is_stacked(),
+                    agg::tap_auto_start(),
+                    agg::name(),
+                    agg::main_sub_device(),
+                    agg::uid(),
+                    agg::sub_device_list(),
+                    agg::tap_list(),
+                ],
+                &[
+                    cf::Boolean::value_true().as_type_ref(),
+                    cf::Boolean::value_false(),
+                    cf::Boolean::value_true(),
+                    cf::str!(c"Orchestrator voice"),
+                    &output_uid,
+                    &cf::Uuid::new().to_cf_string(),
+                    &cf::ArrayOf::from_slice(&[sub_device.as_ref()]),
+                    &cf::ArrayOf::from_slice(&[sub_tap.as_ref()]),
+                ],
+            );
+            let device =
+                ca::AggregateDevice::with_desc(&dict).context("creating the aggregate device")?;
+            let mut ctx = Box::new(Ctx { tx });
+            let proc_id = device
+                .create_io_proc_id(io, Some(&mut *ctx))
+                .context("registering the tap's IO proc")?;
+            let started = ca::device_start(device, Some(proc_id)).context("starting the tap")?;
+            Ok(Self {
+                rate: asbd.sample_rate as u32,
+                started: Some(started),
+                _ctx: ctx,
+                _tap: tap,
+            })
+        }
+    }
 }
 
 #[cfg(test)]

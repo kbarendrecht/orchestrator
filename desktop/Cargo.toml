@@ -67,8 +67,10 @@ objc2-app-kit = { version = "0.3", features = [
 # The uncaught-exception handler (`appkit_abort`). `NSException` for the type,
 # `NSString` for `reason`, `NSObjCRuntime` for `NSExceptionName`, and `NSArray`
 # for `callStackSymbols` — which is the field that names our frame rather than
-# AppKit's, and the whole reason the line is worth writing.
+# AppKit's, and the whole reason the line is worth writing. `NSProcessInfo` is the
+# macOS version the system audio tap checks before it asks for one.
 objc2-foundation = { version = "0.3", features = [
+  "NSProcessInfo",
   "NSException",
   "NSString",
   "NSObjCRuntime",
@@ -81,6 +83,11 @@ objc2-foundation = { version = "0.3", features = [
 cpal = "0.18"
 rubato = "5"
 hound = "3.5"
+# System audio, for the other side of a call: a Core Audio process tap in a
+# private aggregate device (`voice::tap`). Only the four modules that needs, not
+# cidre's `full` default. `macos_14_2` is when process taps arrived; `build.rs`
+# weak-links CoreAudio so an older macOS still launches the app, without the tap.
+cidre = { version = "0.30", default-features = false, features = ["core_audio", "cat", "cf", "ns", "macos_14_2"] }
 
 # Linux only, and pinned to whatever the WebKitGTK stack already resolves to:
 # `Ctrl+Shift+Tab` is a GTK focus-chain accelerator that GTK consumes before the
