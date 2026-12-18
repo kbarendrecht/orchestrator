@@ -232,6 +232,25 @@ of this one's, which is why `upstream_ref`, `worktrees_subdir` and `tracker` are
 settings. And before writing "the repo's X does Y" into a comment, check whether you
 mean *this* repo; if you do, name it.
 
+## Only what waits on you may ask for you
+
+A signal that pulls you off the pane you are reading means one thing: an agent
+that cannot move until you act — a question, a permission, a turn that ended on
+you. Progress, retries, a run still going and a count of anything belong in the
+pane that owns them. What reaches you leaves you only what the agent cannot do:
+choose, consent, sign in. **Evidence is not consent**: green checks or a clean
+review never post, push or merge on their own.
+
+This was decided by removal twice before it was written down: the attention bar
+and a row's `N waiting on you` thread count (`docs/traps/ui.md`) each spent your
+attention on a fact with a better home. So a new badge, toast, sound or bar
+answers one question before it is built: what can you do here that the agent
+cannot? If the answer is nothing, it is not a signal.
+
+No lint can read that question, so it stays a rule, and the cost is that the next
+signal is judged in review. The amber dot and the folded ask box are what to judge
+it against.
+
 ## Things that will bite you
 
 Every one of these cost something. The rule is here; what it cost is in
