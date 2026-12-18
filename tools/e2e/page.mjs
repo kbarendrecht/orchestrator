@@ -61,7 +61,9 @@ import path from 'node:path'
 import { chromium } from 'playwright-core'
 import { git, sandbox, until } from './harness.mjs'
 
-const asMac = process.argv.includes('--mac')
+/* A Mac is a Mac without the flag too: the daemon tells the page so, and a run
+   that thought otherwise pressed Ctrl at a page waiting for ⌘. */
+const asMac = process.argv.includes('--mac') || process.platform === 'darwin'
 /* **The modifier the *page* is waiting for, not the one this machine has.**
    `--mac` tells the page it is macOS, so `IS_MAC` is true and `appMod`/`modheld`
    want ⌘ — while `process.platform` on the runner still says linux. Reading the
@@ -3745,7 +3747,8 @@ try {
   }
   await page.waitForFunction(() => {
     const rows = document.querySelector('#drawerbody .termhost:not([hidden]) .xterm-rows')
-    return !!rows && [...rows.children].some((r) => (r.textContent ?? '').includes('$'))
+    // Any text, not a `$`: that is bash's prompt, and zsh prints none.
+    return !!rows && [...rows.children].some((r) => (r.textContent ?? '').trim().length > 0)
   }, null, { timeout: 15_000 })
   await focusTerm()
   await page.keyboard.type(`printf 'left in %s now\\n' ${outside}`)
