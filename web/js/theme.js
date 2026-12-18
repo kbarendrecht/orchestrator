@@ -353,8 +353,8 @@ function applyTheme() {
      xterm's DOM renderer and not its WebGL one (see `Palette.termColours`). */
   const scheme = Palette.TERM_SCHEMES[/** @type {keyof typeof Palette.TERM_SCHEMES} */ (theme.term)];
   root.style.setProperty('--term-ground', scheme ? scheme.background : board['--ground']);
-  /* The diff's own size, as drawn: the interface size does not scale it. */
-  root.style.setProperty('--code-px', `${theme.diffSize}px`);
+  /* The diff's own size: the interface size does not scale it, the app zoom does. */
+  root.style.setProperty('--code-px', `calc(${theme.diffSize}px * var(--app-zoom, 1))`);
   /* The syntax scheme as the variables the `.tok-*` rules read, and none for the
      shipped one, whose colours are those rules' own fallbacks. */
   const syn = Palette.SYNTAX_SCHEMES[/** @type {keyof typeof Palette.SYNTAX_SCHEMES} */ (theme.syntax)];

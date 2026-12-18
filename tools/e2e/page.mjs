@@ -141,6 +141,35 @@ try {
   // `body.ready` is the page's own "I have a snapshot and I have drawn it".
   // Asserting on text before that would read an empty document and pass.
   await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 15_000 })
+
+  /* **`MOD +` zooms the whole board, the terminal and the diff with the chrome.**
+     The settings' sizes are each their own, and the chord used to move only the
+     interface's, so the pane you stare at stayed put. */
+  {
+    const sizes = () => page.evaluate(async () => {
+      const { terms } = await import('/js/core.js')
+      const css = getComputedStyle(document.documentElement)
+      const probe = document.createElement('div')
+      probe.style.fontSize = 'var(--code-px)'
+      document.body.appendChild(probe)
+      const code = parseFloat(getComputedStyle(probe).fontSize)
+      probe.remove()
+      return {
+        fs: parseFloat(css.getPropertyValue('--fs')),
+        term: [...terms.values()][0]?.term.options.fontSize ?? null,
+        code,
+      }
+    })
+    await page.waitForFunction(async () => (await import('/js/core.js')).terms.size > 0, null, { timeout: 15_000 })
+    const before = await sizes()
+    await page.keyboard.press(chord('='))
+    const zoomed = await sizes()
+    check(zoomed.fs > before.fs && zoomed.term > before.term && zoomed.code > before.code,
+      `MOD + zooms the chrome, the terminal and the diff together, ${JSON.stringify(before)} → ${JSON.stringify(zoomed)}`)
+    await page.keyboard.press(chord('0'))
+    check(JSON.stringify(await sizes()) === JSON.stringify(before), 'and MOD 0 puts all three back')
+  }
+
   // The legend is where the placeholders live, and it is hidden until asked for.
   await page.keyboard.press(chord('Shift+?'))
   await page.waitForSelector('#keyhelp:not([hidden])', { timeout: 5000 })

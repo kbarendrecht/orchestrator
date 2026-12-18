@@ -3,7 +3,7 @@
 // there — see the renderer comment below, and CLAUDE.md.
 
 import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyText, el, mark, note, openMenu, reason, reportBoot, selected, snapshotOf, terms, termKey, toast, typingElsewhere } from './core.js';
-import { wheelScale } from './zoom.js';
+import { appZoom, wheelScale } from './zoom.js';
 import { fontStack, theme } from './theme.js';
 import { termColours } from './palette.js';
 import { branchy, continues, linksIn } from './pathlink.js';
@@ -19,10 +19,11 @@ import { branchy, continues, linksIn } from './pathlink.js';
  *  the real window chose. Never set in the desktop window. */
 const OBSERVE = new URLSearchParams(location.search).has('observe');
 
-/** The terminal's font in px: the theme's own, and nothing else multiplies it.
- *  The interface size leaves it alone, so the chrome and the pane you stare at
- *  can be sized apart, and the px the settings pane shows is the px drawn. */
-const termFontSize = () => theme.termSize;
+/** The terminal's font in px: the theme's own, times the app zoom and nothing
+ *  else. The interface size leaves it alone, so the chrome and the pane you stare
+ *  at can be sized apart, and the px the settings pane shows is the px drawn at
+ *  100%. xterm draws its own text, so the zoom is applied here rather than by CSS. */
+const termFontSize = () => Math.round(theme.termSize * appZoom);
 
 /** Told when a path printed in a terminal is clicked.
  *

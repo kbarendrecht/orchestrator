@@ -4,7 +4,7 @@
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
 import { $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
 import { onBadgesChange } from './js/badges.js';
-import { setZoom, setUiPx, uiPx, saveZoom, onScaleChange, ZOOM } from './js/zoom.js';
+import { APP_ZOOM, appZoom, onAppZoom, onScaleChange, saveAppZoom, setAppZoom } from './js/zoom.js';
 import { onThemeChange } from './js/theme.js';
 
 /* **An error in the page goes into the daemon's log.** A packaged app has no
@@ -66,6 +66,8 @@ onScaleChange(() => Term.refit());
    xterm takes hex strings — so the theme is announced and they register, the
    same inversion the UI scale already uses. */
 onThemeChange(() => Term.applyTermTheme());
+// The app zoom changes the terminals' font, which only they can apply.
+onAppZoom(() => Term.applyTermTheme());
 onNoFocusBack(() => Term.focusSelected(activeCheckout()));
 
 // Collapsing the drawer redraws it and gives the terminal above its height back;
@@ -2256,15 +2258,15 @@ function keymap(/** @type {KeyboardEvent} */ e) {
     }
     // Tab is deliberately not here: it is caught above, on Ctrl for both
     // platforms, because ⌘Tab belongs to the OS.
-    // Zoom. '=' shares its key with '+'; '_' rides '-'; the numpad spells both.
+    // App zoom. '=' shares its key with '+'; '_' rides '-'; the numpad spells both.
     if (k === '=' || e.key === '+' || e.code === 'NumpadAdd') {
-      e.preventDefault(); saveZoom(setUiPx(uiPx() + 1)); return;
+      e.preventDefault(); saveAppZoom(setAppZoom(appZoom + APP_ZOOM.step)); return;
     }
     if (k === '-' || e.code === 'NumpadSubtract') {
-      e.preventDefault(); saveZoom(setUiPx(uiPx() - 1)); return;
+      e.preventDefault(); saveAppZoom(setAppZoom(appZoom - APP_ZOOM.step)); return;
     }
     if (e.key === '0' || e.code === 'Numpad0') {
-      e.preventDefault(); saveZoom(setZoom(ZOOM.def)); return;
+      e.preventDefault(); saveAppZoom(setAppZoom(APP_ZOOM.def)); return;
     }
     /* The legend, on Ctrl+Shift+? rather than a bare `?`. It was bare first, and
        that was a straight violation of the rule at the top of this file: xterm's

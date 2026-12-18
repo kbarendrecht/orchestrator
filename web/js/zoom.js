@@ -47,7 +47,7 @@ export let zoomScale = ZOOM.def;
 export function setZoom(/** @type {number} */ z) {
   const next = Math.min(ZOOM.max, Math.max(ZOOM.min, Math.round(z * 100) / 100));
   zoomScale = next;
-  document.documentElement.style.setProperty('--fs', String(next * FS_BASE));
+  document.documentElement.style.setProperty('--fs', String(next * FS_BASE * appZoom));
   // Written here as well as by the settings renderer, because the chords change the
   // scale with the pane open and a readout that only the buttons update is a readout
   // that disagrees with the board.
@@ -60,6 +60,36 @@ export function setZoom(/** @type {number} */ z) {
   return next;
 }
 
+/* **App zoom is `MOD +` and `MOD -`: one factor over the interface, the terminal
+ * and the diff together**, like a browser's. The three sizes in settings are what
+ * 100% draws, so a chord never edits a setting and `MOD 0` takes back only what
+ * the chords did. */
+export const APP_ZOOM = { key: 'orch.appZoom', def: 1, min: 0.6, max: 2, step: 0.1 };
+
+/** The app zoom, where 1 draws the settings' own sizes. */
+export let appZoom = APP_ZOOM.def;
+
+/** Who wants to know the app zoom changed: the terminals, whose font is not CSS. */
+/** @type {((zoom: number) => void)[]} */
+const appZoomListeners = [];
+export function onAppZoom(/** @type {(zoom: number) => void} */ fn) { appZoomListeners.push(fn); }
+
+export function setAppZoom(/** @type {number} */ z) {
+  appZoom = Math.min(APP_ZOOM.max, Math.max(APP_ZOOM.min, Math.round(z * 100) / 100));
+  document.documentElement.style.setProperty('--app-zoom', String(appZoom));
+  setZoom(zoomScale);
+  for (const fn of appZoomListeners) fn(appZoom);
+  return appZoom;
+}
+
+export const loadAppZoom = () => Number(localStorage.getItem(APP_ZOOM.key)) || APP_ZOOM.def;
+
+export function saveAppZoom(/** @type {number} */ z) {
+  try {
+    if (z === APP_ZOOM.def) localStorage.removeItem(APP_ZOOM.key);
+    else localStorage.setItem(APP_ZOOM.key, String(z));
+  } catch (e) { /* private mode: it still applies for this session */ }
+}
 
 /* **How far one wheel event travels in an agent pane.** A multiplier on the pixel
  * delta, shown as a speed where 100% is `WHEEL_BASE`, and applied to wheel-sized

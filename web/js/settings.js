@@ -3,7 +3,7 @@
 
 import { AGENT_LABEL, railCompact, setRailCompact, CHECKOUTS, activeCheckout, callOn, getOn, snapshotOf, ctl, $, borrowFocus, callHost, getHost, caret, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, snap } from './core.js';
 import { badgesAlways, badgesShown, setBadgesAlways, BAND_NAMES, checkoutBadge, ownerAvatar } from './badges.js';
-import { WHEEL, ZOOM, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, loadWheel, saveWheel, saveZoom, setWheel, setZoom, wheelSpeed } from './zoom.js';
+import { WHEEL, ZOOM, loadAppZoom, setAppZoom, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, loadWheel, saveWheel, saveZoom, setWheel, setZoom, wheelSpeed } from './zoom.js';
 import { currentPreset, detectedFonts, FONTS, fontStack, onThemeChange, PRESETS, resetTheme, SEE_THROUGH, setTheme, SIZE_MAX, SIZE_MIN, theme, validFontName } from './theme.js';
 /* The arithmetic, for reading a typed hex back. A leaf with no imports of its own,
    so the module graph stays the DAG `dependency-cruiser` insists on — and the same
@@ -1083,6 +1083,7 @@ function showFont(/** @type {import('./theme.js').Role} */ role) {
 
 function setupSettings() {
   setZoom(Number(localStorage.getItem(ZOOM.key)) || ZOOM.def);
+  setAppZoom(loadAppZoom());
   setWheel(loadWheel());
 
   $('gearbtn').onclick = (ev) => {
