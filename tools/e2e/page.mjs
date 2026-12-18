@@ -4374,9 +4374,11 @@ try {
   /* --- two files side by side, and an arrow brings a block across ------------- */
 
   /* **A file and its example are offered as a pair**, the example on the left so
-     the arrows write the real file: the `.env` a template is for. */
+     the arrows write the real file: the `.env` a template is for. In a
+     worktree whose session was killed: the link leaves the selection elsewhere,
+     and the compare it leads to has to stay open anyway. */
   {
-    const tree = t.worktreePath('page')
+    const tree = t.worktreePath('archive-me')
     fs.writeFileSync(path.join(tree, '.env.template'), 'A=\nB=default\nC=\n')
     fs.writeFileSync(path.join(tree, '.env'), 'A=1\nB=default\n')
     await t.api('POST', '/api/host/open', {
@@ -4404,6 +4406,8 @@ try {
       return document.querySelector('#overlay.on') && !document.querySelector('#fvoverlay.on') && head.includes('⇄') && arrows === 2
         ? { head, arrows } : null
     }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
+    const elsewhere = await page.evaluate(async () => (await import('/js/core.js')).activeWorkspaceId() !== 'archive-me')
+    check(elsewhere, 'the selection is in another workspace, which is what this case is about')
     check(shown?.head === '.env.template ⇄.env ', `the pair opens split, the template left, with an arrow per block, got ${JSON.stringify(shown)}`)
     // The second block is the line only the template has.
     await page.click('#diffbody .revert >> nth=1').catch(() => {})

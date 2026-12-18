@@ -576,7 +576,7 @@ function commitsOf(/** @type {import('../snapshot').WorkspaceView} */ w) {
  *           reveal: Map<number, { top: number, bottom: number }>, gone?: string | null,
  *           imports: import('../repo').Fold[], openImports: Set<number>,
  *           symbols: import('../repo').Symbol[], openGenerated: boolean, ignoreWs: boolean,
- *           compare: { left: CompareSide, right: CompareSide } | null }}
+ *           compare: { left: CompareSide, right: CompareSide } | null, pinned: boolean }}
  */
 const diffState = {
   open: false,
@@ -625,6 +625,10 @@ const diffState = {
   /* Two files side by side instead of one file against git (`compare`). The
      right one is `ws` and `path`, the file the arrows write into. */
   compare: null,
+  /* A compare in a workspace no selected session is in, which a file a link
+     opened leads to: it stays when the selection is somewhere else, for the
+     reason `FileView`'s `pinned` does, or it closes the frame after it opened. */
+  pinned: false,
 };
 
 /* **Three questions, and the header is a menu between them** (#47). `Changes` is
@@ -1607,6 +1611,7 @@ async function showPane(/** @type {string} */ ws) {
   diffState.ws = ws;
   diffState.context = 3;
   diffState.compare = null;
+  diffState.pinned = false;
   borrowFocus('diff');
   /* **Emptied before it is shown.** The overlay keeps its last diff in the DOM
      when it closes, and nothing renders until the list and the file have both
@@ -1643,6 +1648,7 @@ async function compare(/** @type {CompareSide} */ left, /** @type {CompareSide} 
   if (FileView.isOpen() && !await FileView.close()) return;
   if (!diffState.open || diffState.ws !== right.ws) await showPane(right.ws);
   diffState.compare = { left, right };
+  diffState.pinned = right.ws !== activeWorkspaceId();
   // The arrows are drawn in the split view only.
   diffState.split = true;
   diffState.cursor = 0;
@@ -1689,6 +1695,7 @@ async function closeDiff() {
   diffState.file = null;
   diffState.path = null;
   diffState.compare = null;
+  diffState.pinned = false;
   Notes.closeBox();
   $('overlay').classList.remove('on');
   Split.end('diff');

@@ -140,7 +140,7 @@ function renderStarting() {
  *  meant a switch silently swapped the file under you — and a diff is a thing you
  *  opened deliberately, not a pane that should follow you around. */
 function syncDiffToSession() {
-  if (!Diff.state.open) return;
+  if (!Diff.state.open || Diff.state.pinned) return;
   const ws = activeWorkspaceId();
   if (!ws || ws !== Diff.state.ws) void Diff.close();
 }
