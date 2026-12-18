@@ -104,6 +104,9 @@ Then verify each one landed **by the reviewer's own claim, not by your edit**:
 A claim you cannot re-prove moves to `discuss`. Do not report an item applied on
 the strength of having made the edit.
 
+Proof decides how you report an item. It does not hold back a reply or a reaction
+after the go.
+
 ## Ask about the rest
 
 One `AskUserQuestion` per remaining finding, batched four at a time. Each question
