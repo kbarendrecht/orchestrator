@@ -71,14 +71,42 @@ fn run_waiting_for_index(cwd: &Path, args: &[&str]) -> Result<std::process::Outp
     let until = std::time::Instant::now() + INDEX_LOCK_WAIT;
     loop {
         let out = run(cwd, args).with_context(|| format!("running git {}", args.join(" ")))?;
+        if out.status.success() {
+            return Ok(out);
+        }
         // The path, not git's sentence: that is translated, and so is the errno.
-        let held =
-            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("index.lock");
-        if !held || std::time::Instant::now() >= until {
+        // `stash create` on git 2.50 names neither, only "could not write index", so
+        // the lock file itself is asked as well.
+        let named = String::from_utf8_lossy(&out.stderr).contains("index.lock");
+        let lock = if named { None } else { index_lock(cwd) };
+        if !named && lock.is_none() {
+            return Ok(out);
+        }
+        if std::time::Instant::now() >= until {
+            if let Some(lock) = lock {
+                bail!(
+                    "git {} failed in {}: {} is held: {}",
+                    args.join(" "),
+                    cwd.display(),
+                    lock.display(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
             return Ok(out);
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+/// The index lock of the worktree at `cwd`, if somebody holds it. Asked of git,
+/// because a linked worktree keeps its index under the main `.git`.
+fn index_lock(cwd: &Path) -> Option<std::path::PathBuf> {
+    let out = run(cwd, &["rev-parse", "--git-path", "index.lock"]).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let lock = cwd.join(String::from_utf8_lossy(&out.stdout).trim());
+    lock.exists().then_some(lock)
 }
 
 /// Shell out to `git` rather than a library binding — you need fsmonitor and
