@@ -121,6 +121,8 @@ async function deliver() {
         run: async () => { await copyText(rec.text); },
       });
     }
+    // A system channel that heard nothing is a refused permission, not a fact.
+    if (rec.note) toast(rec.note, true);
   }
   try {
     await callHost('/api/host/voice/ack');

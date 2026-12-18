@@ -65,9 +65,12 @@ pub fn dir() -> Result<PathBuf> {
     Ok(orchd::config::Config::config_dir()?.join("voice"))
 }
 
+/// Under [`dir`]: where a long transcript is written.
+const RECORDINGS: &str = "recordings";
+
 /// Where a long transcript is written.
 pub fn recordings_dir() -> Result<PathBuf> {
-    Ok(dir()?.join("recordings"))
+    Ok(dir()?.join(RECORDINGS))
 }
 
 fn partial(path: &Path) -> PathBuf {
@@ -365,6 +368,8 @@ pub enum Recording {
         session: String,
         /// What goes into the prompt: the transcript, or a file's path.
         text: String,
+        /// Said beside it, such as a system channel that heard nothing.
+        note: Option<String>,
     },
     Failed {
         checkout: String,
@@ -468,15 +473,16 @@ pub fn end(stop: impl FnOnce() -> Result<()>, orch: Option<PathBuf>) -> Result<(
             let landed = orch
                 .context("no `orch` beside the app to transcribe with")
                 .and_then(|orch| transcribe(&orch, &capture_dir, &models))
-                .and_then(|t| land(&t));
+                .and_then(|t| land(&t, started_ms, &models.join(RECORDINGS)));
             *recording() = match landed {
-                Ok(text) => {
+                Ok(landed) => {
                     // The audio goes once its transcript exists; only the text stays.
                     let _ = std::fs::remove_dir_all(&capture_dir);
                     Recording::Done {
                         checkout,
                         session,
-                        text,
+                        text: landed.text,
+                        note: landed.note,
                     }
                 }
                 Err(e) => {
@@ -518,13 +524,147 @@ fn transcribe(orch: &Path, capture_dir: &Path, models: &Path) -> Result<Transcri
     serde_json::from_slice(&out.stdout).context("reading what orch transcribe printed")
 }
 
-/// What goes into the prompt for a transcript.
-fn land(t: &Transcript) -> Result<String> {
-    Ok(merge(&t.channels)
-        .into_iter()
-        .map(|l| l.text)
-        .collect::<Vec<_>>()
-        .join(" "))
+/// Up to this many characters, a transcript of you alone is typed into the
+/// prompt as it is. A sentence or a minute of talking fits; past it, the prompt
+/// becomes a wall nobody edits, so the text goes to a file instead.
+pub const PROMPT_LIMIT: usize = 1500;
+
+/// What a finished recording puts in front of you.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    /// What goes into the prompt: the transcript, or the quoted path of its file.
+    pub text: String,
+    /// Something to say beside it, such as a system channel that heard nothing.
+    pub note: Option<String>,
+}
+
+/// Decide where a transcript goes. Short and yours alone: the text itself. Long,
+/// or with the other side of a call in it: a markdown file of `me`/`others`
+/// lines in `recordings`, and the prompt gets its path.
+pub fn land(t: &Transcript, started_ms: u64, recordings: &Path) -> Result<Landing> {
+    let channel = |source| t.channels.iter().find(|c| c.source == source);
+    if channel(Source::Mic).is_some_and(|c| c.silent) {
+        bail!(
+            "the microphone recorded only silence; macOS may have refused it \
+             (System Settings › Privacy & Security › Microphone)"
+        );
+    }
+    let system = channel(Source::System);
+    // A refused audio-capture permission records zeros rather than failing, so
+    // this is the only place it can be noticed at all.
+    let note = system.filter(|c| c.silent).map(|_| {
+        "system audio was silent for the whole recording; macOS may have refused it \
+         (System Settings › Privacy & Security › Screen & System Audio Recording)"
+            .to_string()
+    });
+    let others_spoke = system.is_some_and(|c| !c.segments.is_empty());
+    let lines = merge(&t.channels);
+    if lines.is_empty() {
+        bail!("no speech was heard in the recording");
+    }
+    if !others_spoke {
+        let text = lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if text.chars().count() <= PROMPT_LIMIT {
+            return Ok(Landing { text, note });
+        }
+    }
+    let path = write_transcript(recordings, started_ms, &lines, note.as_deref())?;
+    Ok(Landing {
+        text: format!("{} ", shell_quote(&path.to_string_lossy())),
+        note,
+    })
+}
+
+/// Quoted the way the page quotes a dropped file's path, so a path with a space
+/// in it (the macOS config dir has one) reaches the agent as one path.
+fn shell_quote(p: &str) -> String {
+    let plain = p
+        .chars()
+        .all(|c| c.is_alphanumeric() || "_@%+=:,./-".contains(c));
+    if plain {
+        p.to_string()
+    } else {
+        format!("'{}'", p.replace('\'', "'\\''"))
+    }
+}
+
+/// `YYYY-MM-DD` and `HH:MM` for a time in milliseconds since the epoch, in UTC.
+///
+/// UTC because the workspace carries no date crate and the local zone needs one
+/// or a libc call; the file says it is UTC. The date is Hinnant's
+/// `civil_from_days`, the inverse of the one in `orchd_repo::reviews`.
+fn utc(ms: u64) -> (String, String) {
+    let secs = i64::try_from(ms / 1000).unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (
+        format!("{year:04}-{month:02}-{day:02}"),
+        format!("{:02}:{:02}", rem / 3600, rem % 3600 / 60),
+    )
+}
+
+/// Write the transcript as markdown, one `[mm:ss] me: …` line per turn.
+fn write_transcript(
+    recordings: &Path,
+    started_ms: u64,
+    lines: &[Line],
+    note: Option<&str>,
+) -> Result<PathBuf> {
+    std::fs::create_dir_all(recordings)
+        .with_context(|| format!("creating {}", recordings.display()))?;
+    let (date, time) = utc(started_ms);
+    let mut body = format!("# Recording, {date} {time} UTC\n\n");
+    if let Some(note) = note {
+        body.push_str(&format!("> {note}\n\n"));
+    }
+    for l in lines {
+        let s = l.start_ms / 1000;
+        let stamp = if s >= 3600 {
+            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        } else {
+            format!("{:02}:{:02}", s / 60, s % 60)
+        };
+        body.push_str(&format!("[{stamp}] {}: {}\n\n", l.source.speaker(), l.text));
+    }
+    let stem = format!("{date}-{}", time.replace(':', ""));
+    for n in 1..100 {
+        let name = if n == 1 {
+            format!("{stem}.md")
+        } else {
+            format!("{stem}-{n}.md")
+        };
+        let path = recordings.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                f.write_all(body.as_bytes())
+                    .with_context(|| format!("writing {}", path.display()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("creating {}", path.display())),
+        }
+    }
+    bail!(
+        "no free name for the transcript in {}",
+        recordings.display()
+    )
 }
 
 // --- what `orch transcribe` prints ----------------------------------------------
@@ -776,5 +916,111 @@ mod tests {
         ack();
         assert_eq!(current(), Recording::Idle);
         std::fs::remove_dir_all(&models).unwrap();
+    }
+
+    fn transcript(mic: Vec<Segment>, system: Option<Channel>) -> Transcript {
+        let mut channels = vec![channel(Source::Mic, mic)];
+        channels.extend(system);
+        Transcript { channels }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("orchd-voice-{name}-{}", std::process::id()))
+    }
+
+    #[test]
+    fn a_short_dictation_is_the_prompt_itself() {
+        let dir = scratch("short");
+        let t = transcript(vec![seg(0, "Draai de tests"), seg(2000, "opnieuw.")], None);
+        let landed = land(&t, 0, &dir).unwrap();
+        assert_eq!(landed.text, "Draai de tests opnieuw.");
+        assert_eq!(landed.note, None);
+        assert!(!dir.exists(), "no file for a short one");
+    }
+
+    #[test]
+    fn a_long_dictation_becomes_a_file_and_the_prompt_its_path() {
+        let dir = scratch("long");
+        let words = "word ".repeat(PROMPT_LIMIT / 5 + 10);
+        let t = transcript(vec![seg(0, &words)], None);
+        let landed = land(&t, 1_797_602_487_328, &dir).unwrap();
+        let path = landed.text.trim();
+        assert!(path.ends_with("2026-12-18-1401.md"), "{path}");
+        let body = std::fs::read_to_string(path).unwrap();
+        assert!(
+            body.starts_with("# Recording, 2026-12-18 14:01 UTC"),
+            "{body}"
+        );
+        assert!(body.contains("[00:00] me: word word"));
+        // A second one in the same minute does not overwrite the first.
+        let again = land(&t, 1_797_602_487_328, &dir).unwrap();
+        assert!(again.text.trim().ends_with("2026-12-18-1401-2.md"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_call_is_a_file_of_me_and_others_however_short() {
+        let dir = scratch("call");
+        let others = channel(Source::System, vec![seg(65_000, "Klinkt goed.")]);
+        let t = transcript(vec![seg(61_000, "Zullen we mergen?")], Some(others));
+        let landed = land(&t, 0, &dir).unwrap();
+        let body = std::fs::read_to_string(landed.text.trim()).unwrap();
+        assert!(
+            body.contains("[01:01] me: Zullen we mergen?\n\n[01:05] others: Klinkt goed."),
+            "{body}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_silent_system_channel_is_said_and_a_silent_mic_refused() {
+        let dir = scratch("silent");
+        let quiet = Channel {
+            source: Source::System,
+            segments: vec![],
+            silent: true,
+        };
+        let t = transcript(vec![seg(0, "Hallo.")], Some(quiet));
+        let landed = land(&t, 0, &dir).unwrap();
+        assert_eq!(
+            landed.text, "Hallo.",
+            "nobody else spoke, so it is a dictation"
+        );
+        assert!(landed
+            .note
+            .unwrap()
+            .contains("Screen & System Audio Recording"));
+
+        let mut deaf = transcript(vec![], None);
+        deaf.channels[0].silent = true;
+        assert!(land(&deaf, 0, &dir)
+            .unwrap_err()
+            .to_string()
+            .contains("Microphone"));
+        let nothing = transcript(vec![], None);
+        assert!(land(&nothing, 0, &dir)
+            .unwrap_err()
+            .to_string()
+            .contains("no speech"));
+    }
+
+    #[test]
+    fn a_path_with_a_space_is_quoted_and_a_plain_one_is_not() {
+        assert_eq!(shell_quote("/a/b.md"), "/a/b.md");
+        assert_eq!(
+            shell_quote("/Users/k/Library/Application Support/x.md"),
+            "'/Users/k/Library/Application Support/x.md'"
+        );
+        assert_eq!(shell_quote("/a/it's.md"), "'/a/it'\\''s.md'");
+    }
+
+    #[test]
+    fn utc_dates_land_on_the_right_day() {
+        assert_eq!(utc(0), ("1970-01-01".into(), "00:00".into()));
+        // 2024-02-29 23:59 UTC, a leap day.
+        assert_eq!(
+            utc(1_709_251_140_000),
+            ("2024-02-29".into(), "23:59".into())
+        );
     }
 }
