@@ -1,0 +1,104 @@
+- generic [ref=f1e1]:
+  - generic [ref=f1e2]:
+    - generic [ref=f1e3]:
+      - generic "orchd 2026.12.3" [ref=f1e4]:
+        - img [aria-hidden] [ref=f1e5] [cursor=pointer]
+        - generic [ref=f1e8] [cursor=pointer]: orchestrator
+      - button "Settings" [ref=f1e9] [cursor=pointer]
+      - button "Help" [ref=f1e15] [cursor=pointer]
+    - generic [ref=f1e19]:
+      - generic: orchestrator›
+      - generic [ref=f1e20]: Orchestrator nesting vs grouping issues
+      - generic "Worktree · click to copy" [ref=f1e21] [cursor=pointer]: main
+      - generic "Branch · click to copy" [ref=f1e22] [cursor=pointer]: main
+      - generic [ref=f1e23]:
+        - tablist [ref=f1e24]:
+          - tab "Agent" [ref=f1e25] [cursor=pointer]
+          - tab "+ Grill" [ref=f1e26] [cursor=pointer]
+          - tab "+ Preview" [ref=f1e27] [cursor=pointer]
+          - tab "PRs" [ref=f1e28] [cursor=pointer]
+        - button "End this session" [ref=f1e29] [cursor=pointer]
+    - group "Show" [ref=f1e34]:
+      - button "Changes" [pressed] [ref=f1e35] [cursor=pointer]
+      - button "Files" [ref=f1e39] [cursor=pointer]
+    - navigation "Sessions" [ref=f1e40]:
+      - button "search conversations" [ref=f1e42] [cursor=pointer]:
+        - generic [aria-hidden] [ref=f1e48]:
+          - generic [ref=f1e49]: ⌘
+          - generic [ref=f1e50]: K
+      - generic [ref=f1e51]:
+        - group "scienta" [ref=f1e52]:
+          - generic "/Users/kars.barendrecht/development/scienta" [ref=f1e53]:
+            - button "Fold this checkout away" [expanded] [ref=f1e54] [cursor=pointer]
+            - button "scienta" [ref=f1e59] [cursor=pointer]
+            - generic "0 live session(s)" [ref=f1e60]: idle
+          - generic [ref=f1e61]: starting…
+        - group "orchestrator" [ref=f1e64]:
+          - generic "kbarendrecht/orchestrator /Users/kars.barendrecht/development/orchestrator" [ref=f1e65]:
+            - button "Fold this checkout away" [expanded] [ref=f1e66] [cursor=pointer]
+            - button "orchestrator" [ref=f1e71] [cursor=pointer]
+            - generic "3 live session(s)" [ref=f1e72]: "3"
+          - generic [ref=f1e75]:
+            - button "Orchestrator nesting vs grouping issues M idle" [ref=f1e76] [cursor=pointer]:
+              - generic [ref=f1e77]:
+                - generic [ref=f1e79]: Orchestrator nesting vs grouping issues
+                - generic [ref=f1e80]: M
+              - generic [ref=f1e81]: idle
+            - button "Left menu, review pane padding working" [ref=f1e83] [cursor=pointer]:
+              - generic [ref=f1e84]: Left menu, review pane padding
+              - generic [ref=f1e87]: working
+            - button "Orch CLI kill session permissions idle" [ref=f1e89] [cursor=pointer]:
+              - generic [ref=f1e90]: Orch CLI kill session permissions
+              - generic [ref=f1e93]: idle
+            - generic [ref=f1e100]:
+              - button "Worktree" [ref=f1e101] [cursor=pointer]:
+                - generic [aria-hidden] [ref=f1e106]:
+                  - generic [ref=f1e107]: ⌘
+                  - generic [ref=f1e108]: "N"
+              - button "Main" [disabled] [ref=f1e109]
+              - button "Archived" [ref=f1e114] [cursor=pointer]
+      - button "Open project" [ref=f1e120] [cursor=pointer]
+      - separator "Drag to resize · double-click to fit the rows" [ref=f1e124]
+      - generic [ref=f1e126]:
+        - button "PRs 1m ago Refresh now" [expanded] [ref=f1e127] [cursor=pointer]:
+          - generic [ref=f1e131]: PRs
+          - generic "orchestrator" [ref=f1e132]
+          - generic [ref=f1e133]: 1m ago
+          - button "Refresh now" [ref=f1e134]
+        - generic [ref=f1e138]: No open PRs
+    - main "Terminal" [ref=f1e148]:
+      - generic [ref=f1e150]:
+        - generic [ref=f1e153]:
+          - generic:
+            - textbox "Terminal input" [active]
+        - generic: starting…
+      - generic [ref=f1e157]:
+        - generic [ref=f1e158]: Processes
+        - button "Shell" [ref=f1e159] [cursor=pointer]
+        - generic "/Users/kars.barendrecht/development/orchestrator" [ref=f1e163]: ~/development/orchestrator
+    - complementary "Changes" [ref=f1e164]:
+      - generic [ref=f1e166]:
+        - generic [ref=f1e171]: No changes yet
+        - generic [ref=f1e172]: Edits in the main checkout show here.
+      - generic [ref=f1e173]: 0 files · worktrees excluded
+      - generic [ref=f1e174]:
+        - separator "Drag to resize · double-click to fit the rows" [ref=f1e175]
+        - button "Reviews clear · 1m ago No reviews to open Refresh now" [expanded] [ref=f1e176] [cursor=pointer]:
+          - generic [ref=f1e180]: Reviews
+          - generic "orchestrator" [ref=f1e181]
+          - generic [ref=f1e182]: clear · 1m ago
+          - button "No reviews to open" [disabled] [ref=f1e183]
+          - button "Refresh now" [ref=f1e188]
+        - generic [ref=f1e192]: Nothing to review
+  - generic [ref=f1e199]:
+    - link "Update available — v2026.12.4 (you have v2026.12.3)." [ref=f1e200] [cursor=pointer]:
+      - /url: https://github.com/kbarendrecht/orchestrator/releases/tag/v2026.12.4
+    - button "Dismiss" [ref=f1e201] [cursor=pointer]
+  - generic [ref=f1e204]:
+    - generic [ref=f1e205]: Claude Code was upgraded — 1 session still on the old one
+    - button "Restart them" [ref=f1e206] [cursor=pointer]
+    - button "Dismiss" [ref=f1e207] [cursor=pointer]
+  - separator "Drag to resize · double-click to reset" [ref=f1e210]
+  - separator "Drag to resize · double-click to reset" [ref=f1e211]
+  - text: 208 209 210 210 211 212 1 2 3 4 5 6 7 8
+  - generic [ref=f1e212]: 4 sessions need you

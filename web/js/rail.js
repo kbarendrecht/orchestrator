@@ -2365,7 +2365,9 @@ function archivedToggle(/** @type {import('./core.js').Target} */ c, /** @type {
      The word stays `archived`: `stateLabel` in `core.js` prints it on past
      conversations, so a control called anything else would be the one place in the
      app using a second word for one state. */
-  btn.append(icon('addic', 1.5, 'M2.5 4.5h11v2h-11z', 'M3.5 6.5v6h9v-6', 'M6.5 9h3'), 'Archived');
+  // Its own span so a narrow rail can drop the word and keep the box (`.arclbl`).
+  btn.setAttribute('aria-label', 'Archived');
+  btn.append(icon('addic', 1.5, 'M2.5 4.5h11v2h-11z', 'M3.5 6.5v6h9v-6', 'M6.5 9h3'), el('span', 'arclbl', 'Archived'));
   /* **It opens the search palette on Past, with nothing typed**: the archive is
      the palette browsing instead of searching. It folded a box of rows open in
      the rail, which pushed the projects under it down a screen. */

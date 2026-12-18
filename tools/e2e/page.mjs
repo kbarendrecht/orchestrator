@@ -1190,16 +1190,21 @@ try {
     const rail = document.querySelector('#rail').getBoundingClientRect()
     const arc = document.querySelector('#rail .ws-add .arctoggle').getBoundingClientRect()
     const name = document.querySelector('#rail .ws-title .co-name').getBoundingClientRect()
+    const first = document.querySelector('#rail .ws-add .addbtn').getBoundingClientRect()
+    const word = document.querySelector('#rail .ws-add .arclbl').getBoundingClientRect().width > 0
     root.style.setProperty('--rail', had)
-    return { spill: Math.round(arc.right - rail.right), arc: Math.round(arc.width), name: Math.round(name.width) }
+    return { spill: Math.round(arc.right - rail.right), arc: Math.round(arc.width), name: Math.round(name.width),
+      word, oneLine: arc.top === first.top }
   }, px)
 
-  for (const w of [320, 210]) {
-    const { spill, arc, name } = await atWidth(w)
+  for (const w of [400, 210]) {
+    const { spill, arc, name, word, oneLine } = await atWidth(w)
     check(spill <= 0, `at ${w}px the archive stays inside the rail, overflowed by ${spill}px`)
     // Clipped to nothing is the same fault as pushed off the edge, one rule along.
-    check(arc >= 40, `at ${w}px the archive keeps its word, got ${arc}px wide`)
+    check(arc >= 24, `at ${w}px the archive keeps its box, got ${arc}px wide`)
     check(name >= 24, `at ${w}px the project name is readable, got ${name}px`)
+    // Wide it keeps its word; narrow the word goes so the row stays one line.
+    check(w === 210 ? !word && oneLine : word, `at ${w}px the archive ${w === 210 ? 'drops its word and stays on the row' : 'keeps its word'}`)
   }
 
   /* --- the rail row: one clock, and the PR colours it takes -------------------- */

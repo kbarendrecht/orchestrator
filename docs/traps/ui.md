@@ -372,15 +372,17 @@ Escape, and the helper textarea has it again. **Checked against deliberate
 breakage** — dropping the `returnFocus` call from `find.js` fails exactly that
 line, with focus on the body.
 
-## The add row holds three labels, and at 210px it wraps rather than clips.
+## The add row holds three labels, and a narrow rail drops the archive's word rather than clip it.
 `+ worktree`, `+ main` and `archived` share one line under each checkout's list
 (`addRow`, `.ws-add`). The rail defaults to 320px and drags down to 210px —
 `COLS.rail.min` in `app.js` — and at that end the three labels are about 20px
 wider than the column. The overflow is silent: `.rail` is `overflow:hidden`, so
 the archive simply is not there.
 
-`flex-wrap` is the answer. The archive drops to a line of its own, still hard
-right, and the extra line is paid only at the width that needs it.
+The archive's word goes first: below a 285px row it shows its box only, which fits
+down to 210px. With the chips all three labels are about 302px, so before that the
+archive took a second line even at the 320px default. `flex-wrap` stays as the
+fallback for a font size that outgrows even that, so it wraps rather than clips.
 `mise run page-check` measures both ends with a conversation archived first,
 because `archivedToggle` draws nothing when there is nothing behind it and a row
 measured without it is the easy case.

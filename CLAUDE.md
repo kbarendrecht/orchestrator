@@ -306,7 +306,7 @@ the same order and the same groups.
 - The mouse's back button undoes a jump, and no gate here can prove the webview delivers it.
 - A path an agent printed is clickable, and three modules each own one third of that.
 - A dialog borrows the keyboard, and every way out of it has to hand the keyboard back.
-- The add row holds three labels, and at 210px it wraps rather than clips.
+- The add row holds three labels, and a narrow rail drops the archive's word rather than clip it.
 - A pane header may shorten at its floor width, and may not grow.
 - The rail's dot is two facts: the fill is the state, the ring is a PR.
 - A row's paint signature has to name what the row *draws*, not what it is built from.

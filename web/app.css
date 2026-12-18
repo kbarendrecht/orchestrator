@@ -458,14 +458,13 @@ button.ctx-btn:hover{color:var(--text)}
 /* One line under the list: the two verbs on the left, the archive hard right.
    Eleven of the bottom padding, which is the gap between this row and whatever
    follows it — the archive box, or the next project. */
-/* **It wraps, and that is the answer to a rail dragged narrow.** The three labels
-   are about 200px of text and the column goes down to 210px (`COLS.rail.min`), so
-   at the bottom of that range the archive ran 20px off the right edge — where
-   `.rail`'s `overflow:hidden` swallows it without a mark. Wrapping puts it on a
-   line of its own, still hard right, and costs the extra line only at the width
-   that needs it. Clipping the word was the other answer and it is worse: a control
-   reading `archiv` is one nobody can finish reading. `mise run page-check`
-   measures both ends. */
+/* **It wraps, as the fallback for a rail dragged narrow.** The archive's word goes
+   first (the container query under `.addlbl`), which keeps the row on one line down
+   to 210px (`COLS.rail.min`); a larger font can still outgrow that, and then the
+   archive takes a line of its own, still hard right, rather than running off the
+   edge where `.rail`'s `overflow:hidden` swallows it without a mark. Clipping the
+   word is the answer that is worse: a control reading `archiv` is one nobody can
+   finish reading. `mise run page-check` measures both ends. */
 .ws-add{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:2px 8px 10px;container-type:inline-size}
 /* Small buttons rather than two words and a dot: a drawn plus, the noun in the
    interface font, and a hover fill that says where the press lands. */
@@ -478,6 +477,11 @@ button.ctx-btn:hover{color:var(--text)}
 .addlbl{flex:0 0 auto}
 /* The chord goes before the label does: a rail dragged narrow keeps the words. */
 @container (max-width:240px){ .ws-add .kchips{display:none} }
+/* The archive's word goes before the row wraps: all three labels with their chips
+   are about 302px, so at the 320px default the archive already took a second line.
+   The box alone is about 30px and fits down to the rail's floor; the word stays
+   on its tooltip and `aria-label`. */
+@container (max-width:285px){ .arctoggle .arclbl{display:none} }
 /* Filled, not outlined: the rail draws no borders. */
 .ws-add .kchip{border-color:transparent}
 .addbtn:hover:not([disabled]){color:var(--text);background:var(--hover)}
