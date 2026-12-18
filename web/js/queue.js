@@ -3,7 +3,7 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, call, caret, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, quietState, GLYPH, safeHref, setPendingSelect, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, call, caret, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, quietState, GLYPH, safeHref, snap, toast, unchanged } from './core.js';
 import { badgeKey, badgesShown, checkoutBadge } from './badges.js';
 
 /** Above this many, the press asks first.
@@ -139,14 +139,15 @@ function reviewReason(/** @type {import('../repo').Review} */ r) {
 }
 
 /** Start the review of `n`, the row saying so until the session exists. A second
- *  press while it starts would land on the same review, so it only says that. */
+ *  press while it starts would land on the same review, so it only says that.
+ *  The selection stays where it is: a review runs on its own, and you go to it
+ *  when it asks for you. */
 async function startReview(/** @type {number} */ n) {
   if (starting.has(n)) return toast(`#${n} is already starting`);
   starting.add(n);
   renderReviews();
   try {
-    const res = /** @type {{ session: string }} */ (await call(`/api/pr/${n}/review`));
-    setPendingSelect(res.session);
+    await call(`/api/pr/${n}/review`);
     toast(`reviewing ${n}`);
   } catch (e) {
     toast(reason(e), true);

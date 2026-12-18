@@ -2563,10 +2563,13 @@ function railName(/** @type {import('../snapshot').SessionView} */ s, /** @type 
   // A name you typed wins over the PR's title, and keeps the number in front: the
   // row below says only which pass it is, so the number is what says which PR.
   // It used to be ignored here, so a rename saved and the row never changed.
+  // A review's PR is somebody else's, so it is not in `prs` and has no title to
+  // borrow: the word says what the row is doing with the number.
   if (s.pass) {
     const pr = (snapshotFor(s.id).prs || []).find((p) => p.number === s.pass?.pr);
     const called = s.name || pr?.title;
-    return called ? `#${s.pass.pr} ${called}` : `#${s.pass.pr}`;
+    const label = s.pass.command === 'review' ? `Review #${s.pass.pr}` : `#${s.pass.pr}`;
+    return called ? `${label} ${called}` : label;
   }
   return s.title || w?.id || '';
 }
