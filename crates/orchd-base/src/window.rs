@@ -120,6 +120,23 @@ pub trait WindowControl: Send + Sync {
         let _ = start;
         None
     }
+
+    /// Start the record button's capture, writing `mic.wav` (and `system.wav`
+    /// where it can) into `dir` as 16 kHz mono.
+    ///
+    /// **Here, on the window, because the mic is the app's.** macOS grants the
+    /// microphone to the process that asks, so the capture runs in the process that
+    /// owns the window and macOS names Orchestrator in the prompt. A browser tab
+    /// and a platform without capture refuse, which is the default.
+    fn voice_start(&self, dir: &std::path::Path) -> anyhow::Result<()> {
+        let _ = dir;
+        anyhow::bail!("voice needs the macOS app")
+    }
+
+    /// Stop the capture and finish its files. Blocking, from a blocking context.
+    fn voice_stop(&self) -> anyhow::Result<()> {
+        anyhow::bail!("voice needs the macOS app")
+    }
 }
 
 /// How the window wants its chrome drawn, handed to the SPA at page load.

@@ -332,6 +332,201 @@ pub fn remove() -> Result<()> {
     Ok(())
 }
 
+// --- the one recording -----------------------------------------------------------
+
+/// Where the app's one recording is. **One at a time, and it belongs to the
+/// session it started in**: the transcript goes back to that session's prompt
+/// whichever session is on screen when it is ready.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Recording {
+    Idle,
+    Recording {
+        checkout: String,
+        session: String,
+        /// Milliseconds since the epoch, so the page counts the time itself.
+        started_ms: u64,
+        /// Where the capture writes its WAVs.
+        #[serde(skip)]
+        dir: PathBuf,
+        /// Where the models are, for the transcriber.
+        #[serde(skip)]
+        models: PathBuf,
+    },
+    Transcribing {
+        checkout: String,
+        session: String,
+        /// How long the recording was, for the pill's "Transcribing 24 min".
+        seconds: u64,
+    },
+    /// Ready for the page to put into the session's prompt, after which it acks.
+    Done {
+        checkout: String,
+        session: String,
+        /// What goes into the prompt: the transcript, or a file's path.
+        text: String,
+    },
+    Failed {
+        checkout: String,
+        session: String,
+        error: String,
+    },
+}
+
+static RECORDING: Mutex<Recording> = Mutex::new(Recording::Idle);
+
+fn recording() -> std::sync::MutexGuard<'static, Recording> {
+    RECORDING.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The recording's state, for the button.
+pub fn current() -> Recording {
+    recording().clone()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Begin a recording for `session` in `checkout`, transcribed later with the
+/// models in `models`. `capture` starts the app's capture into the directory it
+/// is given. Blocking.
+///
+/// A finished or failed recording nobody acked is replaced: starting a new one
+/// is the answer to it.
+pub fn begin(
+    models: &Path,
+    checkout: String,
+    session: String,
+    capture: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    if !ready_in(models) {
+        bail!("the voice model is not downloaded yet");
+    }
+    let mut held = recording();
+    match &*held {
+        Recording::Recording { session: s, .. } | Recording::Transcribing { session: s, .. } => {
+            bail!("already recording for another session ({s})")
+        }
+        _ => {}
+    }
+    let dir = models.join("capture").join(now_ms().to_string());
+    capture(&dir)?;
+    // After the capture is running: opening the mic takes a second or two, more
+    // when macOS asks for it, and none of that is recording.
+    let started_ms = now_ms();
+    *held = Recording::Recording {
+        checkout,
+        session,
+        started_ms,
+        dir,
+        models: models.to_path_buf(),
+    };
+    Ok(())
+}
+
+/// Stop the recording and transcribe it in the background. `stop` finishes the
+/// app's capture. Blocking until the capture is closed; the transcription is not
+/// waited for, [`current`] reports it.
+pub fn end(stop: impl FnOnce() -> Result<()>, orch: Option<PathBuf>) -> Result<()> {
+    let (checkout, session, started_ms, capture_dir, models) = match &*recording() {
+        Recording::Recording {
+            checkout,
+            session,
+            started_ms,
+            dir,
+            models,
+        } => (
+            checkout.clone(),
+            session.clone(),
+            *started_ms,
+            dir.clone(),
+            models.clone(),
+        ),
+        _ => bail!("not recording"),
+    };
+    let stopped = stop();
+    let seconds = now_ms().saturating_sub(started_ms) / 1000;
+    if let Err(e) = stopped {
+        *recording() = Recording::Failed {
+            checkout,
+            session,
+            error: format!("{e:#}"),
+        };
+        return Err(e);
+    }
+    *recording() = Recording::Transcribing {
+        checkout: checkout.clone(),
+        session: session.clone(),
+        seconds,
+    };
+    std::thread::Builder::new()
+        .name("voice-transcribe".into())
+        .spawn(move || {
+            let landed = orch
+                .context("no `orch` beside the app to transcribe with")
+                .and_then(|orch| transcribe(&orch, &capture_dir, &models))
+                .and_then(|t| land(&t));
+            *recording() = match landed {
+                Ok(text) => {
+                    // The audio goes once its transcript exists; only the text stays.
+                    let _ = std::fs::remove_dir_all(&capture_dir);
+                    Recording::Done {
+                        checkout,
+                        session,
+                        text,
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("transcribing a recording failed: {e:#}");
+                    // Kept on a failure, so the audio is not lost with the error.
+                    Recording::Failed {
+                        checkout,
+                        session,
+                        error: format!("{e:#} (the audio is in {})", capture_dir.display()),
+                    }
+                }
+            };
+        })
+        .context("starting the transcription")?;
+    Ok(())
+}
+
+/// The page has the transcript in the prompt, or has shown the failure.
+pub fn ack() {
+    let mut held = recording();
+    if matches!(&*held, Recording::Done { .. } | Recording::Failed { .. }) {
+        *held = Recording::Idle;
+    }
+}
+
+/// Run `orch transcribe` on a finished recording.
+fn transcribe(orch: &Path, capture_dir: &Path, models: &Path) -> Result<Transcript> {
+    let out = Command::new(orch)
+        .arg("transcribe")
+        .arg(capture_dir)
+        .arg("--models")
+        .arg(models)
+        .stdin(Stdio::null())
+        .output()
+        .context("running orch transcribe")?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    serde_json::from_slice(&out.stdout).context("reading what orch transcribe printed")
+}
+
+/// What goes into the prompt for a transcript.
+fn land(t: &Transcript) -> Result<String> {
+    Ok(merge(&t.channels)
+        .into_iter()
+        .map(|l| l.text)
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
 // --- what `orch transcribe` prints ----------------------------------------------
 
 /// Which side of a call a channel is. The mic is you; system audio is whoever
@@ -540,5 +735,46 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].source, Source::Mic);
         assert_eq!(lines[1].text, "second");
+    }
+
+    /// One recording at a time, owned by its session; a failed transcription
+    /// keeps the audio and says where; the ack clears it.
+    #[test]
+    fn a_recording_goes_from_start_to_ack() {
+        let models = std::env::temp_dir().join(format!("orchd-voice-rec-{}", std::process::id()));
+        std::fs::create_dir_all(&models).unwrap();
+        for m in MODELS {
+            // Sparse: only the size is read before the transcriber runs.
+            std::fs::File::create(models.join(m.name))
+                .unwrap()
+                .set_len(m.size)
+                .unwrap();
+        }
+        let mut captured = None;
+        begin(&models, "/repo".into(), "s1".into(), |d| {
+            captured = Some(d.to_path_buf());
+            std::fs::create_dir_all(d)?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(current(), Recording::Recording { ref session, .. } if session == "s1"));
+        let again = begin(&models, "/repo".into(), "s2".into(), |_| Ok(()));
+        assert!(again.unwrap_err().to_string().contains("already recording"));
+
+        end(|| Ok(()), None).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let (error, session) = loop {
+            if let Recording::Failed { error, session, .. } = current() {
+                break (error, session);
+            }
+            assert!(std::time::Instant::now() < deadline, "{:?}", current());
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(session, "s1");
+        assert!(error.contains("no `orch`"), "{error}");
+        assert!(captured.unwrap().exists(), "the audio is kept on a failure");
+        ack();
+        assert_eq!(current(), Recording::Idle);
+        std::fs::remove_dir_all(&models).unwrap();
     }
 }

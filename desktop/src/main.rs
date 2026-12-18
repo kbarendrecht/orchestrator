@@ -31,6 +31,8 @@ mod appkit_abort;
 mod glib_log;
 mod launcher;
 mod login_path;
+#[cfg(target_os = "macos")]
+mod voice;
 
 use launcher::{install_desktop_entry, launcher_target, refresh_launcher_entry};
 use login_path::adopt_login_path;
@@ -1893,6 +1895,16 @@ impl WindowControl for TauriWindow {
 
     fn pick_image(&self, start: &std::path::Path) -> Option<std::path::PathBuf> {
         pick_image(&self.app, start)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn voice_start(&self, dir: &std::path::Path) -> Result<()> {
+        voice::start(dir)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn voice_stop(&self) -> Result<()> {
+        voice::stop()
     }
 
     fn dispatch(&self, cmd: WindowCmd) -> Result<()> {

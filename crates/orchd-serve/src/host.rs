@@ -1997,6 +1997,9 @@ pub fn router(host: Arc<Host>) -> Router {
         .route("/api/host/features", get(get_features).post(post_features))
         .route("/api/host/voice", get(get_voice).post(post_voice))
         .route("/api/host/voice/remove", post(remove_voice_model))
+        .route("/api/host/voice/start", post(start_recording))
+        .route("/api/host/voice/stop", post(stop_recording))
+        .route("/api/host/voice/ack", post(ack_recording))
         .route("/api/host/pick", post(pick))
         .route("/api/host/validate", post(validate))
         .route("/api/host/git-init", post(git_init))
@@ -2465,16 +2468,20 @@ async fn get_voice(State(host): State<Arc<Host>>) -> Response {
     let window = host.window().is_some();
     let read = orchd::proc::run_blocking("reading the voice state", || {
         let dir = crate::voice::recordings_dir().ok();
-        (voice(), crate::voice::status(), dir)
+        // In here, not on the worker: a start holds this lock while macOS asks
+        // for the mic, which can take as long as the person takes to answer.
+        let recording = crate::voice::current();
+        (voice(), crate::voice::status(), dir, recording)
     })
     .await;
     match read {
-        Ok((on, model, recordings)) => Json(json!({
+        Ok((on, model, recordings, recording)) => Json(json!({
             "supported": crate::voice::supported(),
             "on": on,
             "window": window,
             "model": model,
             "recordings": recordings,
+            "recording": recording,
         }))
         .into_response(),
         Err(e) => refusal(&format!("{e:#}")),
@@ -2514,6 +2521,62 @@ async fn remove_voice_model() -> Response {
     match orchd::proc::run_blocking("removing the voice model", crate::voice::remove).await {
         Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
         Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// Which session a recording is for.
+#[derive(serde::Deserialize)]
+struct RecordFor {
+    checkout: String,
+    session: String,
+}
+
+/// The record button: start the app's capture for one session.
+///
+/// Refused where there is no native window, which is a browser tab or `--host`:
+/// the capture runs in the app's process, and there is none to run it in.
+async fn start_recording(State(host): State<Arc<Host>>, Json(body): Json<RecordFor>) -> Response {
+    let Some(control) = host.window() else {
+        return refusal("no native window attached");
+    };
+    let started = orchd::proc::run_blocking("starting a recording", move || {
+        if !voice() {
+            anyhow::bail!("voice is off in Settings");
+        }
+        let models = crate::voice::dir()?;
+        crate::voice::begin(&models, body.checkout, body.session, |dir| {
+            control.voice_start(dir)
+        })?;
+        Ok(crate::voice::current())
+    })
+    .await;
+    match started {
+        Ok(Ok(recording)) => Json(json!({ "recording": recording })).into_response(),
+        Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// Stop: close the capture, then transcribe in the background.
+async fn stop_recording(State(host): State<Arc<Host>>) -> Response {
+    let Some(control) = host.window() else {
+        return refusal("no native window attached");
+    };
+    let stopped = orchd::proc::run_blocking("stopping a recording", move || {
+        crate::voice::end(|| control.voice_stop(), orchd::update::orch_binary())?;
+        anyhow::Ok(crate::voice::current())
+    })
+    .await;
+    match stopped {
+        Ok(Ok(recording)) => Json(json!({ "recording": recording })).into_response(),
+        Ok(Err(e)) | Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// The page has put the transcript in the prompt, or shown why there is none.
+async fn ack_recording() -> Response {
+    match orchd::proc::run_blocking("acking a recording", crate::voice::ack).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => refusal(&format!("{e:#}")),
     }
 }
 

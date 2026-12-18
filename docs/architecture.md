@@ -175,6 +175,7 @@ web/            the SPA (vanilla, xterm.js vendored) — one module graph under 
                 structs, one per crate that exports any
 desktop/src/    the Tauri shell: main.rs (window, boot, splash), launcher.rs (the
                 .desktop entry and the macOS .app bundle), login_path.rs (the
-                login shell's PATH, adopted before the runtime exists)
+                login shell's PATH, adopted before the runtime exists), voice.rs
+                (the record button's capture, macOS only)
 ```
 
