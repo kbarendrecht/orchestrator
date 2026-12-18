@@ -325,6 +325,56 @@ impl Inner {
         told
     }
 
+    /// Tell the session handling a PR's review that new feedback came in, from the
+    /// poll's fresh list against the one it replaces. Answers who was told, for
+    /// [`AppState::deliver_inbox`] once the lock is dropped.
+    ///
+    /// **New means more waiting on you than the last poll saw**: a new thread, or a
+    /// reviewer answering one you replied to, both raise `awaiting_you`; a review
+    /// with only a body shows as `changes_requested` turning on. A pass fetches the
+    /// threads once at its start, so without this a comment that lands while you
+    /// answer its questions is missed, and its draft goes out without it.
+    ///
+    /// Only the poll's PRs, which are your own (`author:@me`), so a pass over
+    /// somebody else's PR hears nothing. A PR new to the list has nothing to
+    /// compare against and tells nobody: no pass was handling what nobody saw.
+    pub fn tell_handlers_new_reviews(&mut self, fresh: &[crate::forge::Pr]) -> Vec<SessionId> {
+        let mut told = Vec::new();
+        for now in fresh {
+            let Some(before) = self.pr(now.number) else {
+                continue;
+            };
+            let more = now.awaiting_you > before.awaiting_you;
+            let objected = now.changes_requested && !before.changes_requested;
+            if !more && !objected {
+                continue;
+            }
+            let on = self.session_on(&now.head_ref, now.number);
+            let Some(id) = self.handler_of(now.number, on) else {
+                continue;
+            };
+            let what = if more {
+                let n = now.awaiting_you - before.awaiting_you;
+                format!(
+                    "{n} more thread{} waiting on you",
+                    if n == 1 { "" } else { "s" }
+                )
+            } else {
+                "a review requesting changes".to_string()
+            };
+            if let Some(s) = self.sessions.get_mut(&id) {
+                s.inbox.push(format!(
+                    "{DAEMON_NOTE}new review feedback on PR #{} ({}): {what}. Fetch the threads \
+                     again and fold the new ones into this pass; a draft you already showed is \
+                     shown again with them before you ask for the go.",
+                    now.number, now.title
+                ));
+                told.push(id);
+            }
+        }
+        told
+    }
+
     /// Forget an ended PR, for the one case that un-ends: a reopened number
     /// coming back in the poll. Without this the row would keep saying `closed`
     /// about a PR that is open again, and the open list and the ended list would

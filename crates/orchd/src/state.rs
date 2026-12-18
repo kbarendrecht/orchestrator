@@ -2761,6 +2761,81 @@ mod tests {
         assert_eq!(inner.press_for(&pr, None), Press::Open { verbs: vec![] });
     }
 
+    /// More waiting on you than the last poll saw reaches the session handling the
+    /// PR, and nothing else does: the same count, a falling one, another PR, or a
+    /// PR nobody is handling.
+    #[tokio::test]
+    async fn new_review_feedback_reaches_the_session_handling_it() {
+        let app = app().await;
+        let pr = |number, awaiting_you| crate::forge::Pr {
+            awaiting_you,
+            head_ref: format!("feature/{number}"),
+            ..crate::testutil::pr(number)
+        };
+        let mut inner = app.inner.write().await;
+        let id = Uuid::new_v4();
+        let mut s = Session::new(id, "main".into(), "/tmp".into(), None);
+        s.set_state(State::YourTurn {
+            reason: TurnReason::TurnComplete,
+            since: SystemTime::now(),
+        });
+        s.prompted_pass = Pass::prompted("/orchd:handle-review 6");
+        inner.sessions.insert(id, s);
+        inner.prs = vec![pr(6, 2), pr(7, 0)];
+
+        assert!(inner
+            .tell_handlers_new_reviews(&[pr(6, 2), pr(7, 3)])
+            .is_empty());
+        assert!(inner.tell_handlers_new_reviews(&[pr(6, 1)]).is_empty());
+        assert!(inner.sessions[&id].inbox.is_empty());
+
+        assert_eq!(inner.tell_handlers_new_reviews(&[pr(6, 3)]), vec![id]);
+        let note = inner.sessions[&id].inbox.join("");
+        assert!(note.starts_with(DAEMON_NOTE), "{note}");
+        assert!(
+            note.contains("#6") && note.contains("1 more thread waiting"),
+            "{note}"
+        );
+
+        // `orch done` ends the pass, and with it the notes.
+        if let Some(s) = inner.sessions.get_mut(&id) {
+            s.prompted_pass = None;
+            s.inbox.clear();
+        }
+        assert!(inner.tell_handlers_new_reviews(&[pr(6, 5)]).is_empty());
+    }
+
+    /// A review with only a body raises no thread count; turning
+    /// `changes_requested` on is what says it came in.
+    #[tokio::test]
+    async fn a_review_requesting_changes_reaches_the_session_handling_it() {
+        let app = app().await;
+        let mut inner = app.inner.write().await;
+        let id = Uuid::new_v4();
+        let mut s = Session::new(id, "main".into(), "/tmp".into(), None);
+        s.set_state(State::Working);
+        s.prompted_pass = Pass::prompted("/orchd:handle-review 6");
+        inner.sessions.insert(id, s);
+        inner.prs = vec![crate::testutil::pr(6)];
+        let objected = crate::forge::Pr {
+            changes_requested: true,
+            ..crate::testutil::pr(6)
+        };
+        assert_eq!(
+            inner.tell_handlers_new_reviews(std::slice::from_ref(&objected)),
+            vec![id]
+        );
+        assert!(inner.sessions[&id]
+            .inbox
+            .join("")
+            .contains("requesting changes"));
+        inner.prs = vec![objected.clone()];
+        assert_eq!(
+            inner.tell_handlers_new_reviews(&[objected]),
+            Vec::<SessionId>::new()
+        );
+    }
+
     /// The page is handed the holder the daemon refuses on, not the bare claim: a
     /// dead claimant holds nothing, and a live session the claim does not name
     /// holds main all the same.

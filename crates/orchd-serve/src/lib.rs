@@ -1440,11 +1440,15 @@ fn start_pr_poller(app: Arc<AppState>) {
                                         .map(|why| (p.number, why))
                                 })
                                 .collect();
+                            let reviewed = inner.tell_handlers_new_reviews(&prs);
                             inner.prs = prs;
                             inner.note_session_prs();
                             inner.pr_error = None;
                             inner.pr_poll.fetched = Some(std::time::SystemTime::now());
                             drop(inner);
+                            for id in reviewed {
+                                app.deliver_inbox(id).await;
+                            }
                             // One request per queued PR per poll, and the queue only
                             // holds PRs whose worktree is still here. A failure is
                             // simply no answer: the entry stays queued and the next

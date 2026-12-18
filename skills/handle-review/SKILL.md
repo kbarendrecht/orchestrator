@@ -68,6 +68,11 @@ already answered when you have 👍'd it, or a PR comment of yours after its
 `submittedAt` links its `url`. That link is what makes the second half readable,
 so the reply below always carries it.
 
+**A note `orchd: new review feedback on PR #…` means a reviewer wrote while you
+worked.** Fetch again, sort only what is new and continue the numbering, then go on
+where you were. A draft you already showed is shown again with the new replies in
+it before you ask for the go: a go on the old draft did not cover them.
+
 ## Sort
 
 Read the code at each thread before judging it, not just the diff. Then a numbered

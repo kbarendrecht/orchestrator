@@ -981,6 +981,33 @@ impl AppState {
 }
 
 impl Inner {
+    /// The live session handling PR `number`'s review: a `handle-review` run the
+    /// daemon started, or one asked for in a conversation that has not said
+    /// `orch done` yet. `session` is the one [`Inner::session_on`] found on the PR,
+    /// which is what a pass typed without a number is about.
+    ///
+    /// One answer for the PR row and for the note a new review sends
+    /// (`Inner::tell_handlers_new_reviews`), so the row cannot say a session is
+    /// handling a PR the note then skips.
+    pub fn handler_of(&self, number: u64, session: Option<SessionId>) -> Option<SessionId> {
+        let live = || self.sessions.values().filter(|s| s.state.is_live());
+        live()
+            .find(|s| {
+                s.pass
+                    .as_ref()
+                    .is_some_and(|pass| pass.pr == number && pass.command == Pass::HANDLE_REVIEW)
+            })
+            .or_else(|| {
+                live().find(|s| {
+                    s.prompted_pass.as_ref().is_some_and(|pass| {
+                        pass.command == Pass::HANDLE_REVIEW
+                            && pass.pr.map_or(Some(s.id) == session, |n| n == number)
+                    })
+                })
+            })
+            .map(|s| s.id)
+    }
+
     /// [`Press`] for one PR, given the session [`Inner::session_on`] found on it.
     ///
     /// In the order the press asks: a run already going is "go to it", not a
@@ -994,15 +1021,9 @@ impl Inner {
                 command: Pass::FIX_PR.to_string(),
             };
         }
-        let handling = self.sessions.values().find(|s| {
-            s.state.is_live()
-                && s.pass
-                    .as_ref()
-                    .is_some_and(|pass| pass.pr == p.number && pass.command == Pass::HANDLE_REVIEW)
-        });
-        if let Some(s) = handling {
+        if let Some(session) = self.handler_of(p.number, session) {
             return Press::Running {
-                session: s.id,
+                session,
                 command: Pass::HANDLE_REVIEW.to_string(),
             };
         }
