@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Merged into the bundle's own plist by `tauri build`. The one key the config
-     cannot say without a plugin: `orchestrator://` links (crates/orchd-serve/src/link.rs). -->
+<!-- Merged into the bundle's own plist by `tauri build`. The keys the config
+     cannot say without a plugin: `orchestrator://` links (crates/orchd-serve/src/link.rs),
+     and the two sentences macOS shows when the record button first asks for the
+     mic and for system audio (desktop/src/voice.rs). Without them macOS refuses
+     the capture outright instead of asking. Keep them equal to launcher.rs's. -->
 <plist version="1.0">
 <dict>
   <key>CFBundleURLTypes</key>
@@ -11,5 +14,9 @@
       <key>CFBundleURLSchemes</key><array><string>orchestrator</string></array>
     </dict>
   </array>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>The record button transcribes what you say on this Mac and puts it in a session's prompt.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>The record button can include what the other side of a call says, transcribed on this Mac.</string>
 </dict>
 </plist>

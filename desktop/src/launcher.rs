@@ -566,6 +566,17 @@ fn sign_ad_hoc(bundle: &std::path::Path) {
     }
 }
 
+/// What macOS shows when the record button first asks for the mic. Without a
+/// usage string macOS refuses the capture instead of asking. The `.dmg`'s copy is
+/// in `desktop/Info.plist`, and a test holds the two equal.
+#[cfg(any(target_os = "macos", test))]
+const MIC_USAGE: &str =
+    "The record button transcribes what you say on this Mac and puts it in a session's prompt.";
+/// The same, for system audio: what the other side of a call says.
+#[cfg(any(target_os = "macos", test))]
+const AUDIO_CAPTURE_USAGE: &str =
+    "The record button can include what the other side of a call says, transcribed on this Mac.";
+
 /// The bundle's `Info.plist`.
 ///
 /// `CFBundleIdentifier` matches the `.dmg`'s, which is deliberate: install the
@@ -618,6 +629,8 @@ fn info_plist() -> String {
   <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>LSArchitecturePriority</key><array><string>{arch}</string></array>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>{MIC_USAGE}</string>
+  <key>NSAudioCaptureUsageDescription</key><string>{AUDIO_CAPTURE_USAGE}</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -942,6 +955,14 @@ mod tests {
             "tauri.conf.json and APP_ID disagree"
         );
         assert!(info_plist().contains(APP_ID));
+        // The `.dmg` and the launcher bundle ask for the mic in the same words.
+        let dmg = include_str!("../Info.plist");
+        for usage in [MIC_USAGE, AUDIO_CAPTURE_USAGE] {
+            assert!(
+                info_plist().contains(usage) && dmg.contains(usage),
+                "{usage}"
+            );
+        }
         assert!(info_plist().contains(env!("CARGO_PKG_VERSION")));
     }
 

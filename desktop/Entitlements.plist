@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The `.dmg` is signed with the hardened runtime, which refuses the microphone
+     to a process without this entitlement, silently: the record button would get
+     zeros. Referenced from tauri.conf.json. The launcher's bundle is signed
+     without the hardened runtime and needs none. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+</dict>
+</plist>
