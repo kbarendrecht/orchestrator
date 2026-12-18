@@ -229,6 +229,28 @@ Which renderer a terminal opened with now reaches `orchd.log` (`page:
 <target> renderer=… engine=…`, plus a line on context loss), because the report
 needed a screen recording to answer "which renderer were you on".
 
+**Is the DOM renderer too slow?**
+
+Short answer: no, and here is the reasoning rather than a shrug.
+
+The cost of xterm's DOM renderer scales with visible cells times update rate.
+Terminals here are 40x140, so 5,600 cells, and xterm coalesces writes internally
+so paints are capped at roughly one per frame no matter how fast the pty streams.
+It was VS Code's default for years at larger sizes than this and is still its
+fallback.
+
+The thing that would have made it expensive does not happen: hidden terminals do
+not paint. `.termhost[hidden]` is `display:none`, so a parked xterm has no
+dimensions and its renderer stops. However many sessions are open, at most the
+centre pane and one drawer terminal are actually rendering.
+
+Where you would notice it is a sustained multi-megabyte burst, a `cargo build`
+or a test log dumping faster than 60fps of DOM updates can keep up, which shows
+as scroll lag rather than lost output. If that ever bites, the fix is not to turn
+WebGL back on globally: give a context to the *visible* terminal only and dispose
+hidden ones, which is nearly free here because the daemon's ring buffer replays
+the scrollback on reattach.
+
 ## Slow trackpad scroll in an agent pane is xterm's wheel maths, not the renderer.
 With mouse reporting on, `consumeWheelEvent` cuts any event under
 50px to 30% and passes only whole lines, and it sends one report per event

@@ -22,7 +22,8 @@ drift because `check-web` regenerates and diffs it, a fixture identity cannot be
 committed because the pre-commit hook reads `git var`, `confirm()` cannot come
 back because ESLint refuses the name, and a doc link cannot rot because
 `check-docs` denies it — and, since the traps became an index over `docs/traps/`,
-that the index and the files still carry the same entries.
+that the index and the files still carry the same entries and this file stays
+under its word cap.
 
 Two moves do most of the work: **deny rather than warn** (a warning is a rule
 again — CI's `-D warnings` is what makes clippy a gate), and **regenerate, then
@@ -40,58 +41,11 @@ because both were used here and both were wrong:
   below took one command to measure. `await_holding_lock` was written off as
   unevaluated and turned out to be zero sites — free, and it stays zero.
 
-A refusal has to name what was **measured**. Two that qualify, so nobody
-re-litigates them from the doctrine alone:
-
-- `clippy::indexing_slicing` — 59 sites, and about a dozen are
-  `body["key"] = json!(…)` on a `serde_json::Value`, where `IndexMut` inserts and
-  cannot panic. A lint that fires on a safe, idiomatic API is a lint people learn
-  to `#[allow]`, and the habit then covers the real ones.
-  **The pass over the rest is done, and it produced tests rather than `.get()`.**
-  Twenty-nine of those sites — half the workspace — are in `diff.rs`, and every
-  one is an LCS table walk or a tokenizer byte offset: the shape where `[i]` *is*
-  the algorithm, and `.get(i).unwrap_or(&0)` would turn an indexing bug into a
-  silently wrong highlight rather than a panic. Each was read and is provably in
-  range, and reading is not evidence — so
-  `the_word_diff_survives_adversarial_lines` and the two beside it drive a
-  thousand generated pairs of the strings that break byte-wise handling
-  (four-byte encodings, a combining mark, a zero-width joiner) and assert the
-  contract `Row::words` promises. **Checked against deliberate breakage**, which
-  is what says the tests have any power: dropping the tokenizer's char-boundary
-  advance and indexing one past the LCS walk each fail them.
-  One thing the pass corrected: this entry used to send the reader to "the open
-  crash report (#14, in `diff.rs`)". **There is no known panic in `diff.rs`, and
-  never was one** — which is the half of that claim this lint turns on.
-- `cargo nextest` — one process per test is the right shape for a suite whose
-  fixtures are process-global, and it is **3x slower here** (50s against 16s,
-  because most of these tests spawn git) *and* the generated-bindings tests race
-  each other once they are separate processes, which needs a `test-group` to
-  serialise. Measured, both numbers. Revisit if the suite grows a test that hangs.
-- The Rust module graph is **not** on this list: it is a ratchet now
-  (`mise run check-modules`), and the entry below says what it holds and why it
-  is not a gate.
-- **ast-grep** — its useful rules here are expressible in tools already running.
-  "A host route must go through `callHost`" is an ESLint `no-restricted-syntax`
-  selector and catches both spellings; the dialog and blocking-call rules were
-  already covered. A second query language earns its place when something needs
-  checking that neither ESLint nor clippy can see.
-- **Pixel screenshots** — see `mise run page-check`: the churn lands on the
-  commits that are *supposed* to change the page, and the baselines would be
-  Chrome's while the app ships WebKitGTK and WKWebView.
-- **`localStorage` only in `core.js`** — 28 uses across five modules, and each is
-  that pane's own remembered preference. Centralising them buys one file to read
-  and costs a layer of indirection on every setting. The hazard CLAUDE.md
-  actually names — a key that does not carry its checkout — is not something a
-  lint can see.
-- **Anything only a Mac can check** — and this is smaller than it was. *Running* the
-  app is a tool now: `mise run app-check` opens a checkout in the built binary, makes
-  a session and restarts it, on the macOS runner in `check` and against the bundle in
-  `release`. That was written after #16 and #17 shipped a week apart, both invisible
-  to every gate here, because none of them ran the thing. What is left to a written
-  rule is what the *pixels* look like: the renderer, the window chrome and the
-  native dialogs. `mise run renderer-check` and a real machine before a tag are that
-  gate. Clicking the window is possible on a runner and deliberately not used — the
-  entry in `docs/traps/macos.md` has the measurements.
+A refusal has to name what was **measured**. The ones that qualify —
+`clippy::indexing_slicing`, `cargo nextest`, ast-grep, pixel screenshots,
+`localStorage` only in `core.js`, and anything only a Mac can check — are in
+`docs/traps/gates.md` with their numbers, so nobody re-litigates them from the
+doctrine alone.
 
 What is left is cost, and cost is negotiable rather than disqualifying. The hook
 runs only what the staged files could break, because a hook that is slow on a docs
@@ -130,73 +84,16 @@ mise run release                    # bump, wait for CI, tag, push, wait for the
 mise run release --retry            # re-cut a version whose release never published
 ```
 
-**mise carries the toolchain and every task, and nothing in CI uses it.** `[tools]`
-has `rust`, `node`, `claude-code` and `gh` — the agent binary is `claude`, under
-the `claude-code` name so one `mise up` in the monorepo covers both, and `gh` is
-there because `mise run release` and `mise run fixture` refuse without it and it
-had been working off a *global* config. `mise run deps` installs
-`tools/node_modules` and every task that needs it depends on that, with
-`sources`/`outputs` so it is skipped when nothing changed — so a fresh clone runs
-`mise run e2e` rather than failing on a missing module. The one dependency
-`[tools]` cannot carry is **Chrome**: `tools/` pins `playwright-core` to the
-version whose WebKit build is on disk, and playwright drives a browser it does not
-install.
+**mise carries the toolchain and every task, and nothing in CI uses it.** An
+inline task gets its arguments appended to its last line, not bound to `$1`, and
+runs as POSIX `sh` on whatever machine cuts the release, so no GNU-only flags;
+`CONTRIBUTING.md` has the rest.
 
-A task is inline when it can be and a stanza pointing at `tools/` when it cannot.
-`release` and `check-web` are inline shell; the rest point at scripts, and have to
-— `shot.mjs` resolves `playwright-core` out of `tools/node_modules`, `e2e/run.mjs`
-imports `./harness.mjs` and reads `flows/`, and `fixture-pr.mjs` is 547 lines of
-GitHub setup. Two things bite when writing an inline one. **Arguments are appended
-to the last line**, not bound to `$1`, so a script that wants them ends in `main
-"$@"` and mise's echo of the command then looks wrong while being right. And it is
-POSIX `sh` on whatever machine cuts the release, so no `sed -i` (that flag takes an
-argument on a Mac and not on Linux) and no other GNU-only flag — write to a temp
-file and `mv`, which is what `release` does.
+**`cargo clippy --workspace --all-targets` is a gate.** CI denies its warnings,
+and both flags matter. Green tests, `check-web` and e2e are not enough on their own.
 
-**`cargo clippy --workspace --all-targets` is a gate and was not in this list.** CI
-runs it with warnings denied, so a lint that is a warning here is a red build there.
-Both flags matter. `--all-targets` matters because the eight that caught this were
-all in test code that a plain `cargo clippy` never compiles. `--workspace` matters
-because without it cargo lints the package in the current directory and nothing
-else — so `desktop/` goes unlinted, the crate with the window, the launcher and
-the restart handoff in it. The root manifest used to be the `orchd` package as
-well, which made that default quietly wrong for every tool that has one; it is
-the workspace and nothing else now. Green tests, `check-web` and e2e are
-not enough on their own.
-
-**One daemon per checkout.** The lock is an `flock` on
-`<config dir>/checkouts/<leaf>-<hash>/instance.pid`, not the port, so a second
-instance refuses to start rather than fighting over `sessions.json` and the hook
-settings file. Close the running app before `cargo run`.
-**The path is keyed on the checkout, whoever asks** (`instance::lock_path`). A
-hosted child's `<config dir>` already *is* `checkouts/<leaf>-<hash>`, so its lock is
-directly inside it; a terminal `orchd --main X` on the root config dir reaches down
-to the same file. It used to lock `<root>/instance.pid` and start happily beside the
-app's child for X. Two daemons for one checkout are refused; two for two checkouts
-never meet, which is what makes several checkouts possible. A refused start still rotates that
-checkout's `orchd.log` before it is refused, because logging is installed before the
-lock is taken: a failed launch costs you one log generation. The file is deliberately **left behind** — it
-is what the lock is taken *on*, and removing it would let a second daemon lock a
-fresh file while this one holds the old inode — so waiting for it to disappear is
-waiting for something that never happens.
-
-The kernel owns the release: it happens when the process ends however it ends, so
-a crash leaves nothing to clean up and there is no stale-file path. It used to be
-`create_new` plus a `ps`-based `holder` check, and both halves were wrong. The
-stale path was the *common* one (`process::exit` runs no destructors), and two
-launches inside it could both unlink and both create — two daemons, the exact
-thing the lock exists to stop. And guessing from a command line meant a recycled
-pid belonging to `vim ~/orchestrator/x` read as a live holder and wedged the app
-out of starting.
-
-**But the release is not instant, and the reason is `fork`.** A descendant holds a
-copy of the lock fd from the `fork` until its own `exec` closes it, so a daemon
-killed while `reconcile_all` is spawning git four wide leaves the lock held for a
-few milliseconds *after it has been reaped*. The host restarts a dead checkout's
-daemon exactly once, so those milliseconds spent that checkout's only recovery and
-left it down — measured on a 2-core CI runner, refused 250ms in, naming the pid it
-had just reaped. `instance::PATIENCE` is two seconds of retry, and it costs a real
-refusal nothing: a second instance holds the lock for its whole life.
+**One daemon per checkout.** A second instance for the same checkout refuses to
+start, so close the running app before `cargo run`.
 
 ## One repo is the test, not the specification
 
@@ -256,17 +153,8 @@ it against.
 Every one of these cost something. The rule is here; what it cost is in
 `docs/traps/`, one file per group, in the same order.
 
-**This was 1,537 lines of it, inline.** That is the whole design record and it
-has plainly stopped regressions — but it is also read in full at the start of
-every session, before a single source file is opened, and most of what it holds
-is the *history* of a rule rather than the rule. So the histories moved and the
-rules stayed. Nothing was deleted: every word is under `docs/traps/`, and the
-heading above each one is the line below.
-
-**A list written twice is a list that drifts**, and this one drifts silently — an
-entry added to one side is simply missing from the other, and the only symptom is
-a reader who never learns the trap. So `mise run check-docs` holds the two
-together: same entries, same order, same groups.
+`mise run check-docs` holds this index and `docs/traps/` to the same entries, in
+the same order and the same groups.
 
 ### The host, its children, and their state
 
@@ -282,6 +170,7 @@ together: same entries, same order, same groups.
 - A deadline checked after a blocking read is not a deadline.
 - A buffer another thread is filling is empty when you read it, and a release paid for that.
 - The checkout's daemon is a second binary, and building the app alone leaves it stale.
+- One daemon per checkout, and the lock is an `flock` the kernel releases.
 
 ### The gates, and what each one caught
 
@@ -306,6 +195,8 @@ together: same entries, same order, same groups.
 - `dpkg-deb -c` lists a package; only a container installs one.
 - The update button is one chain, and every link had a test but the chain had none.
 - A bar is a pill fixed over the panes, so a click near the top of one is a click on the bar.
+- `cargo clippy --workspace --all-targets` is a gate, and both flags matter.
+- A tool is refused only on a measurement, and these are the measurements.
 
 ### The SPA, the webview, and the two module graphs
 
@@ -482,101 +373,13 @@ together: same entries, same order, same groups.
 
 ## Releases
 
-`mise run release` — it bumps the version, **waits for `check` to go green on the
-commit you are on**, commits, tags, pushes, and then **waits for the release
-workflow and asserts the release carries assets**. `mise run release -- 2027.1.1`
-names a version instead of bumping; `--dry-run` stops before anything is
-written.
-
-**The bump takes the year and month from the clock**, and increments the last
-number only while the month still matches. It used to increment the last number
-and nothing else, on the rule that a new month is a decision rather than an
-increment — so nobody ever made that decision, and v2026.10.15 and v2026.10.16
-both published in November. A version that names the wrong month is a date that
-lies, which is the one thing CalVer is for. The rollover is `<year>.<month>.1`,
-what every hand-cut one used, and a clock *behind* the last version is refused
-rather than guessed at.
-
-**The waiting is the whole point, and it is why the task exists.** `check` is the
-only thing that runs the test suite on **macOS**, and the release workflow runs it
-again *after* the tag exists — so a tag pushed before `check` answers is a tag
-that may publish nothing. That has happened three times, twice a test that passed
-on Linux and failed on macos-14. Nothing in git stops you tagging a red commit, so
-the guard has to be in front of the tag.
-
-**It waits for `health` on the commit too.** An advisory stays out of `check`,
-because it arrives without a commit, but a red `health` that nothing waited on
-stayed red and shipped. A release is when those crates reach people, so a red
-one stops it; the fix is usually `cargo update -p <crate>`.
-
-**A tag is not a release, and the task waits for that too now.** It used to stop at
-the push and print a `gh run watch` line, so a failed release was found only when
-somebody went to look — v2026.9.20 sat dead for hours that way. Two things are
-waited on, because a release fails in two shapes: the workflow going red, and a
-*green* workflow that published **no assets**, which is what v2026.9.19 shipped.
-mise and ubi resolve a version from its assets, so that second one exists and
-cannot be installed.
-
-**`mise run release --retry` re-cuts the same number rather than spending it.** It
-takes the version already in `Cargo.toml` — the failed attempt committed the bump,
-so the tree already carries it and the fix is sitting on top — waits for `check`,
-drops the tag from both sides, re-tags `HEAD` with regenerated notes and pushes.
-That is what keeps the releases page free of holes, and it replaces the old
-recovery this entry used to describe: a version number spent, a tag deleted by
-hand, the next release starting over.
-
-**The one refusal that makes overwriting safe:** `--retry` stops if the tag already
-has published **assets**. A version people can install is one whose meaning must
-not change, so a retry only ever repairs something nobody received. Deleting and
-re-pushing a tag does leave a stale ref in any clone that fetched it, and `git
-fetch --tags` reports a conflict rather than moving it — which costs nothing for a
-tag whose release never published, and is the reason the refusal is not advisory.
-
-**The notes are measured from the last *published release*, not the last tag.** A
-tag with no release behind it names a version nobody received, so notes measured
-from it skip everything that attempt carried, and the compare link points at a tag
-that may since have been deleted. v2026.9.21 shipped exactly that link, to the
-deleted v2026.9.20.
-
-By hand it is: bump the version in `Cargo.toml` (`[workspace.package]`),
-`desktop/tauri.conf.json` and `Cargo.lock` (five lines there, one per member),
-commit as `Release <version>`, then `git tag v<version> && git push origin
-v<version>`. The workflow refuses a tag that does not match the crate version,
-because a released build that disagrees with its own tag nags about an update it
-already is. Versions are CalVer: `<year>.<month>.<n>`.
-
-**Two other repositories publish this one, and neither is pushed to from here.**
-`kbarendrecht/homebrew-tap` holds the cask and `kbarendrecht/apt` holds the
-signed APT index. Each carries a workflow that reads the **public** releases API,
-updates itself, and then installs what it just published — the cask on a macOS
-runner, the package in an `ubuntu:22.04` container against a real `apt-get
-install`. That shape is the point: a job in `release.yml` would need a token that
-can write to those repositories, in the workflow that also runs `npx` and the
-bundler, and the signing key would have to live somewhere other than the only
-thing that signs. Both run on a daily schedule, and `mise run release`
-dispatches them at the end so the usual lag is a minute; a dispatch that fails is
-never fatal, because by then the release has already published. A tag cut by hand
-updates neither until the schedule catches it.
-
-**The release body is the tag's own message now**, written by
-`tools/release-notes.mjs` and read back by the workflow. A tag cut by hand is
-lightweight and carries none, and the workflow falls back to a compare link —
-which is what every release published before this. To write them by hand:
-`node tools/release-notes.mjs v<previous>..HEAD > notes.md`, then
-`git tag -a --cleanup=verbatim v<version> -F notes.md`.
-
-**The crate manifests are not on that list, and that is the fix for a release
-that could not be cut.** The version used to be a literal in each of them, and
-the crate split then took it out of the root — where *both* readers of "the
-version" look. `mise run release` died on "no version line in Cargo.toml", and
-the workflow's tag-matches-version step had been comparing the empty string
-against every tag since the split, silently, because nothing tags on an ordinary
-push. `[workspace.package]` holds it now and every member says
-`version.workspace = true`, so cargo refuses a disagreement rather than a script
-promising to prevent one. **This is the fourth thing a crate move broke by
-reading a path** — after the module ratchet, `check-module-routes.mjs` and
-`typos.toml` — and the first that failed silently; the entry on the crate layout
-says to look for the next one.
+`mise run release` cuts one, and [docs/releasing.md](docs/releasing.md) is what
+each of its steps cost. Versions are CalVer, `<year>.<month>.<n>`, taken from the
+clock. Never push a tag by hand before `check` and `health` are green on the
+commit: `check` is the only run of the suite on macOS, and the release workflow
+runs it again after the tag exists. A tag is not a release; the task waits for
+published assets. `mise run release --retry` re-cuts a version whose release
+published nothing, and refuses one that has assets.
 
 ## Style
 
@@ -588,25 +391,3 @@ than none.
 Commits are a subject line, imperative, no ceremony. A body only when the why is
 not in the diff, and then one or two lowercase sentences. No marketing words, no
 section headers, no bullet lists restating the change.
-
-## Is the DOM renderer too slow?
-
-Short answer: no, and here is the reasoning rather than a shrug.
-
-The cost of xterm's DOM renderer scales with visible cells times update rate.
-Terminals here are 40x140, so 5,600 cells, and xterm coalesces writes internally
-so paints are capped at roughly one per frame no matter how fast the pty streams.
-It was VS Code's default for years at larger sizes than this and is still its
-fallback.
-
-The thing that would have made it expensive does not happen: hidden terminals do
-not paint. `.termhost[hidden]` is `display:none`, so a parked xterm has no
-dimensions and its renderer stops. However many sessions are open, at most the
-centre pane and one drawer terminal are actually rendering.
-
-Where you would notice it is a sustained multi-megabyte burst, a `cargo build`
-or a test log dumping faster than 60fps of DOM updates can keep up, which shows
-as scroll lag rather than lost output. If that ever bites, the fix is not to turn
-WebGL back on globally: give a context to the *visible* terminal only and dispose
-hidden ones, which is nearly free here because the daemon's ring buffer replays
-the scrollback on reattach.

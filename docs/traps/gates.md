@@ -406,3 +406,66 @@ way behind the first one.
 A dismissal has to be in the page, not one `page.click('#updatex')`: the bar's ✕
 remembers the version it was shown for, and the stubbed offers earlier in the run
 mean the version dismissed may not be the one that comes back.
+
+## `cargo clippy --workspace --all-targets` is a gate, and both flags matter.
+**`cargo clippy --workspace --all-targets` is a gate and was not in `CLAUDE.md`'s build list.** CI
+runs it with warnings denied, so a lint that is a warning here is a red build there.
+Both flags matter. `--all-targets` matters because the eight that caught this were
+all in test code that a plain `cargo clippy` never compiles. `--workspace` matters
+because without it cargo lints the package in the current directory and nothing
+else — so `desktop/` goes unlinted, the crate with the window, the launcher and
+the restart handoff in it. The root manifest used to be the `orchd` package as
+well, which made that default quietly wrong for every tool that has one; it is
+the workspace and nothing else now. Green tests, `check-web` and e2e are
+not enough on their own.
+
+## A tool is refused only on a measurement, and these are the measurements.
+- `clippy::indexing_slicing` — 59 sites, and about a dozen are
+  `body["key"] = json!(…)` on a `serde_json::Value`, where `IndexMut` inserts and
+  cannot panic. A lint that fires on a safe, idiomatic API is a lint people learn
+  to `#[allow]`, and the habit then covers the real ones.
+  **The pass over the rest is done, and it produced tests rather than `.get()`.**
+  Twenty-nine of those sites — half the workspace — are in `diff.rs`, and every
+  one is an LCS table walk or a tokenizer byte offset: the shape where `[i]` *is*
+  the algorithm, and `.get(i).unwrap_or(&0)` would turn an indexing bug into a
+  silently wrong highlight rather than a panic. Each was read and is provably in
+  range, and reading is not evidence — so
+  `the_word_diff_survives_adversarial_lines` and the two beside it drive a
+  thousand generated pairs of the strings that break byte-wise handling
+  (four-byte encodings, a combining mark, a zero-width joiner) and assert the
+  contract `Row::words` promises. **Checked against deliberate breakage**, which
+  is what says the tests have any power: dropping the tokenizer's char-boundary
+  advance and indexing one past the LCS walk each fail them.
+  One thing the pass corrected: this entry used to send the reader to "the open
+  crash report (#14, in `diff.rs`)". **There is no known panic in `diff.rs`, and
+  never was one** — which is the half of that claim this lint turns on.
+- `cargo nextest` — one process per test is the right shape for a suite whose
+  fixtures are process-global, and it is **3x slower here** (50s against 16s,
+  because most of these tests spawn git) *and* the generated-bindings tests race
+  each other once they are separate processes, which needs a `test-group` to
+  serialise. Measured, both numbers. Revisit if the suite grows a test that hangs.
+- The Rust module graph is **not** on this list: it is a ratchet now
+  (`mise run check-modules`), and its entry in `docs/traps/spa.md` says what it holds and why it
+  is not a gate.
+- **ast-grep** — its useful rules here are expressible in tools already running.
+  "A host route must go through `callHost`" is an ESLint `no-restricted-syntax`
+  selector and catches both spellings; the dialog and blocking-call rules were
+  already covered. A second query language earns its place when something needs
+  checking that neither ESLint nor clippy can see.
+- **Pixel screenshots** — see `mise run page-check`: the churn lands on the
+  commits that are *supposed* to change the page, and the baselines would be
+  Chrome's while the app ships WebKitGTK and WKWebView.
+- **`localStorage` only in `core.js`** — 28 uses across five modules, and each is
+  that pane's own remembered preference. Centralising them buys one file to read
+  and costs a layer of indirection on every setting. The hazard CLAUDE.md
+  actually names — a key that does not carry its checkout — is not something a
+  lint can see.
+- **Anything only a Mac can check** — and this is smaller than it was. *Running* the
+  app is a tool now: `mise run app-check` opens a checkout in the built binary, makes
+  a session and restarts it, on the macOS runner in `check` and against the bundle in
+  `release`. That was written after #16 and #17 shipped a week apart, both invisible
+  to every gate here, because none of them ran the thing. What is left to a written
+  rule is what the *pixels* look like: the renderer, the window chrome and the
+  native dialogs. `mise run renderer-check` and a real machine before a tag are that
+  gate. Clicking the window is possible on a runner and deliberately not used — the
+  entry in `docs/traps/macos.md` has the measurements.

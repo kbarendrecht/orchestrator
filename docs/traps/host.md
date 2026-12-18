@@ -268,3 +268,37 @@ error field and the page does nothing at all — no toast, no log line, nothing 
 search for. It cost a bug report that read as "both right-click actions did not
 work", on a feature whose daemon half had never been built.
 
+## One daemon per checkout, and the lock is an `flock` the kernel releases.
+**One daemon per checkout.** The lock is an `flock` on
+`<config dir>/checkouts/<leaf>-<hash>/instance.pid`, not the port, so a second
+instance refuses to start rather than fighting over `sessions.json` and the hook
+settings file. Close the running app before `cargo run`.
+**The path is keyed on the checkout, whoever asks** (`instance::lock_path`). A
+hosted child's `<config dir>` already *is* `checkouts/<leaf>-<hash>`, so its lock is
+directly inside it; a terminal `orchd --main X` on the root config dir reaches down
+to the same file. It used to lock `<root>/instance.pid` and start happily beside the
+app's child for X. Two daemons for one checkout are refused; two for two checkouts
+never meet, which is what makes several checkouts possible. A refused start still rotates that
+checkout's `orchd.log` before it is refused, because logging is installed before the
+lock is taken: a failed launch costs you one log generation. The file is deliberately **left behind** — it
+is what the lock is taken *on*, and removing it would let a second daemon lock a
+fresh file while this one holds the old inode — so waiting for it to disappear is
+waiting for something that never happens.
+
+The kernel owns the release: it happens when the process ends however it ends, so
+a crash leaves nothing to clean up and there is no stale-file path. It used to be
+`create_new` plus a `ps`-based `holder` check, and both halves were wrong. The
+stale path was the *common* one (`process::exit` runs no destructors), and two
+launches inside it could both unlink and both create — two daemons, the exact
+thing the lock exists to stop. And guessing from a command line meant a recycled
+pid belonging to `vim ~/orchestrator/x` read as a live holder and wedged the app
+out of starting.
+
+**But the release is not instant, and the reason is `fork`.** A descendant holds a
+copy of the lock fd from the `fork` until its own `exec` closes it, so a daemon
+killed while `reconcile_all` is spawning git four wide leaves the lock held for a
+few milliseconds *after it has been reaped*. The host restarts a dead checkout's
+daemon exactly once, so those milliseconds spent that checkout's only recovery and
+left it down — measured on a 2-core CI runner, refused 250ms in, naming the pid it
+had just reaped. `instance::PATIENCE` is two seconds of retry, and it costs a real
+refusal nothing: a second instance holds the lock for its whole life.
