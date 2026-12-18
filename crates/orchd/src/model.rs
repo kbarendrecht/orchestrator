@@ -625,6 +625,28 @@ pub struct OutsideAsk {
     pub path: PathBuf,
 }
 
+/// What an `orch` command wants to do to something the caller did not spawn, and
+/// so has to ask the person about first. Exact, so a yes covers only what the
+/// question said: a yes to one name is not a yes to another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Approval {
+    Kill(SessionId),
+    Rename(SessionId, Option<String>),
+    Teardown(WorkspaceId),
+}
+
+/// An outstanding [`Approval`] question, and whether the person said yes.
+///
+/// The id for the same reason as [`OutsideAsk`]'s: only the daemon's own question
+/// may grant, never one the agent wrote. `granted` is set by the answer and spent
+/// by the call that follows, so one yes does the thing once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalAsk {
+    pub id: Uuid,
+    pub act: Approval,
+    pub granted: bool,
+}
+
 /// A merged lower PR whose upper branch still carries its commits: the restack
 /// onto the base that is owed, queued by the PR poll and done off its lock.
 #[derive(Debug, Clone)]
@@ -771,6 +793,11 @@ pub struct Session {
     /// the answer route sees an id and an option, and the folder being granted is
     /// no longer derivable from either.
     pub outside_ask: Option<OutsideAsk>,
+    /// The `orch kill`, `rename` or `teardown` question about something the caller
+    /// did not spawn, and whether the person said yes. Memory only, like
+    /// [`Session::outside_ask`]: a yes is about the conversation in front of them,
+    /// not one after a restart.
+    pub approval_ask: Option<ApprovalAsk>,
     /// Whether the last turn was cut off rather than allowed to finish.
     ///
     /// Every resumed session comes back `YourTurn { Ready }`: `SessionStart`
@@ -859,10 +886,11 @@ pub struct Session {
     pub prompted_pass: Option<PromptedPass>,
     /// The session whose `orch new` created this one.
     ///
-    /// What makes `orch kill` an undo rather than a remote control: the ask token
-    /// opens asking and spawning, so the matching destroy must reach exactly the
-    /// sessions that same token brought into being and nothing else. Without this
-    /// an agent that misread an id could end the conversation you were sitting in.
+    /// What lets `orch kill` end a session without asking: the ask token opens
+    /// asking and spawning, so the destroy it reaches unasked is exactly the
+    /// sessions that same token brought into being. Any other session is a question
+    /// to the person first, or an agent that misread an id could end the
+    /// conversation you were sitting in.
     pub spawned_by: Option<SessionId>,
     /// Whether that same `orch new` cut the worktree this session sits in.
     ///
@@ -1043,6 +1071,7 @@ impl Session {
             launch: Default::default(),
             outside_grants: Vec::new(),
             outside_ask: None,
+            approval_ask: None,
             pending_prompt: None,
             restart_queued: false,
             asleep: false,

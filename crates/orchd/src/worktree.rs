@@ -23,6 +23,15 @@ pub struct Preflight {
 }
 
 impl Preflight {
+    /// Whether teardown would still refuse after archiving, which is the one
+    /// blocker it clears on its own.
+    pub fn refuses(&self) -> bool {
+        !self
+            .checks
+            .iter()
+            .all(|c| c.passed || matches!(c.name, CHECK_TRANSCRIPT | CHECK_RECOVERY))
+    }
+
     fn failed(&self) -> Vec<&Check> {
         self.checks.iter().filter(|c| !c.passed).collect()
     }
@@ -506,15 +515,9 @@ pub async fn teardown(app: &Arc<AppState>, workspace: &str) -> Result<Preflight>
     // blockers, do the archive here and re-check. Deliberately gated on nothing
     // else failing: a live session, a dirty tree, unpushed commits or an attached
     // process must still refuse, and must never see an archive run under them.
-    if !pf.can_remove {
-        let only_archive_blocks = pf
-            .checks
-            .iter()
-            .all(|c| c.passed || matches!(c.name, CHECK_TRANSCRIPT | CHECK_RECOVERY));
-        if only_archive_blocks {
-            archive(app, workspace).await?;
-            pf = preflight(app, workspace).await?;
-        }
+    if !pf.can_remove && !pf.refuses() {
+        archive(app, workspace).await?;
+        pf = preflight(app, workspace).await?;
     }
 
     if !pf.can_remove {

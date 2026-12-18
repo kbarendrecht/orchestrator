@@ -34,8 +34,8 @@ export async function run(t) {
     /starts at 1/,
   )
 
-  /* `orch pr <id>` reaches a session this one spawned, and no other: the rule
-     `orch rename` and `orch kill` hold. */
+  /* `orch pr <id>` reaches a session this one spawned, and no other. `orch
+     rename` and `orch kill` ask the person instead; this one does not. */
   const spawned = await t.api('POST', `/api/session/${session}/spawn`, { worktree: true })
   await t.settled(spawned.session)
   const theirs = await t.api('POST', `/api/session/${session}/link-prs`, { session: spawned.session, add: [4] })

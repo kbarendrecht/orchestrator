@@ -240,6 +240,7 @@ impl SessionRecord {
             interaction: _,
             outside_grants: _,
             outside_ask: _,
+            approval_ask: _,
             comes_back_as: _,
             waits_on_tool: _,
             last_tool: _,

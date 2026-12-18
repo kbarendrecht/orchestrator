@@ -584,6 +584,7 @@ impl Carried {
             interaction: _,
             outside_grants: _,
             outside_ask: _,
+            approval_ask: _,
             waits_on_tool: _,
             last_tool: _,
             prompted_pass: _,

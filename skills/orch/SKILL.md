@@ -17,9 +17,9 @@ Then none of this applies, and you must not simulate it.
 | | |
 | --- | --- |
 | `orch new` | Start another session, in a worktree of its own or a free one you name |
-| `orch kill` | Undo one of your own spawns |
-| `orch rename` | Name one of your own spawns, once you know what its work is |
-| `orch teardown` | Remove a worktree one of your spawns used, once it is done |
+| `orch kill` | End a session: your own spawns at once, any other after the user says yes |
+| `orch rename` | Name a session once you know what its work is: your own spawns at once, any other after the user says yes |
+| `orch teardown` | Remove a worktree once it is done: one your spawns used at once, any other after the user says yes |
 | `orch ls` | The sessions, their state, their branch and their path |
 | `orch pr` | The pull requests linked to this session or one it spawned, and adding or taking one off |
 | `orch done` | The PR pass you were asked for is finished, so the app offers its button again |

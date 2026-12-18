@@ -34,15 +34,17 @@ orch — talk to the orchestrator you are running inside
       Start another session. Prints its id, workspace and path.
 
   orch kill <id>
-      Undo one of your own spawns: end it, drop its row, and remove the
-      worktree if that spawn cut one.
+      End a session. Your own spawns go at once, with the worktree if that
+      spawn cut one; any other session asks the user first.
 
   orch rename <id> <name>
-      Name one of your own spawns, so the human can find it in the app.
+      Name a session, so the human can find it in the app. Your own spawns
+      at once; any other asks the user first.
 
   orch teardown <workspace>
-      Remove a worktree one of your spawns used, through the same checks as
-      the app's button. Refuses one holding a live session or unpushed work.
+      Remove a worktree, through the same checks as the app's button. One your
+      spawns used goes at once; any other asks the user first. Refuses one
+      holding a live session or unpushed work.
 
   orch pr [<id>] [--add <number>] [--remove <number>] [--clear]
       The pull requests linked to this session or one it spawned, and a way
@@ -144,27 +146,28 @@ dies. `orch kill` is the way back out.
 const HELP_KILL: &str = "\
 orch kill <id>
 
-Undo a spawn. Ends the session, drops its row, and — when that same `orch new`
-cut a worktree for it — removes the worktree too.
+End a session and drop its row.
 
-**Only sessions you spawned yourself.** Anything else is refused: closing a
-conversation somebody is sitting in is a button in the app, not a command here.
+A session you spawned goes at once, and when that same `orch new` cut a worktree
+for it the worktree goes too. It goes through the ordinary teardown checks, so one
+holding uncommitted or unpushed work is kept and says why. The session is gone
+either way.
 
-The worktree goes through the ordinary teardown checks, so one holding
-uncommitted or unpushed work is kept and says why. The session is gone either
-way.
+Any other session is a question to the user first, in the app's ask box. Blocks
+until they answer, then prints `killed <id>` or `left running`. Its worktree is
+never removed. Your own session is refused: close it in the app.
 ";
 
 const HELP_RENAME: &str = "\
 orch rename <id> <name>
 
-Name a session you spawned. The name replaces the title the agent would give it,
+Name a session. The name replaces the title the agent would give it,
 in the app's rail and in `orch ls`, and it stays when the agent finishes a turn.
 Quote a name with spaces in it. An empty name (\"\") clears it, and the title
 goes back to the agent's own.
 
-**Only sessions you spawned yourself.** Anything else is refused, your own
-session included: those are the human's to name, in the app.
+A session you spawned is renamed at once. Any other, your own included, is a
+question to the user first, in the app's ask box. Blocks until they answer.
 
 A name is one line in the rail, so it is cut at 80 characters.
 ";
@@ -200,9 +203,10 @@ ends, posted or not. Nothing else changes, and a session with no pass is a no-op
 const HELP_TEARDOWN: &str = "\
 orch teardown <workspace>
 
-Remove a worktree a session you spawned works or worked in, the way the app's
-own button does. Any other worktree is refused: the person removes those in the
-app. The transcripts of the
+Remove a worktree, the way the app's own button does. One a session you spawned
+works or worked in goes at once; any other is a question to the user first, in
+the app's ask box, asked only once its checks pass. Blocks until they answer.
+The transcripts of the
 sessions that ran there are archived first, and each of them stays in the rail as
 a resumable conversation — a resume rebuilds the tree at the same path.
 
@@ -538,13 +542,13 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
 /// How many bare words a command takes, and what to say when one is missing.
 fn words_wanted(cmd: &str) -> (usize, &'static str) {
     match cmd {
-        "kill" => (1, "kill needs the id of a session you spawned"),
+        "kill" => (1, "kill needs the id of a session"),
         // Two, so an unquoted name with a space is refused rather than cut to
         // its first word — a name that is silently half of what you typed is
         // worse than a refusal that says to quote it.
         "rename" => (
             2,
-            "rename needs the id of a session you spawned and a name (quoted, if it has spaces)",
+            "rename needs the id of a session and a name (quoted, if it has spaces)",
         ),
         "teardown" => (
             1,
@@ -856,6 +860,27 @@ fn await_answer(base: &str, me: &str, token: &str, ask: &str) -> Result<(String,
                 .to_string(),
         ));
     }
+}
+
+/// POST a `kill`, `rename` or `teardown`, and when it touches something you did
+/// not spawn, wait on the person's answer and POST again to spend the yes.
+/// `None` is a no.
+fn approved_post(
+    base: &str,
+    me: &str,
+    token: &str,
+    url: &str,
+    body: Option<&str>,
+) -> Result<Option<Value>, Failure> {
+    let v = reply(&http("POST", url, token, body)?)?;
+    let Some(ask) = v.get("ask").and_then(Value::as_str) else {
+        return Ok(Some(v));
+    };
+    let (answer, _) = await_answer(base, me, token, ask)?;
+    if answer != orchd::api::APPROVE {
+        return Ok(None);
+    }
+    Ok(Some(reply(&http("POST", url, token, body)?)?))
 }
 
 /// `orch preview capture`: the page as it renders, saved and checked.
@@ -1538,13 +1563,16 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
         }
         "kill" => {
             let child = &a.words[0];
-            let out = http(
-                "POST",
-                &format!("{base}/api/session/{me}/spawned/{child}/discard"),
+            let Some(v) = approved_post(
+                &base,
+                &me,
                 &token,
+                &format!("{base}/api/session/{me}/spawned/{child}/discard"),
                 None,
-            )?;
-            let v = reply(&out)?;
+            )?
+            else {
+                return Ok(format!("left running — the user said no to ending {child}"));
+            };
             let mut said = format!("killed {}", str_at(&v, "killed"));
             // The worktree is a separate outcome from the session, and a tree that
             // was kept has to say why — the session is gone regardless, so silence
@@ -1561,13 +1589,18 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
         }
         "rename" => {
             let child = &a.words[0];
-            let out = http(
-                "POST",
-                &format!("{base}/api/session/{me}/spawned/{child}/name"),
+            let Some(v) = approved_post(
+                &base,
+                &me,
                 &token,
+                &format!("{base}/api/session/{me}/spawned/{child}/name"),
                 Some(&json!({ "name": a.words[1] }).to_string()),
-            )?;
-            let v = reply(&out)?;
+            )?
+            else {
+                return Ok(format!(
+                    "not renamed — the user said no to renaming {child}"
+                ));
+            };
             Ok(match v.get("name").and_then(Value::as_str) {
                 Some(name) => format!("renamed {child} to {name}"),
                 None => format!("cleared the name of {child}"),
@@ -1575,15 +1608,18 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
         }
         "teardown" => {
             let workspace = &a.words[0];
-            let out = http(
-                "POST",
-                &format!("{base}/api/session/{me}/teardown"),
-                &token,
-                Some(&json!({ "workspace": workspace }).to_string()),
-            )?;
             // A refusal comes back as the error, with the failed checks in its
             // text; success is the preflight that passed, which needs no reading.
-            let v = reply(&out)?;
+            let Some(v) = approved_post(
+                &base,
+                &me,
+                &token,
+                &format!("{base}/api/session/{me}/teardown"),
+                Some(&json!({ "workspace": workspace }).to_string()),
+            )?
+            else {
+                return Ok(format!("kept worktree {workspace} — the user said no"));
+            };
             Ok(format!("removed worktree {}", str_at(&v, "workspace")))
         }
         "ls" => {

@@ -650,16 +650,18 @@ fn clean_name(given: Option<&str>) -> Option<String> {
         .map(|n| n.chars().take(80).collect::<String>())
 }
 
-/// `orch rename` — name a session you spawned.
+/// `orch rename` — name a session, unasked when the caller spawned it.
 ///
 /// A manager spawns before the work has a shape, one session per story or PR, and
 /// the ai-title is whatever the first prompt read like. The name is how the human
 /// finds that session on the rail later, and the manager is the one who knows it.
 ///
-/// **Only the sessions this caller spawned**, the same rule as [`discard_spawned`]
-/// and for the same reason: this route is on the ask token, and the SPA's own
-/// [`rename_session`] reaches every session, including the one you are sitting in.
-/// The check reads `spawned_by` from the record, never from the body.
+/// **The caller's own spawns go without a question**, the same rule as
+/// [`discard_spawned`] and for the same reason: this route is on the ask token,
+/// and the SPA's own [`rename_session`] reaches every session, including the one
+/// you are sitting in. Any other session, the caller's own included, is a question
+/// to the person first ([`approve`]), and the yes covers that exact name. The check
+/// reads `spawned_by` from the record, never from the body.
 pub async fn name_spawned(
     State(app): State<Arc<AppState>>,
     Path((id, child)): Path<(Uuid, Uuid)>,
@@ -672,11 +674,35 @@ pub async fn name_spawned(
         let mut inner = app.inner.write().await;
         let s = inner
             .sessions
-            .get_mut(&child)
+            .get(&child)
             .ok_or_else(|| crate::state::no_such_session(child))?;
         if s.spawned_by != Some(id) {
-            refuse!("{child} is not a session you spawned; rename it in the app");
+            let label = s.label().unwrap_or("an untitled session").to_string();
+            let question = match &name {
+                Some(n) => format!("This session wants to rename \"{label}\" to \"{n}\". Rename it?"),
+                None => format!(
+                    "This session wants to clear the name of \"{label}\", so the agent's own title shows. Clear it?"
+                ),
+            };
+            let caller = inner
+                .sessions
+                .get_mut(&id)
+                .ok_or_else(|| crate::state::no_such_session(id))?;
+            if let Some(ask) = approve(
+                caller,
+                Approval::Rename(child, name.clone()),
+                question,
+                "Only the name in the rail and in `orch ls` changes.",
+            )? {
+                drop(inner);
+                app.notify().await;
+                return Ok(Json(asked(ask)));
+            }
         }
+        let s = inner
+            .sessions
+            .get_mut(&child)
+            .ok_or_else(|| crate::state::no_such_session(child))?;
         s.name = name.clone();
     }
     app.notify().await;
@@ -837,38 +863,68 @@ async fn forget_session(app: &Arc<AppState>, id: SessionId) -> anyhow::Result<()
     Ok(())
 }
 
-/// `orch kill` — undo a spawn.
+/// `orch kill` — end a session, unasked when the caller spawned it.
 ///
-/// **Only the sessions this caller spawned**, which is the whole of what makes it
-/// safe to put on the ask token. That token opens asking and spawning; a destroy
-/// that reached any session would reach the conversation you are sitting in, and an
-/// agent only has to misread a uuid once. So the record's `spawned_by` is the
-/// authorisation, and it is checked against the path's caller rather than trusted
-/// from the body.
+/// **The caller's own spawns go without a question**, which is what makes it safe
+/// to put on the ask token: that token opens asking and spawning, and undoing a
+/// spawn is the same authority. The record's `spawned_by` is the authorisation,
+/// checked against the path's caller rather than trusted from the body.
 ///
-/// When that same spawn cut a worktree, the tree goes too — a spawn you regret
-/// otherwise leaves a checkout on disk with no row in the rail pointing at it, which
-/// is a worse mess than the row was. Through the ordinary preflight, so a tree with
-/// uncommitted or unpushed work refuses and *says so* while the session is still
-/// gone. Never for a workspace that already existed: `spawn_cut_worktree` is false
-/// there, and a clean worktree of yours is not the agent's to remove.
+/// **Any other session is a question to the person first**, through the ordinary
+/// ask box, the same way `orch outside` asks: an agent only has to misread a uuid
+/// once to aim at the conversation you are sitting in, and the rail's delete is
+/// yours to press. The first call raises the ask and answers `asked`; the CLI waits
+/// on it and calls again, and that second call spends the yes ([`approve`]).
+/// The caller itself is refused outright: it could not wait on its own answer.
+///
+/// When the caller's own spawn cut a worktree, the tree goes too — a spawn you
+/// regret otherwise leaves a checkout on disk with no row in the rail pointing at
+/// it, which is a worse mess than the row was. Through the ordinary preflight, so a
+/// tree with uncommitted or unpushed work refuses and *says so* while the session
+/// is still gone. Never for a workspace that already existed, and never for
+/// someone else's spawn: a yes here was about the session, not its tree, which is
+/// also what the rail's delete leaves behind.
 pub async fn discard_spawned(
     State(app): State<Arc<AppState>>,
     Path((id, child)): Path<(Uuid, Uuid)>,
     headers: axum::http::HeaderMap,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
+    if child == id {
+        refuse!("{child} is this session; ask the person to close it in the app");
+    }
 
-    let (workspace, cut) = {
-        let inner = app.inner.read().await;
+    let (workspace, cut, mine) = {
+        let mut inner = app.inner.write().await;
         let s = inner
             .sessions
             .get(&child)
             .ok_or_else(|| crate::state::no_such_session(child))?;
-        if s.spawned_by != Some(id) {
-            refuse!("{child} is not a session you spawned; close it in the app");
+        let mine = s.spawned_by == Some(id);
+        let (workspace, cut) = (s.workspace.clone(), s.spawn_cut_worktree);
+        let label = s.label().unwrap_or("an untitled session").to_string();
+        if !mine {
+            let question = format!(
+                "This session wants to end \"{label}\" in {workspace}, which it did not start. \
+                 End it?"
+            );
+            let caller = inner
+                .sessions
+                .get_mut(&id)
+                .ok_or_else(|| crate::state::no_such_session(id))?;
+            if let Some(ask) = approve(
+                caller,
+                Approval::Kill(child),
+                question,
+                "The agent stops and its row goes, like the delete in the rail. \
+                 Its worktree stays.",
+            )? {
+                drop(inner);
+                app.notify().await;
+                return Ok(Json(asked(ask)));
+            }
         }
-        (s.workspace.clone(), s.spawn_cut_worktree)
+        (workspace, cut, mine)
     };
 
     forget_session(&app, child).await?;
@@ -882,7 +938,7 @@ pub async fn discard_spawned(
     // `SessionStart`. No spawner produces it now (see `spawn_worktree_session`), so
     // this arm is defensive. Teardown would refuse "unknown workspace …creating",
     // which reads as a broken command rather than "you were faster than the hook".
-    if cut && workspace != MAIN && workspace != spawn::PENDING_WORKTREE {
+    if mine && cut && workspace != MAIN && workspace != spawn::PENDING_WORKTREE {
         match worktree::teardown(&app, &workspace).await {
             Ok(_) => out["removed"] = json!(workspace),
             // Not an error: the session is already gone and saying "kill failed"
@@ -892,6 +948,77 @@ pub async fn discard_spawned(
         }
     }
     Ok(Json(out))
+}
+
+/// The two option values [`approve`] offers, and the one a yes carries.
+pub const APPROVE: &str = "approve";
+pub const DECLINE: &str = "decline";
+
+/// Spend a yes the person gave for exactly `act`, or put the question to them.
+///
+/// `None` is go ahead. `Some(ask)` is the id the caller now waits on, after which
+/// it calls the same route again and lands here with the yes to spend. This is how
+/// `orch kill`, `rename` and `teardown` reach what the caller did not spawn: the
+/// ask token's own authority stops at its spawns, and past that the person decides.
+fn approve(
+    caller: &mut Session,
+    act: Approval,
+    question: String,
+    detail: &str,
+) -> Result<Option<Uuid>, ApiError> {
+    if caller
+        .approval_ask
+        .as_ref()
+        .is_some_and(|k| k.act == act && k.granted)
+    {
+        caller.approval_ask = None;
+        return Ok(None);
+    }
+    if let Some(open) = &caller.interaction {
+        if open.answer.is_none() {
+            refuse_busy!("session {} is already asking something else", caller.id);
+        }
+    }
+    let interaction = crate::model::Interaction {
+        id: Uuid::new_v4(),
+        thread_id: None,
+        question,
+        detail: Some(detail.to_string()),
+        options: vec![
+            crate::model::InteractionOption {
+                value: APPROVE.to_string(),
+                label: "Allow it".to_string(),
+                sub: "this once".to_string(),
+                free: false,
+            },
+            crate::model::InteractionOption {
+                value: DECLINE.to_string(),
+                label: "Refuse".to_string(),
+                sub: "nothing changes".to_string(),
+                free: false,
+            },
+        ],
+        asked_at: std::time::SystemTime::now(),
+        answer: None,
+        answer_text: None,
+    };
+    let ask_id = interaction.id;
+    caller.interaction = Some(interaction);
+    caller.approval_ask = Some(crate::model::ApprovalAsk {
+        id: ask_id,
+        act,
+        granted: false,
+    });
+    caller.set_state(crate::model::State::YourTurn {
+        since: std::time::SystemTime::now(),
+        reason: crate::model::TurnReason::AskedAQuestion,
+    });
+    Ok(Some(ask_id))
+}
+
+/// What a route answers when it put an [`approve`] question instead of acting.
+fn asked(ask: Uuid) -> serde_json::Value {
+    json!({ "asked": true, "ask": ask })
 }
 
 // ---------------------------------------------------------------------------
@@ -1634,6 +1761,12 @@ pub async fn answer(
                 if !s.outside_granted(&path) {
                     s.outside_grants.push(path);
                 }
+            }
+        }
+        // The same rule for an `approve` question: only the daemon's own ask grants.
+        if body.answer == APPROVE {
+            if let Some(asked) = s.approval_ask.as_mut().filter(|k| k.id == body.ask) {
+                asked.granted = true;
             }
         }
         // Answered, so it is going again. `Stop` will correct this if the turn
@@ -2966,14 +3099,18 @@ pub struct TeardownBody {
 /// `orch teardown <workspace>`: the same teardown as the rail's button, reached
 /// on the ask token.
 ///
-/// **Only a worktree a session you spawned works or worked in**, the rule `orch
-/// kill`, `rename` and `pr` hold: an ask token reaches what it brought into being.
-/// It reached any worktree the button could, so an agent tidying up could take a
-/// person's parked tree away. Then the button's own preflight, so a live session,
-/// a dirty tree or an unpushed commit refuses here exactly as it refuses a
-/// right-click, and main is never a worktree. Closed to agents until #10, which left bulk cleanup to
+/// **A worktree a session you spawned works or worked in goes unasked**, the rule
+/// `orch kill` and `rename` hold: an ask token reaches what it brought into being.
+/// Any other worktree is a question to the person first ([`approve`]), so an agent
+/// tidying up cannot take a person's parked tree away without them saying so. Then
+/// the button's own preflight, so a live session, a dirty tree or an unpushed
+/// commit refuses here exactly as it refuses a right-click, and main is never a
+/// worktree. Closed to agents until #10, which left bulk cleanup to
 /// `git worktree remove` by hand, and that skips the transcript archive and the
 /// recovery record the preflight exists to write.
+///
+/// The preflight runs *before* the question too: a yes to a teardown that would
+/// refuse anyway spends the person's attention on nothing.
 ///
 /// The one refusal an agent will meet that a person does not: its own workspace
 /// holds a live session, itself. The help says so, because the preflight's
@@ -2983,7 +3120,7 @@ pub async fn teardown_from_session(
     Path(id): Path<Uuid>,
     headers: axum::http::HeaderMap,
     Json(body): Json<TeardownBody>,
-) -> ApiResult<worktree::Preflight> {
+) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
     let spawned_there = app
         .inner
@@ -2993,12 +3130,35 @@ pub async fn teardown_from_session(
         .values()
         .any(|s| s.spawned_by == Some(id) && s.workspace == body.workspace);
     if !spawned_there {
-        refuse!(
-            "{} is not a worktree a session you spawned works in; ask the person to remove it in the app",
-            body.workspace
-        );
+        // Refused here with the same words teardown would use, unasked.
+        if worktree::preflight(&app, &body.workspace).await?.refuses() {
+            return Ok(Json(json!(
+                worktree::teardown(&app, &body.workspace).await?
+            )));
+        }
+        let mut inner = app.inner.write().await;
+        let caller = inner
+            .sessions
+            .get_mut(&id)
+            .ok_or_else(|| crate::state::no_such_session(id))?;
+        if let Some(ask) = approve(
+            caller,
+            Approval::Teardown(body.workspace.clone()),
+            format!(
+                "This session wants to remove the worktree {}, which no session it started works in. Remove it?",
+                body.workspace
+            ),
+            "The same as the rail's remove: transcripts are archived first and the \
+             sessions stay resumable. Its checks already passed.",
+        )? {
+            drop(inner);
+            app.notify().await;
+            return Ok(Json(asked(ask)));
+        }
     }
-    Ok(Json(worktree::teardown(&app, &body.workspace).await?))
+    Ok(Json(json!(
+        worktree::teardown(&app, &body.workspace).await?
+    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -5521,12 +5681,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The whole of what makes `orch kill` safe to put on the ask token: it reaches
-    /// the caller's own spawns and nothing else. Only the refusal is driven here —
-    /// it answers before anything is mutated, whereas the accepting path forgets a
-    /// record and tears a worktree down, which is what the e2e flows are for.
+    /// The whole of what makes `orch kill` safe to put on the ask token: it ends
+    /// the caller's own spawns unasked, and anything else only after the person
+    /// said yes to the daemon's own question. Only the refusals and the ask are
+    /// driven here, since accepting forgets a record and tears a worktree down,
+    /// which is what the e2e flows are for.
     #[tokio::test]
-    async fn discard_reaches_only_the_sessions_the_caller_spawned() {
+    async fn discard_asks_before_ending_a_session_the_caller_did_not_spawn() {
         use crate::model::{Session, MAIN};
 
         let (app, dir) = crate::testutil::app("discard");
@@ -5548,40 +5709,108 @@ mod tests {
 
         let mut headers = axum::http::HeaderMap::new();
         headers.insert("x-orch-token", "t".parse().unwrap());
+        let discard = |child: Uuid| {
+            discard_spawned(State(app.clone()), Path((caller, child)), headers.clone())
+        };
 
         for (child, want) in [
-            (someone_elses, "is not a session you spawned"),
-            // A session nobody spawned — every one you started yourself, so the
-            // conversation you are sitting in is refused by the same rule.
-            (caller, "is not a session you spawned"),
+            // The caller could not wait on its own answer.
+            (caller, "is this session"),
             (Uuid::new_v4(), "no such session"),
         ] {
-            let said = format!(
-                "{:#}",
-                discard_spawned(State(app.clone()), Path((caller, child)), headers.clone())
-                    .await
-                    .expect_err("must refuse")
-                    .0
-            );
+            let said = format!("{:#}", discard(child).await.expect_err("must refuse").0);
             assert!(
                 said.contains(want),
                 "{child} said {said:?}, wanted {want:?}"
             );
         }
 
-        // And the one that is the caller's own is not refused on authorship. Not
-        // carried further here: the next step writes records and removes a tree.
-        let inner = app.inner.read().await;
-        assert_eq!(inner.sessions[&mine].spawned_by, Some(caller));
-        drop(inner);
+        // Someone else's session is a question, and nothing is ended yet.
+        let asked = discard(someone_elses)
+            .await
+            .unwrap_or_else(|e| panic!("asks: {:#}", e.0))
+            .0;
+        assert_eq!(asked["asked"], true);
+        let ask: Uuid = asked["ask"].as_str().unwrap().parse().unwrap();
+        {
+            let inner = app.inner.read().await;
+            assert!(inner.sessions.contains_key(&someone_elses));
+            let k = inner.sessions[&caller].approval_ask.clone().unwrap();
+            assert_eq!(
+                (k.id, k.act, k.granted),
+                (ask, Approval::Kill(someone_elses), false)
+            );
+        }
+        // A second ask while the first is open is refused, like any ask.
+        let said = format!("{:#}", discard(someone_elses).await.expect_err("busy").0);
+        assert!(said.contains("already asking"), "{said}");
+
+        // A no grants nothing.
+        let _ = answer(
+            State(app.clone()),
+            Path(caller),
+            Json(AnswerBody {
+                ask,
+                answer: DECLINE.into(),
+                text: None,
+            }),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("answered: {:#}", e.0));
+        assert!(
+            !app.inner.read().await.sessions[&caller]
+                .approval_ask
+                .as_ref()
+                .unwrap()
+                .granted
+        );
+
+        // An agent's own `orch ask` offering the same value grants nothing either:
+        // only the daemon's ask id counts.
+        {
+            let mut inner = app.inner.write().await;
+            let s = inner.sessions.get_mut(&caller).unwrap();
+            s.interaction = None;
+        }
+        let asked = discard(someone_elses)
+            .await
+            .unwrap_or_else(|e| panic!("asks again: {:#}", e.0))
+            .0;
+        let real: Uuid = asked["ask"].as_str().unwrap().parse().unwrap();
+        let forged = Uuid::new_v4();
+        {
+            let mut inner = app.inner.write().await;
+            let s = inner.sessions.get_mut(&caller).unwrap();
+            let mut i = s.interaction.clone().unwrap();
+            i.id = forged;
+            s.interaction = Some(i);
+        }
+        let _ = answer(
+            State(app.clone()),
+            Path(caller),
+            Json(AnswerBody {
+                ask: forged,
+                answer: APPROVE.into(),
+                text: None,
+            }),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("answered: {:#}", e.0));
+        let k = app.inner.read().await.sessions[&caller]
+            .approval_ask
+            .clone()
+            .unwrap();
+        assert_eq!((k.id, k.granted), (real, false));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `orch rename` reaches the caller's own spawns and nothing else, and a blank
-    /// name clears it. Driven to the end, unlike the discard test above: a rename
-    /// only writes a field, so the accepting path is cheap to prove.
+    /// `orch rename` names the caller's own spawns unasked, anything else only on
+    /// a yes for that exact name, and a blank name clears it. Driven to the end,
+    /// unlike the discard test above: a rename only writes a field, so the
+    /// accepting path is cheap to prove.
     #[tokio::test]
-    async fn rename_reaches_only_the_sessions_the_caller_spawned() {
+    async fn rename_asks_before_naming_a_session_the_caller_did_not_spawn() {
         use crate::model::{Session, MAIN};
 
         let (app, dir) = crate::testutil::app("name-spawned");
@@ -5607,29 +5836,79 @@ mod tests {
             })
         };
 
-        for (child, want) in [
-            (someone_elses, "is not a session you spawned"),
-            // Yourself included: nobody spawned you, so your own row stays the
-            // human's to name.
-            (caller, "is not a session you spawned"),
-            (Uuid::new_v4(), "no such session"),
-        ] {
-            let said = format!(
-                "{:#}",
-                name_spawned(
-                    State(app.clone()),
-                    Path((caller, child)),
-                    headers.clone(),
-                    named("story 42"),
-                )
+        let said = format!(
+            "{:#}",
+            name_spawned(
+                State(app.clone()),
+                Path((caller, Uuid::new_v4())),
+                headers.clone(),
+                named("story 42"),
+            )
+            .await
+            .expect_err("must refuse")
+            .0
+        );
+        assert!(said.contains("no such session"), "{said}");
+
+        let rename = |child: Uuid, n: &'static str| {
+            name_spawned(
+                State(app.clone()),
+                Path((caller, child)),
+                headers.clone(),
+                named(n),
+            )
+        };
+        let say_yes = |ask: &serde_json::Value| {
+            let ask: Uuid = ask["ask"].as_str().unwrap().parse().unwrap();
+            answer(
+                State(app.clone()),
+                Path(caller),
+                Json(AnswerBody {
+                    ask,
+                    answer: APPROVE.into(),
+                    text: None,
+                }),
+            )
+        };
+        // Someone else's row, and your own: nobody spawned you, so it is the
+        // human's to name, and they are asked.
+        for child in [someone_elses, caller] {
+            let asked = rename(child, "story 42")
                 .await
-                .expect_err("must refuse")
-                .0
-            );
-            assert!(
-                said.contains(want),
-                "{child} said {said:?}, wanted {want:?}"
-            );
+                .unwrap_or_else(|e| panic!("asks: {:#}", e.0))
+                .0;
+            assert_eq!(asked["asked"], true);
+            assert_eq!(app.inner.read().await.sessions[&child].name, None);
+            let _ = say_yes(&asked)
+                .await
+                .unwrap_or_else(|e| panic!("answered: {:#}", e.0));
+            // A yes to "story 42" is not a yes to another name.
+            let other = rename(child, "story 43")
+                .await
+                .unwrap_or_else(|e| panic!("asks again: {:#}", e.0))
+                .0;
+            assert_eq!(other["asked"], true, "{other}");
+            let _ = say_yes(&other)
+                .await
+                .unwrap_or_else(|e| panic!("answered: {:#}", e.0));
+            let done = rename(child, "story 43")
+                .await
+                .unwrap_or_else(|e| panic!("renames: {:#}", e.0))
+                .0;
+            assert_eq!(done["name"], "story 43");
+            // Spent: the same rename again is a new question.
+            let again = rename(child, "story 43")
+                .await
+                .unwrap_or_else(|e| panic!("asks: {:#}", e.0))
+                .0;
+            assert_eq!(again["asked"], true);
+            app.inner
+                .write()
+                .await
+                .sessions
+                .get_mut(&caller)
+                .unwrap()
+                .interaction = None;
         }
 
         let out = name_spawned(
@@ -5648,9 +5927,13 @@ mod tests {
                 inner.sessions[&mine].name.as_deref(),
                 Some("story 42: invoice totals")
             );
-            // The refusals wrote nothing.
-            assert_eq!(inner.sessions[&someone_elses].name, None);
-            assert_eq!(inner.sessions[&caller].name, None);
+            // The asked ones carry the name they were said yes to, not the one
+            // asked about after.
+            assert_eq!(
+                inner.sessions[&someone_elses].name.as_deref(),
+                Some("story 43")
+            );
+            assert_eq!(inner.sessions[&caller].name.as_deref(), Some("story 43"));
         }
 
         // Blank clears it, so the row falls back to the ai-title.

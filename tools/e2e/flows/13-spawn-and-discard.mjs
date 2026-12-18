@@ -15,6 +15,9 @@ import { branchOf, until } from '../harness.mjs'
 export const name = 'a session spawns another and undoes it'
 
 export async function run(t) {
+  // What the person's click in the ask box sends.
+  const answer = (asked, value) =>
+    t.api('POST', `/api/session/${parent}/answer`, { ask: asked.ask, answer: value })
   const { session: parent } = await t.api('POST', '/api/worktree', { name: 'invoice' })
   await t.settled(parent)
   const invoice = t.worktreePath('invoice')
@@ -98,11 +101,12 @@ export async function run(t) {
   })
   assert.equal(named.name, 'story 42: invoice totals')
   assert.equal((await t.session(fixer.session)).title, 'story 42: invoice totals')
-  // Your own row is the human's to name, by the same rule as the discard.
-  await assert.rejects(
-    () => t.api('POST', `/api/session/${parent}/spawned/${parent}/name`, { name: 'me' }),
-    /is not a session you spawned/,
-  )
+  // Your own row is the human's to name, so it is a question in your ask box,
+  // and a no leaves it as it was.
+  const naming = await t.api('POST', `/api/session/${parent}/spawned/${parent}/name`, { name: 'me' })
+  assert.equal(naming.asked, true)
+  await answer(naming, 'decline')
+  assert.notEqual((await t.session(parent)).title, 'me', 'a no renamed it anyway')
 
   // 4. And the undo takes the tree with it, so a spawn you regret leaves no
   //    checkout on disk with nothing in the rail pointing at it.
@@ -113,22 +117,39 @@ export async function run(t) {
   assert.equal(await t.workspace('fixer-a'), undefined, 'the workspace record outlived its tree')
   assert.equal(await t.session(fixer.session), undefined)
 
-  // 5. Only your own spawns. The parent is a session nobody spawned, which is
-  //    every session a person opened — including the one they are sitting in.
+  // 5. Never the caller itself: it could not wait on its own answer.
   await assert.rejects(
     () => t.api('POST', `/api/session/${parent}/spawned/${parent}/discard`),
-    /is not a session you spawned/,
+    /is this session/,
   )
   assert.equal((await t.session(parent)).alive, true, 'it killed the caller')
 
-  // 6. And `orch teardown` by the same rule: a worktree no session it spawned
-  //    uses is the person's to remove, however clean it is.
+  // 6. A session somebody else started is a question to the person first, in
+  //    the caller's ask box. A yes is spent by the call that follows it, and the
+  //    worktree stays: the yes was about the session.
   const { session: stranger } = await t.api('POST', '/api/worktree', { name: 'stranger' })
   await t.settled(stranger)
-  await t.api('POST', `/api/session/${stranger}/kill`)
-  await assert.rejects(
-    () => t.api('POST', `/api/session/${parent}/teardown`, { workspace: 'stranger' }),
-    /is not a worktree a session you spawned works in/,
-  )
-  assert.ok(await t.workspace('stranger'), 'the refused teardown removed it anyway')
+  const asked = await t.api('POST', `/api/session/${parent}/spawned/${stranger}/discard`)
+  assert.equal(asked.asked, true)
+  assert.ok(await t.session(stranger), 'it ended the session before anybody answered')
+  const box = (await t.session(parent)).interaction
+  assert.equal(box.id, asked.ask)
+  assert.deepEqual(box.options.map((o) => o.value), ['approve', 'decline'])
+  await answer(asked, 'approve')
+  const ended = await t.api('POST', `/api/session/${parent}/spawned/${stranger}/discard`)
+  assert.equal(ended.killed, stranger)
+  assert.equal(ended.removed, undefined, 'it removed a worktree the caller never cut')
+  assert.equal(await t.session(stranger), undefined)
+  assert.ok(await t.workspace('stranger'), 'the worktree went with the session')
+
+  // 7. And `orch teardown` the same way: a worktree no session it spawned uses
+  //    is the person's to remove, so a no keeps it and a yes removes it.
+  const tearing = await t.api('POST', `/api/session/${parent}/teardown`, { workspace: 'stranger' })
+  assert.equal(tearing.asked, true)
+  await answer(tearing, 'decline')
+  assert.ok(await t.workspace('stranger'), 'a no removed it anyway')
+  await answer(await t.api('POST', `/api/session/${parent}/teardown`, { workspace: 'stranger' }), 'approve')
+  const removed = await t.api('POST', `/api/session/${parent}/teardown`, { workspace: 'stranger' })
+  assert.equal(removed.workspace, 'stranger')
+  assert.equal(await t.workspace('stranger'), undefined)
 }
