@@ -45,7 +45,13 @@ try {
   const { session } = await t.api('POST', '/api/worktree', { name: 'rend' })
   await t.settled(session)
 
-  browser = await chromium.launch({ channel: 'chrome', args: ['--no-sandbox'] })
+  // CI has no GPU, and Chrome stopped falling back to software WebGL on its own:
+  // without this every pane there reads `renderer=dom`, and the check fails on
+  // the runner rather than on the page.
+  browser = await chromium.launch({
+    channel: 'chrome',
+    args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
+  })
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
   page.on('pageerror', (e) => {
     console.error('  page error:', e.message)
@@ -97,12 +103,14 @@ try {
 
   const lines = log
     .split('\n')
-    .filter((l) => l.includes('page: ') && l.includes('renderer='))
+    // `webgl refused` too: a `renderer=dom` alone does not say why.
+    .filter((l) => l.includes('page: ') && (l.includes('renderer=') || l.includes('webgl refused')))
     .map((l) => l.slice(l.indexOf('page: ')))
   for (const l of lines) console.log(`  log   ${l}`)
 
-  const agent = lines.find((l) => l.includes(`session:${session}`))
-  const shell = lines.find((l) => !l.includes(`session:${session}`))
+  const reports = lines.filter((l) => l.includes('renderer='))
+  const agent = reports.find((l) => l.includes(`session:${session}`))
+  const shell = reports.find((l) => !l.includes(`session:${session}`))
   check(!!agent, 'the agent pane reported its renderer')
   check(!!shell, 'a drawer terminal reported its renderer')
   if (!agent || !shell) throw new Error('nothing to assert against')
