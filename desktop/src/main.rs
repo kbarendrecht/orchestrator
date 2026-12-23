@@ -73,6 +73,16 @@ static RESTART_INTO: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::M
 /// are stopping do not start a second shutdown.
 static EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether a restart has tried to start its successor, and the wake-up for a Quit that
+/// waits for it ([`finish_restart`]).
+static SUCCESSOR_TRIED: (std::sync::Mutex<bool>, std::sync::Condvar) =
+    (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// How long a Quit waits for a restart under way. Longer than a project gets to
+/// stop before it is killed (10s, `child::STOP_GRACE`), so only a restart that hangs
+/// runs into it.
+const RESTART_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// How long a replacement waits for the process it is replacing.
 ///
 /// `shutdown` kills the sessions and waits on them, so this is the tail of that,
@@ -319,6 +329,9 @@ fn main() {
                 take_link(url.to_string());
             }
         }
+        if let tauri::RunEvent::Exit = &event {
+            finish_restart();
+        }
         if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
             // Hold the loop open just long enough to take the children with us.
             api.prevent_exit();
@@ -340,13 +353,17 @@ fn main() {
             std::thread::spawn(move || {
                 shutdown();
                 /* **The successor starts here, not on the main thread.** The
-                closure below may never run: once Homebrew has replaced the bundle
-                under a running app, macOS can end the main loop first. A spawn
-                does not need the main thread, and the successor waits for this pid
-                before it takes the lock, so the order holds: children gone, the
-                successor, then the exit. */
+                closure below may never run: a Quit ends the main loop first, and
+                waits in `finish_restart` for this thread. A spawn does not need the
+                main thread, and the successor waits for this pid before it takes the
+                lock, so the order holds: children gone, the successor, then the
+                exit. */
                 if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
                     relaunch();
+                    // Also after a failed start: there is nothing left to wait for.
+                    let (tried, wake) = &SUCCESSOR_TRIED;
+                    *tried.lock().unwrap_or_else(poisoned_is_still_usable) = true;
+                    wake.notify_all();
                 }
                 let main = ah.clone();
                 let ran = ah.run_on_main_thread(move || {
@@ -1471,6 +1488,36 @@ fn remember_window(app: &AppHandle) {
             state: None,
             monitor: monitor_of(&win),
         });
+    }
+}
+
+/// Let a restart under way start its successor before the process goes.
+///
+/// **A Quit does not come through `ExitRequested` on macOS.** The menu's ⌘Q and a
+/// Quit event from another app both end in AppKit's `terminate:`, which exits the
+/// process as soon as this handler returns. With the window hidden and the projects
+/// still stopping, a utility that quits apps without windows does exactly that, and
+/// the successor was never started. So the restart wins: this blocks the main thread,
+/// with nothing on screen to freeze, until it has.
+///
+/// An ordinary Quit returns at once. The projects stop by themselves when the pipe to
+/// this process closes (`child::exit_on_stdin_eof`).
+fn finish_restart() {
+    if !RESTART.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // Asked for, but the window had not closed yet: nothing else will do it.
+    if !EXITING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        shutdown();
+        relaunch();
+        return;
+    }
+    tracing::info!("quit during a restart: waiting for the successor");
+    let (tried, wake) = &SUCCESSOR_TRIED;
+    let tried = tried.lock().unwrap_or_else(poisoned_is_still_usable);
+    let waited = wake.wait_timeout_while(tried, RESTART_PATIENCE, |tried| !*tried);
+    if waited.is_ok_and(|(_, timeout)| timeout.timed_out()) {
+        tracing::error!("the restart did not finish, quitting without a successor");
     }
 }
 

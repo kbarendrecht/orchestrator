@@ -539,6 +539,48 @@ try {
     host = relaunched
     fs.rmSync(old, { recursive: true, force: true })
   }
+
+  // --- 8. a Quit in the middle of a restart ------------------------------------
+  //
+  /* **The restart wins.** The successor starts once every project has stopped, and
+     the window is gone by then, so a utility that quits apps without windows sends
+     its Quit into that gap. AppKit ends the process without asking the exit path,
+     and the app used to stay away. The daemon is frozen so the Quit is certain to
+     land in the gap, and sent the way such a utility sends it. macOS only: the
+     event is AppKit's. */
+  if (process.platform === 'darwin') {
+    console.log('\n8. a Quit in the middle of a restart')
+    const run = (/** @type {string} */ cmd, /** @type {string[]} */ args) => new Promise((resolve, reject) =>
+      execFile(cmd, args, (e, out, err) => (e ? reject(new Error(`${cmd} ${args.join(' ')}: ${err || e.message}`)) : resolve(String(out).trim()))))
+    const alive = (/** @type {number} */ pid) => { try { process.kill(pid, 0); return true } catch { return false } }
+    const tokenAt = host.token
+    const daemonAt = Number(childPid())
+    const app = Number(await run('ps', ['-o', 'ppid=', '-p', String(daemonAt)]))
+    process.kill(daemonAt, 'SIGSTOP')
+    try {
+      const again = await api(host.base, host.base, host.token, 'POST', '/api/window/restart')
+      if (again.status !== 200) bad(`the restart was refused: ${JSON.stringify(again.json)}`)
+      else ok('asked the window to restart, with its daemon held')
+      await new Promise((r) => setTimeout(r, 500))
+      const quit = await run('osascript', ['-l', 'JavaScript', '-e',
+        `ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${app}).terminate`])
+      if (quit !== 'true') bad(`the Quit was not sent: ${quit}`)
+      await new Promise((r) => setTimeout(r, 1000))
+      if (alive(app)) ok('the Quit waits for the restart')
+      else bad('the Quit ended the app before its successor was started')
+    } finally {
+      try { process.kill(daemonAt, 'SIGCONT') } catch { /* it has already gone */ }
+    }
+    const survived = await until('the app to come back in spite of the Quit', async () => {
+      const token = await tokenOf(host.base)
+      if (!token || token === tokenAt) return null
+      const daemon = childPid()
+      return daemon && Number(daemon) !== daemonAt ? { token, daemon } : null
+    }, 60)
+    ok(`it came back, and its checkout's daemon is pid ${survived.daemon}, was ${daemonAt}`)
+    relaunched = { base: host.base, token: survived.token }
+    host = relaunched
+  }
 } catch (e) {
   bad(String(e?.message ?? e))
   if (outFile && fs.existsSync(outFile)) {

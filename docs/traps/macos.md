@@ -428,6 +428,16 @@ so a page carrying a different one was served by a different process. The
 checkout's daemon pid is the second signal and the only pid file there is — the
 host keeps none, which is worth knowing before writing a check that reads one.
 
+**A Quit in the middle of one used to cancel it.** The successor starts once every
+project has stopped, measured at 0.9 to 2.5 seconds with real sessions, and the
+window is gone by then. A Quit that arrives in between goes through AppKit's
+`terminate:`, which skips Tauri's `ExitRequested` and exits the process as soon as
+`RunEvent::Exit` returns. It need not be a person: Vorssaint quits any app without a
+window, 1.7 seconds in. `finish_restart` holds that Quit until the successor is
+started. Stage 8 freezes the daemon, sends the Quit and expects the app back. The
+system log names the sender of a Quit: `log show --info --predicate
+'eventMessage CONTAINS "aevt,quit"'`.
+
 Then the history, which is the half a restart loses quietly: `has_transcript`
 rather than the row, because #17 came back with an empty rail and the records on
 disk, and #33 came back with the records and not the flag that resumes them.
