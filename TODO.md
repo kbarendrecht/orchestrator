@@ -258,15 +258,15 @@ this file, which churned it from every build; that feature is gone.
   machine staying up, and whether WSL keeps a distro alive with no window open is
   unmeasured.
 
-- **Grill and Preview: two bundled skills over one queue.** Questions in rounds and
+- **Refine and Preview: two bundled skills over one queue.** Questions in rounds and
   comments on a page, staged on two tabs and delivered by one Send to an agent
   waiting in `orch wait`. The design, the two corrections planning found, and the
-  phases (measure, queue, grill, capture, comments) are in
-  [docs/grill-preview.md](docs/grill-preview.md). All four phases are
-  built, behind the `grill_preview` flag. What is left before the flag can default
+  phases (measure, queue, refine, capture, comments) are in
+  [docs/refine-preview.md](docs/refine-preview.md). All four phases are
+  built, behind the `refine_preview` flag. What is left before the flag can default
   on: `mise run renderer-check` and a real machine for the Preview tab (text
   selection in a sandboxed frame is where WebKitGTK may differ from Chrome), a real
-  session through a grill and a preview from a phone, and `mise run paint-check`
+  session through a refinement and a preview from a phone, and `mise run paint-check`
   with the tabs up.
 
 - **Make it run somewhere other than this machine.** The hardcoded assumptions are

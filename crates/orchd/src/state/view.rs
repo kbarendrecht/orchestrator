@@ -24,11 +24,11 @@ pub struct Snapshot {
     /// the settings pane shows it and does not offer it — and `Settings` leaves it
     /// out so a write of the whole struct cannot replace a hand-edited one.
     pub tracker_server: Option<String>,
-    /// Whether this checkout has Grill and Preview turned on (`grill_preview` in the
+    /// Whether this checkout has Refine and Preview turned on (`refine_preview` in the
     /// config). The page draws their tabs only when it is set.
-    pub grill_preview: bool,
+    pub refine_preview: bool,
     /// The checkout's dev server address (`preview_url`), for `orch preview
-    /// capture` to default to. `None` when unset or while `grill_preview` is off.
+    /// capture` to default to. `None` when unset or while `refine_preview` is off.
     pub preview_url: Option<String>,
     /// The story ref prefix the page underlines, `sc-`, when a usable
     /// `story_link` is set; `None` leaves story refs as plain text. The URL stays
@@ -484,15 +484,15 @@ pub struct SessionView {
     /// terminal renders it; everything else ignores it.
     pub interaction: Option<Interaction>,
     /// What is staged and sent for this session's agent, and whether it is waiting
-    /// in `orch wait`. `None` while `grill_preview` is off, so the page draws
+    /// in `orch wait`. `None` while `refine_preview` is off, so the page draws
     /// nothing for a feature this checkout has not turned on.
     pub queue: Option<crate::queue::Counts>,
-    /// The session's grill, in summary: its title, round and how many questions are
-    /// open. `None` without one, and always while `grill_preview` is off.
-    pub grill: Option<crate::grill::Summary>,
+    /// The session's refinement, in summary: its title, round and how many questions are
+    /// open. `None` without one, and always while `refine_preview` is off.
+    pub refine: Option<crate::refine::Summary>,
     /// The page this session shows on its Preview tab, relative to its directory,
     /// and how often it was opened — a new count is the tab's cue to reload. `None`
-    /// until `orch preview open`, and always while `grill_preview` is off.
+    /// until `orch preview open`, and always while `refine_preview` is off.
     pub preview: Option<crate::shown::Shown>,
     /// The conversation this one was cut from. A fork inherits its parent's
     /// title, so without this two rows read the same and neither says why.
@@ -549,7 +549,7 @@ impl SessionView {
         s: &Session,
         now: SystemTime,
         queue: Option<crate::queue::Counts>,
-        grill: Option<crate::grill::Summary>,
+        refine: Option<crate::refine::Summary>,
         preview: Option<crate::shown::Shown>,
     ) -> Self {
         let waiting_ms = s.state.waiting_since().map(|since| {
@@ -586,7 +586,7 @@ impl SessionView {
             resumable: s.resumable(),
             interaction: s.interaction.clone(),
             queue,
-            grill,
+            refine,
             preview,
             forked_from: s.forked_from,
             pr: s.pr,
@@ -646,7 +646,7 @@ impl AppState {
             .sessions
             .values()
             .map(|s| {
-                let queue = self.cfg.grill_preview.then(|| {
+                let queue = self.cfg.refine_preview.then(|| {
                     let waiting = self.waiting_on_queue(s.id);
                     inner
                         .queues
@@ -657,26 +657,26 @@ impl AppState {
                             ..Default::default()
                         })
                 });
-                let grill = self
+                let refine = self
                     .cfg
-                    .grill_preview
+                    .refine_preview
                     .then(|| {
                         // A start outlives nothing: a session that stopped before its
                         // agent wrote round 1 never will.
                         let starting = s
                             .state
                             .is_live()
-                            .then(|| inner.grill_starts.get(&s.id))
+                            .then(|| inner.refine_starts.get(&s.id))
                             .flatten();
-                        crate::grill::Summary::of(inner.grills.get(&s.id), starting)
+                        crate::refine::Summary::of(inner.refinements.get(&s.id), starting)
                     })
                     .flatten();
                 let preview = self
                     .cfg
-                    .grill_preview
+                    .refine_preview
                     .then(|| inner.shown.get(&s.id).cloned())
                     .flatten();
-                SessionView::of(s, now, queue, grill, preview)
+                SessionView::of(s, now, queue, refine, preview)
             })
             .collect();
         // BuildFailing → YourTurn (longest wait first) → Working → Automation →
@@ -928,10 +928,10 @@ impl AppState {
 
         Snapshot {
             tracker_server: self.cfg.tracker.as_ref().map(|t| t.mcp_server.clone()),
-            grill_preview: self.cfg.grill_preview,
+            refine_preview: self.cfg.refine_preview,
             preview_url: self
                 .cfg
-                .grill_preview
+                .refine_preview
                 .then(|| self.cfg.preview_url.clone())
                 .flatten(),
             story_prefix: self.story_link().map(|s| s.prefix.trim().to_string()),

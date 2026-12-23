@@ -1,17 +1,17 @@
-// What the Grill and Preview tabs show before their skill has run: the question as
+// What the Refine and Preview tabs show before their skill has run: the question as
 // the agent's bubble, and a bar under it to answer in.
 //
 // On the tab rather than in a dialog, because the tab is where the answer shows
-// next and the bar is where you type once it runs. Shared by `grill.js` and
+// next and the bar is where you type once it runs. Shared by `refine.js` and
 // `annotate.js`, and its own module because the first already imports the second.
 
 import { activeCheckout, callOn, checkoutOf, el, reason, toast } from './core.js';
 
 /** @typedef {import('../snapshot').SessionView} SessionView */
-/** @typedef {'grill' | 'preview'} Skill */
+/** @typedef {'refine' | 'preview'} Skill */
 
 const START = {
-  grill: { ask: 'What should the agent grill you on?', placeholder: 'empty: the work in front of it', done: 'started; the agent prepares round 1' },
+  refine: { ask: 'What do you want to refine?', placeholder: 'empty: the work in front of it', done: 'started; the agent prepares round 1' },
   preview: { ask: 'What should the agent show you?', placeholder: 'empty: the screen it is about to change', done: 'started; the agent captures a page to show' },
 };
 
@@ -22,7 +22,7 @@ const drafts = /** @type {Map<string, string>} */ (new Map());
 /** Type a skill's start into the session. Answers whether it went. */
 async function start(/** @type {SessionView} */ s, /** @type {Skill} */ skill, /** @type {string} */ topic) {
   try {
-    const r = await callOn(checkoutOf(s.id) ?? activeCheckout(), `/api/session/${s.id}/grill/start`, { skill, topic });
+    const r = await callOn(checkoutOf(s.id) ?? activeCheckout(), `/api/session/${s.id}/refine/start`, { skill, topic });
     toast(r.via === 'queue' ? 'sent to the waiting agent' : START[skill].done);
     return true;
   } catch (e) {
@@ -32,7 +32,7 @@ async function start(/** @type {SessionView} */ s, /** @type {Skill} */ skill, /
 }
 
 /** The question, as the agent's bubble. */
-export const startQuestion = (/** @type {Skill} */ skill) => el('div', 'gr-msg gr-agent', START[skill].ask);
+export const startQuestion = (/** @type {Skill} */ skill) => el('div', 'rf-msg rf-agent', START[skill].ask);
 
 /** The bar that answers it. */
 export function startBar(
@@ -41,9 +41,9 @@ export function startBar(
   /** @type {{ placeholder?: string, ok?: string, started?: () => void }} */ { placeholder = START[skill].placeholder, ok = 'Start', started } = {},
 ) {
   const draft = `${s.id} ${skill}`;
-  const foot = el('div', 'gr-bar');
-  const row = foot.appendChild(el('div', 'gr-barrow'));
-  const input = /** @type {HTMLInputElement} */ (row.appendChild(el('input', 'gr-topic')));
+  const foot = el('div', 'rf-bar');
+  const row = foot.appendChild(el('div', 'rf-barrow'));
+  const input = /** @type {HTMLInputElement} */ (row.appendChild(el('input', 'rf-topic')));
   input.value = drafts.get(draft) ?? '';
   input.placeholder = placeholder;
   input.setAttribute('aria-label', `topic for a new ${skill}`);
@@ -73,4 +73,4 @@ export function startBar(
 
 /** The topic box in a pane, when that is what the pane shows. */
 export const topicIn = (/** @type {HTMLElement} */ pane) =>
-  /** @type {HTMLInputElement | null} */ (pane.querySelector('.gr-topic'));
+  /** @type {HTMLInputElement | null} */ (pane.querySelector('.rf-topic'));

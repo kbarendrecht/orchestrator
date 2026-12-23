@@ -2,7 +2,7 @@
 //!
 //! One path per session, relative to the session's own directory, so a worktree
 //! that moves keeps pointing at its page. A file per session for the reason the
-//! queue and the grill have one: a resume rebuilds the record and would drop it.
+//! queue and the refinement have one: a resume rebuilds the record and would drop it.
 //! The page itself is never copied here — `preview.rs` serves it from the
 //! worktree, so an agent's edit is what the next load shows.
 

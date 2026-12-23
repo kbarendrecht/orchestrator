@@ -11,7 +11,7 @@
 // Messages in (from the parent): `{orch: 'mode', comment}` turns pointing on or
 // off; `{orch: 'pins', pins: [{n, selector}]}` draws the comment numbers;
 // `{orch: 'flash', rev}` flashes what one round changed; `{orch: 'where', selector}`
-// asks where an element is, for a grill's picture (`picture.js`), and `{orch:
+// asks where an element is, for a refinement's picture (`picture.js`), and `{orch:
 // 'theme', vars}` dresses a page whose body carries `data-orch-figure`, a diagram
 // drawn for a card. Messages out:
 // `ready`, `revs` (how many elements each `data-orch-rev` round marks), `target`

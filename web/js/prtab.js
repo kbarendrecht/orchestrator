@@ -1,11 +1,11 @@
 // The PRs tab: the session's linked pull requests, one row each, and the input
 // that links another.
 //
-// **A pane over the terminal, inside `#termwrap`**, for the reason the Grill pane
+// **A pane over the terminal, inside `#termwrap`**, for the reason the Refine pane
 // is one: hiding the terminal would give xterm no size, and a refit at zero
 // columns resizes the agent's pty.
 //
-// **Not behind `grill_preview`.** The header's PR chips were the only place a
+// **Not behind `refine_preview`.** The header's PR chips were the only place a
 // session's PRs showed, and this replaced them, so the tab is there for everyone.
 
 import { $, activeCheckout, checkoutOf, copyText, currentSession, el, getOn, icon, openMenu, prSeverity, prState, prsOf, safeHref, snapshotFor, toast } from './core.js';
@@ -24,7 +24,7 @@ const state = {
 };
 
 let onClose = () => {};
-/** The tabs live in grill.js, which imports this module, so they hear of an Esc here. */
+/** The tabs live in refine.js, which imports this module, so they hear of an Esc here. */
 export function closed(/** @type {() => void} */ fn) { onClose = fn; }
 
 export const isOpen = () => state.open !== null && state.open === currentSession()?.id;

@@ -7,7 +7,7 @@ description: Show the human a page they can point at and comment on, on the app'
 
 You put an HTML page on the Preview tab beside your terminal. The human clicks an
 element or selects some text and comments on it; the comments reach you through
-`orch wait`, beside any grill answers. The mechanics are in `orch preview --help`.
+`orch wait`, beside any refine answers. The mechanics are in `orch preview --help`.
 This file is the method.
 
 Arguments, if any, say what to show: `$ARGUMENTS`.
@@ -65,9 +65,9 @@ is right, then build the real thing.
 `orch preview capture` needs Chrome. Without it, write the page so it links the
 project's built stylesheet and uses its classes and design tokens — read the CSS
 first — and say that it is not a capture. Without any stylesheet to link (a CLI, a
-backend), there is no preview to make: ask in words, or grill.
+backend), there is no preview to make: ask in words, or refine.
 
 ## If the tab is off
 
-`orch preview` refuses unless the checkout has `grill_preview` turned on. Then
+`orch preview` refuses unless the checkout has `refine_preview` turned on. Then
 describe the change in the terminal instead.

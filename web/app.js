@@ -190,7 +190,7 @@ function render() {
   renderStarting();
   renderStopped();
   renderContext();
-  Grill.render();
+  Refine.render();
   Annotate.render();
   PrTab.render();
   Drawer.renderDrawer();
@@ -1064,7 +1064,7 @@ import * as Find from './js/find.js';
 import * as Editor from './js/editor.js';
 import * as FileView from './js/fileview.js';
 import * as Split from './js/split.js';
-import * as Grill from './js/grill.js';
+import * as Refine from './js/refine.js';
 import * as Annotate from './js/annotate.js';
 import * as PrTab from './js/prtab.js';
 import * as Notes from './js/notes.js';
@@ -2079,10 +2079,10 @@ function keymap(/** @type {KeyboardEvent} */ e) {
       return;
     }
   }
-  /* The Grill tab, over the terminal: its bare keys while it is up, and Esc back
+  /* The Refine tab, over the terminal: its bare keys while it is up, and Esc back
      to the agent. Below the overlays, which cover it, and above the ask box's
      fold, so the pane you are reading is what Esc answers. */
-  if (Grill.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Grill.key(e)) {
+  if (Refine.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Refine.key(e)) {
     e.preventDefault();
     return;
   }

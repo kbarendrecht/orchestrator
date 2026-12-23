@@ -1,19 +1,19 @@
-//! A grill: the agent's questions in rounds, each with a recommendation.
+//! A refinement: the agent's questions in rounds, each with a recommendation.
 //!
-//! The agent writes the board (`orch grill new | patch | finish`); the page draws it
+//! The agent writes the board (`orch refine new | patch | finish`); the page draws it
 //! and stages your answers in the session's queue ([`crate::queue`]); Send hands
 //! them to the agent's `orch wait`, and each answer settles its question here as it
 //! is delivered. So the board says what was asked and what was decided, and the
 //! queue says what is on its way — two stores, because one is the agent's and the
-//! other is yours (`docs/grill-preview.md`).
+//! other is yours (`docs/refine-preview.md`).
 //!
 //! **One board per session.** A second `new` while questions are open is refused
-//! rather than stacked: two grills at once is a UI that hides which one the agent
+//! rather than stacked: two refinements at once is a UI that hides which one the agent
 //! is waiting on, the same reason the ask box holds one question.
 //!
 //! **A file per session**, for the reason the queue has one: a resume rebuilds the
 //! session record and drops what it does not carry, and a resumed agent needs its
-//! grill back.
+//! refinement back.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -23,10 +23,10 @@ use std::path::{Path, PathBuf};
 use crate::model::SessionId;
 
 /// The queue source an answer travels under. It settles its question on delivery.
-pub const ANSWER: &str = "grill";
+pub const ANSWER: &str = "refine";
 /// The queue source of a note sent without an answer: a question back to the
 /// agent, which leaves the question open for its reply.
-pub const NOTE: &str = "grill-note";
+pub const NOTE: &str = "refine-note";
 
 /// Bounds on what an agent may write, so a runaway cannot make the board a page
 /// nobody can read or a file the snapshot has to summarise every hook.
@@ -44,7 +44,7 @@ const MAX_NAME: usize = 40;
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
-    ts(export, export_to = "snapshot.d.ts", rename = "GrillChoice")
+    ts(export, export_to = "snapshot.d.ts", rename = "RefineChoice")
 )]
 pub struct Choice {
     pub label: String,
@@ -52,7 +52,7 @@ pub struct Choice {
     #[serde(default)]
     pub detail: String,
     /// A page in the session's worktree that shows this answer, for a question
-    /// about how something looks. The Grill tab draws it on the question's card
+    /// about how something looks. The Refine tab draws it on the question's card
     /// while the answer is marked.
     #[serde(default)]
     pub show: Option<String>,
@@ -68,7 +68,7 @@ pub struct Choice {
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
-    ts(export, export_to = "snapshot.d.ts", rename = "GrillChart")
+    ts(export, export_to = "snapshot.d.ts", rename = "RefineChart")
 )]
 pub struct Chart {
     /// Where the numbers come from: the command, the file, the run. Required, so a
@@ -91,7 +91,7 @@ pub struct Chart {
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
-    ts(export, export_to = "snapshot.d.ts", rename = "GrillBar")
+    ts(export, export_to = "snapshot.d.ts", rename = "RefineBar")
 )]
 pub struct Bar {
     pub label: String,
@@ -103,7 +103,7 @@ pub struct Bar {
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
-    ts(export, export_to = "snapshot.d.ts", rename = "GrillLine")
+    ts(export, export_to = "snapshot.d.ts", rename = "RefineLine")
 )]
 pub struct Line {
     pub label: String,
@@ -115,7 +115,7 @@ pub struct Line {
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
-    ts(export, export_to = "snapshot.d.ts", rename = "GrillQuestion")
+    ts(export, export_to = "snapshot.d.ts", rename = "RefineQuestion")
 )]
 pub struct Question {
     /// The agent's own id, `q1`. The answer comes back under it.
@@ -158,12 +158,12 @@ pub struct Question {
     pub replies: Vec<String>,
 }
 
-/// How a grill ended.
+/// How a refinement ended.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
-    ts(export, export_to = "snapshot.d.ts", rename = "GrillFinished")
+    ts(export, export_to = "snapshot.d.ts", rename = "RefineFinished")
 )]
 pub struct Finished {
     /// Where the agent wrote the plan, for the closing card to name. Never opened:
@@ -174,12 +174,12 @@ pub struct Finished {
     pub at_ms: u64,
 }
 
-/// A session's grill.
+/// A session's refinement.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
-    ts(export, export_to = "snapshot.d.ts", rename = "GrillBoard")
+    ts(export, export_to = "snapshot.d.ts", rename = "RefineBoard")
 )]
 pub struct Board {
     pub title: String,
@@ -196,7 +196,7 @@ pub struct Board {
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
-    ts(export, export_to = "snapshot.d.ts", rename = "GrillSummary")
+    ts(export, export_to = "snapshot.d.ts", rename = "RefineSummary")
 )]
 pub struct Summary {
     pub title: String,
@@ -207,7 +207,7 @@ pub struct Summary {
     /// summary changes, and a reply changes nothing else in it.
     pub replies: usize,
     pub finished: bool,
-    /// The topic of a grill the page started whose round 1 the agent has not
+    /// The topic of a refinement the page started whose round 1 the agent has not
     /// written yet. The rest describes the board before it: a finished one, or none
     /// (`round` 0).
     pub starting: Option<String>,
@@ -234,17 +234,17 @@ impl Summary {
     }
 }
 
-/// What the agent hands `orch grill new`.
+/// What the agent hands `orch refine new`.
 #[derive(Debug, Deserialize)]
 pub struct NewBody {
     pub title: String,
     pub questions: Vec<Question>,
-    /// Throw away an open grill rather than refuse.
+    /// Throw away an open refinement rather than refuse.
     #[serde(default)]
     pub replace: bool,
 }
 
-/// What the agent hands `orch grill patch`: a new round, replies to notes, or both.
+/// What the agent hands `orch refine patch`: a new round, replies to notes, or both.
 #[derive(Debug, Deserialize)]
 pub struct PatchBody {
     #[serde(default)]
@@ -277,7 +277,7 @@ fn check_questions(existing: &[Question], new: &[Question]) -> Result<(), String
     }
     if existing.len() + new.len() > MAX_QUESTIONS {
         return Err(format!(
-            "a grill holds at most {MAX_QUESTIONS} questions; finish this one and start another"
+            "a refinement holds at most {MAX_QUESTIONS} questions; finish this one and start another"
         ));
     }
     let mut ids: HashSet<&str> = existing.iter().map(|q| q.id.as_str()).collect();
@@ -442,7 +442,7 @@ fn check_chart(c: &Chart) -> Result<(), String> {
     Ok(())
 }
 
-/// Check every page the questions show, and write each as the path the Grill tab
+/// Check every page the questions show, and write each as the path the Refine tab
 /// asks for: relative to the session's directory, on the terms of `orch preview
 /// open` ([`crate::shown::check`]). A stat per page, so off the worker.
 pub fn check_pages(cwd: &Path, questions: &mut [Question]) -> Result<(), String> {
@@ -466,14 +466,14 @@ impl Board {
         if let Some(b) = existing {
             if b.finished.is_none() && b.summary().open > 0 && !body.replace {
                 return Err(format!(
-                    "a grill is already open here ({:?}, {} open); finish it, or pass --replace to drop it",
+                    "a refinement is already open here ({:?}, {} open); finish it, or pass --replace to drop it",
                     b.title,
                     b.summary().open
                 ));
             }
         }
         if body.title.trim().is_empty() {
-            return Err("a grill needs a title".into());
+            return Err("a refinement needs a title".into());
         }
         short_text("the title", &body.title)?;
         check_questions(&[], &body.questions)?;
@@ -489,11 +489,13 @@ impl Board {
         })
     }
 
-    /// Add a round, reply to notes, or both. Refused on a finished grill, and whole:
+    /// Add a round, reply to notes, or both. Refused on a finished refinement, and whole:
     /// a bad reply refuses the round that came with it.
     pub fn patch(&mut self, body: PatchBody) -> Result<(), String> {
         if self.finished.is_some() {
-            return Err("this grill is finished; start a new one with `orch grill new`".into());
+            return Err(
+                "this refinement is finished; start a new one with `orch refine new`".into(),
+            );
         }
         if body.questions.is_empty() && body.replies.is_empty() {
             return Err("a patch with no questions and no replies".into());
@@ -503,7 +505,10 @@ impl Board {
         }
         for r in &body.replies {
             if !self.questions.iter().any(|q| q.id == r.id) {
-                return Err(format!("a reply to {}, which this grill never asked", r.id));
+                return Err(format!(
+                    "a reply to {}, which this refinement never asked",
+                    r.id
+                ));
             }
             if r.text.trim().is_empty() {
                 return Err(format!("an empty reply to {}", r.id));
@@ -527,7 +532,7 @@ impl Board {
 
     pub fn finish(&mut self, plan: Option<String>, at_ms: u64) -> Result<(), String> {
         if self.finished.is_some() {
-            return Err("this grill is already finished".into());
+            return Err("this refinement is already finished".into());
         }
         self.finished = Some(Finished { plan, at_ms });
         Ok(())
@@ -560,7 +565,7 @@ impl Board {
 }
 
 fn dir() -> Result<PathBuf> {
-    Ok(crate::config::Config::config_dir()?.join("grill"))
+    Ok(crate::config::Config::config_dir()?.join("refine"))
 }
 
 fn path_in(dir: &Path, id: SessionId) -> PathBuf {
@@ -579,10 +584,24 @@ pub fn save(id: SessionId, board: &Board) -> Result<()> {
 /// [`crate::queue::load_all`] gives; [`prune`] is the sweep.
 pub fn load_all(known: &HashSet<SessionId>) -> HashMap<SessionId, Board> {
     match dir() {
-        Ok(d) => load_from(&d, known),
+        Ok(d) => {
+            adopt_old(&d);
+            load_from(&d, known)
+        }
         Err(e) => {
-            tracing::warn!("no config dir for the grills: {e:#}");
+            tracing::warn!("no config dir for the refinements: {e:#}");
             HashMap::new()
+        }
+    }
+}
+
+/// Boards were kept in `grill/` when the feature had that name. Moved once, and only
+/// while there is no directory of the new name to overwrite.
+fn adopt_old(dir: &Path) {
+    let old = dir.with_file_name("grill");
+    if old.is_dir() && !dir.exists() {
+        if let Err(e) = std::fs::rename(&old, dir) {
+            tracing::warn!("could not move {} to {}: {e}", old.display(), dir.display());
         }
     }
 }
@@ -590,7 +609,7 @@ pub fn load_all(known: &HashSet<SessionId>) -> HashMap<SessionId, Board> {
 /// Delete the board files of sessions that are gone. See [`crate::queue::prune`].
 pub fn prune(known: &HashSet<SessionId>) {
     if let Ok(d) = dir() {
-        crate::queue::prune_in(&d, known, "grill");
+        crate::queue::prune_in(&d, known, "refine");
     }
 }
 
@@ -675,7 +694,7 @@ mod tests {
         bare.focus = Some("#save".into());
         assert!(check_questions(&[], &[bare]).is_err(), "a focus on no page");
 
-        let dir = crate::testutil::scratch_repo("grill-pages");
+        let dir = crate::testutil::scratch_repo("refine-pages");
         let e = check_pages(&dir, std::slice::from_mut(&mut q)).unwrap_err();
         assert!(e.contains("q1") && e.contains("a.html"), "{e}");
         std::fs::write(dir.join("a.html"), "a").unwrap();
@@ -857,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn an_open_grill_is_not_replaced_by_accident() {
+    fn an_open_refine_is_not_replaced_by_accident() {
         let b = Board::start(None, new_body(&["q1"])).unwrap();
         let e = Board::start(Some(&b), new_body(&["a1"])).unwrap_err();
         assert!(e.contains("--replace"), "{e}");
@@ -869,7 +888,7 @@ mod tests {
         done.finish(Some(".plan/x.md".into()), 1).unwrap();
         assert!(
             Board::start(Some(&done), new_body(&["a1"])).is_ok(),
-            "a finished grill blocked a new one"
+            "a finished refinement blocked a new one"
         );
         assert!(done
             .patch(PatchBody {
@@ -881,8 +900,27 @@ mod tests {
     }
 
     #[test]
+    fn boards_from_before_the_rename_move_along_once() {
+        let root = std::env::temp_dir().join(format!("orchd-refine-old-{}", uuid::Uuid::new_v4()));
+        let (old, new) = (root.join("grill"), root.join("refine"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("a.json"), "old").unwrap();
+        adopt_old(&new);
+        assert_eq!(std::fs::read_to_string(new.join("a.json")).unwrap(), "old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("a.json"), "older build").unwrap();
+        adopt_old(&new);
+        assert_eq!(
+            std::fs::read_to_string(new.join("a.json")).unwrap(),
+            "old",
+            "a second move overwrote what is there"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_board_file_survives_and_a_gone_session_loses_its_own() {
-        let dir = std::env::temp_dir().join(format!("orchd-grill-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("orchd-refine-{}", uuid::Uuid::new_v4()));
         let (kept, gone) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
         let b = Board::start(None, new_body(&["q1"])).unwrap();
         for id in [kept, gone] {
@@ -891,7 +929,7 @@ mod tests {
         }
         let loaded = load_from(&dir, &HashSet::from([kept]));
         assert_eq!(loaded.get(&kept), Some(&b));
-        crate::queue::prune_in(&dir, &HashSet::from([kept]), "grill");
+        crate::queue::prune_in(&dir, &HashSet::from([kept]), "refine");
         assert!(!path_in(&dir, gone).exists());
         assert!(path_in(&dir, kept).exists());
         let _ = std::fs::remove_dir_all(&dir);

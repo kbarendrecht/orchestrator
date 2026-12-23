@@ -1,16 +1,16 @@
 ---
-name: grill
-description: Stress-test a plan or a design with the human, on the app's Grill tab — questions in rounds, each with your recommendation and its evidence, answered as a batch. Use when the human says "grill me", "grill this", "poke holes in this", or when a piece of work reaches decisions that are theirs to make.
+name: refine
+description: Stress-test a plan or a design with the human, on the app's Refine tab — questions in rounds, each with your recommendation and its evidence, answered as a batch. Use when the human says "refine this", "grill me", "poke holes in this", or when a piece of work reaches decisions that are theirs to make.
 ---
 
-# Grill the human on a plan
+# Refine a plan with the human
 
-You put questions on the Grill tab beside your terminal. The human answers them
+You put questions on the Refine tab beside your terminal. The human answers them
 there, all of a round at once, and presses Send; you read the answers with
 `orch wait`. The mechanics — the commands and the JSON — are in
-`orch grill --help`. Read it once before the first round. This file is the method.
+`orch refine --help`. Read it once before the first round. This file is the method.
 
-Arguments, if any, are the topic: `$ARGUMENTS`. With none, grill on the work in
+Arguments, if any, are the topic: `$ARGUMENTS`. With none, refine the work in
 front of you.
 
 ## 1. Explore before you ask
@@ -40,7 +40,7 @@ as its evidence.
 - **Small rounds.** Three to six questions. Ask first what the later questions
   depend on; a round 2 built on round 1's answers beats one long list.
 
-`orch grill new --title "<topic>" --file <questions.json>`, then `orch wait`.
+`orch refine new --title "<topic>" --file <questions.json>`, then `orch wait`.
 
 ## 3. Pick the visual
 
@@ -52,7 +52,7 @@ as its evidence.
 | an amount: time, size, how often | `chart`, only from numbers you measured |
 
 Code the question merely refers to goes in `evidence`, and that can sit beside any
-of these. The JSON and the diagram's classes are in `orch grill --help`.
+of these. The JSON and the diagram's classes are in `orch refine --help`.
 
 **A chart** needs a source: the command you ran or the file you counted. No
 measurement, no chart; say it is a guess, in words. Bars compare a few things, a
@@ -87,10 +87,10 @@ No dev server or no Chrome: ask in words.
 
 `orch wait` blocks until they press Send, then prints each item:
 
-- `grill · <id>` is an answer. The question is settled on the tab. It is one of
+- `refine · <id>` is an answer. The question is settled on the tab. It is one of
   your options or their own words; their own words mean none of the options fit,
   so rethink from them rather than pick the nearest one.
-- `grill-note · <id>` is a note with no answer: they are asking you something.
+- `refine-note · <id>` is a note with no answer: they are asking you something.
   Reply in the next patch's `replies`, and the question stays open for them.
   The answer goes first, in one sentence, then only what they need to decide.
   The tab draws markdown: a blank line between points, a list for reasons or
@@ -99,18 +99,18 @@ No dev server or no Chrome: ask in words.
 When it prints `not yet`, run `orch wait` again, with nothing in between.
 
 Answers can change the plan. Say in a line what changed, then write the next round
-from where the answers leave you: `orch grill patch --file <round.json>`, then
+from where the answers leave you: `orch refine patch --file <round.json>`, then
 `orch wait` again. Do not ask again what was answered.
 
 ## 5. Finish
 
 Stop when nothing open blocks the work. Write the outcome where the repo keeps its
 plans — one Markdown file, for you and for the next session to read, with every
-decision and the reason it was made — then `orch grill finish --plan <that path>`.
+decision and the reason it was made — then `orch refine finish --plan <that path>`.
 Tell the human in a line what was decided and what happens next.
 
 ## If the tab is off
 
-`orch grill` refuses unless the checkout has `grill_preview` turned on. Then grill
+`orch refine` refuses unless the checkout has `refine_preview` turned on. Then refine
 in the terminal instead: one question at a time, each with your recommendation, and
 wait for the answer before the next.

@@ -1,4 +1,4 @@
-// The picture on a grill's question: the page behind each answer, in one spot,
+// The picture on a refinement's question: the page behind each answer, in one spot,
 // showing the answer that is marked.
 //
 // **Every answer's page is loaded at once and only one is shown**, so moving
@@ -8,7 +8,7 @@
 // the keyboard out of the pane.
 //
 // **The element must never leave the document while its question is asked.** An
-// iframe that is moved reloads, so `grill.js` repaints *around* it (`keepIn`).
+// iframe that is moved reloads, so `refine.js` repaints *around* it (`keepIn`).
 //
 // A page is laid out as wide as a screen and scaled to the card. With `focus`, a
 // selector, the card zooms in on that element instead: a whole screen in a card is
@@ -20,7 +20,7 @@
 
 import { activeCheckout, callOn, checkoutOf, el, reason } from './core.js';
 
-/** @typedef {import('../snapshot').GrillQuestion} GrillQuestion */
+/** @typedef {import('../snapshot').RefineQuestion} RefineQuestion */
 /** @typedef {import('../snapshot').SessionView} SessionView */
 /** @typedef {{ x: number, y: number, w: number, h: number }} Rect */
 
@@ -35,23 +35,23 @@ const TALLEST = 0.45;
 const MARGIN = 32;
 const MOST_ZOOM = 1.6;
 
-/** @type {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: GrillQuestion } | null} */
+/** @type {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: RefineQuestion } | null} */
 let now = null;
 
 /** The page an answer shows: its own, else the question's. */
-const pageOf = (/** @type {GrillQuestion} */ q, /** @type {number} */ i) => q.options[i]?.show ?? q.show;
+const pageOf = (/** @type {RefineQuestion} */ q, /** @type {number} */ i) => q.options[i]?.show ?? q.show;
 
 /** The picture for a question, or null when it has none. The same element for as
  *  long as the question is the one asked. */
-export function pictureFor(/** @type {SessionView} */ s, /** @type {GrillQuestion} */ q) {
+export function pictureFor(/** @type {SessionView} */ s, /** @type {RefineQuestion} */ q) {
   const paths = [...new Set(q.options.map((_, i) => pageOf(q, i)).filter((p) => p != null))];
   if (!paths.length) return null;
   const key = JSON.stringify([s.id, q.id, q.round, paths, q.focus]);
   if (now?.key === key && now.box.isConnected) return now.box;
-  const box = el('div', 'gr-pic');
+  const box = el('div', 'rf-pic');
   now = { key, box, pages: new Map(), focus: q.focus ?? null, shown: null, q };
   for (const path of paths) {
-    const frame = /** @type {HTMLIFrameElement} */ (el('iframe', 'gr-page'));
+    const frame = /** @type {HTMLIFrameElement} */ (el('iframe', 'rf-page'));
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.tabIndex = -1;
@@ -72,7 +72,7 @@ async function load(/** @type {SessionView} */ s, /** @type {string} */ path, /*
     frame.src = `${at.base}/preview/${token}/${path.split('/').map(encodeURIComponent).join('/')}`;
   } catch (e) {
     // In the card rather than a toast: the question is still there to answer.
-    box.appendChild(el('div', 'gr-picerr', `no picture: ${reason(e)}`));
+    box.appendChild(el('div', 'rf-picerr', `no picture: ${reason(e)}`));
   }
 }
 
@@ -89,7 +89,7 @@ function fit() {
   const page = now.shown === null ? undefined : now.pages.get(now.shown);
   for (const p of now.pages.values()) p.frame.classList.toggle('on', p === page);
   const width = now.box.clientWidth;
-  const pane = now.box.closest('.grillpane');
+  const pane = now.box.closest('.refinepane');
   if (!page || !width || !pane) return;
   const { screen } = page;
   const { y, h } = page.view;

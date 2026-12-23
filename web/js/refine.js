@@ -1,7 +1,7 @@
-// The Grill tab: the agent's questions in rounds, answered as a batch.
+// The Refine tab: the agent's questions in rounds, answered as a batch.
 //
 // **The agent writes the board; you answer through the session's queue.** The
-// board (`crate::grill`) says what was asked and what was decided; the queue
+// board (`crate::refine`) says what was asked and what was decided; the queue
 // (`crate::queue`) says what you staged and what is on its way. Picking an option
 // stages a queue item, Send hands everything staged to the agent's `orch wait`,
 // and the daemon settles each question as its answer is delivered. Nothing here
@@ -10,8 +10,8 @@
 // **A thread, read from the bottom.** The agent's questions on the left, your
 // answers on the right, and the answers to pick in a bar under it, where the
 // agent pane has its prompt: you read and type at the bottom of the pane already.
-// Before the first grill the thread is one question, what to grill you on, and the
-// bar takes the answer. A finished grill stays readable, and the bar then starts
+// Before the first refinement the thread is one question, what to refine, and the
+// bar takes the answer. A finished refinement stays readable, and the bar then starts
 // the next one.
 //
 // **A pane over the terminal, inside `#termwrap`.** Hiding the terminal instead
@@ -25,34 +25,34 @@
 // words: it settles the question, where a note leaves it open. Send is the app's `MOD Enter` form binding, through `data-form` and
 // `data-submit`, so it is no new chord.
 //
-// Behind `grill_preview` (`docs/grill-preview.md`): with it off the snapshot says
+// Behind `refine_preview` (`docs/refine-preview.md`): with it off the snapshot says
 // so and none of this draws.
 
 import * as Annotate from './annotate.js';
 import * as PrTab from './prtab.js';
 import { chartEl } from './chart.js';
-import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, grillWaiting, reason, snap, toast } from './core.js';
+import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, snap, toast } from './core.js';
 import { detailEl, langFor, lineTokens, paintRanges } from './source.js';
 import { parse } from './markdown.js';
 import { paintMarkdown } from './viewer.js';
 import { keepIn, pictureFor, showAnswer } from './picture.js';
 import { startBar, startQuestion, topicIn } from './startbox.js';
 
-/** @typedef {import('../snapshot').GrillBoard} GrillBoard */
-/** @typedef {import('../snapshot').GrillQuestion} GrillQuestion */
+/** @typedef {import('../snapshot').RefineBoard} RefineBoard */
+/** @typedef {import('../snapshot').RefineQuestion} RefineQuestion */
 /** @typedef {import('../snapshot').QueueItem} QueueItem */
 /** @typedef {import('../snapshot').QueueCounts} QueueCounts */
 /** @typedef {import('../snapshot').SessionView} SessionView */
-/** @typedef {'agent' | 'grill' | 'preview' | 'prs'} Tab */
+/** @typedef {'agent' | 'refine' | 'preview' | 'prs'} Tab */
 
-/** The queue sources the daemon reads (`grill::ANSWER`, `grill::NOTE`). */
-const ANSWER = 'grill';
-const NOTE = 'grill-note';
+/** The queue sources the daemon reads (`refine::ANSWER`, `refine::NOTE`). */
+const ANSWER = 'refine';
+const NOTE = 'refine-note';
 
 const state = {
-  /** The session whose Grill pane is up, or null for the terminal. */
+  /** The session whose Refine pane is up, or null for the terminal. */
   open: /** @type {string | null} */ (null),
-  board: /** @type {GrillBoard | null} */ (null),
+  board: /** @type {RefineBoard | null} */ (null),
   items: /** @type {QueueItem[]} */ ([]),
   counts: /** @type {QueueCounts | null} */ (null),
   /** The question in the bar, or null when none is left to answer. */
@@ -83,12 +83,12 @@ const endpoint = (/** @type {string} */ id) => checkoutOf(id) ?? activeCheckout(
 /** Whether the pane is up for the session on screen. */
 export const isOpen = () => state.open !== null && state.open === currentSession()?.id;
 
-/** A grill started from the page whose round 1 is not there yet. Its topic is empty
+/** A refinement started from the page whose round 1 is not there yet. Its topic is empty
  *  when you typed none, so this asks for null and not for a truthy string. */
-const isStarting = (/** @type {SessionView} */ s) => s.grill?.starting != null;
+const isStarting = (/** @type {SessionView} */ s) => s.refine?.starting != null;
 
 /** Whether this checkout has the feature turned on at all. */
-const enabled = () => snap.grill_preview === true;
+const enabled = () => snap.refine_preview === true;
 
 /** The staged or sent answer for a question, and its note. */
 function itemsFor(/** @type {string} */ qid) {
@@ -113,7 +113,7 @@ function nextUnanswered(/** @type {string | null} */ after = null) {
 
 /** Put a question in the bar, marking the answer staged for it, else the
  *  recommendation. */
-function select(/** @type {GrillQuestion | null} */ q) {
+function select(/** @type {RefineQuestion | null} */ q) {
   state.sel = q?.id ?? null;
   if (!q) return;
   const staged = itemsFor(q.id).answer?.text;
@@ -136,7 +136,7 @@ const current = () => openQuestions().find((q) => q.id === state.sel) ?? null;
 
 async function fetchBoard(/** @type {string} */ id) {
   try {
-    const r = await getOn(endpoint(id), `/api/session/${id}/grill`);
+    const r = await getOn(endpoint(id), `/api/session/${id}/refine`);
     // With a change on its way this answer is already old, and the last change reads
     // the board again.
     if (state.open !== id || state.pending) return;
@@ -148,7 +148,7 @@ async function fetchBoard(/** @type {string} */ id) {
     if (!current()) select(nextUnanswered());
     paint();
   } catch (e) {
-    toast(`grill: ${reason(e)}`, true);
+    toast(`refine: ${reason(e)}`, true);
   }
 }
 
@@ -168,7 +168,7 @@ function inLine(/** @type {(id: string) => Promise<unknown>} */ work) {
     try {
       await work(id);
     } catch (e) {
-      toast(`grill: ${reason(e)}`, true);
+      toast(`refine: ${reason(e)}`, true);
     } finally {
       state.pending--;
     }
@@ -204,7 +204,7 @@ function stage(/** @type {string} */ source, /** @type {string} */ ref, /** @typ
 }
 
 /** Stage an option as the answer, replacing an earlier pick, then move on. */
-function pick(/** @type {GrillQuestion} */ q, /** @type {number} */ i) {
+function pick(/** @type {RefineQuestion} */ q, /** @type {number} */ i) {
   const choice = q.options[i];
   if (!choice) return;
   stage(ANSWER, q.id, choice.label);
@@ -214,12 +214,12 @@ function pick(/** @type {GrillQuestion} */ q, /** @type {number} */ i) {
 
 /** Stage your own words as the answer. Emptied, they go, and an option you picked
  *  instead stays. */
-function saveOwn(/** @type {GrillQuestion} */ q, /** @type {string} */ words) {
+function saveOwn(/** @type {RefineQuestion} */ q, /** @type {string} */ words) {
   const before = itemsFor(q.id).answer?.text;
   if (words.trim() || !q.options.some((o) => o.label === before)) stage(ANSWER, q.id, words.trim());
 }
 
-const saveNote = (/** @type {GrillQuestion} */ q, /** @type {string} */ text) => stage(NOTE, q.id, text.trim());
+const saveNote = (/** @type {RefineQuestion} */ q, /** @type {string} */ text) => stage(NOTE, q.id, text.trim());
 
 /** Stage the recommendation for every open question that has none staged. */
 function useRecommended() {
@@ -238,9 +238,9 @@ async function send() {
   // `MOD Enter` from inside them would otherwise send without them.
   const writing = document.activeElement;
   const q = current();
-  if (q && writing instanceof HTMLTextAreaElement && $('grillpane').contains(writing)) {
+  if (q && writing instanceof HTMLTextAreaElement && $('refinepane').contains(writing)) {
     writing.blur();
-    if (writing.classList.contains('gr-own')) saveOwn(q, writing.value);
+    if (writing.classList.contains('rf-own')) saveOwn(q, writing.value);
     else saveNote(q, writing.value);
   }
   if (!staged().length) return;
@@ -268,7 +268,7 @@ function choose(/** @type {SessionView} */ s, /** @type {Tab} */ tab) {
     return;
   }
   PrTab.close();
-  if (tab === 'grill') {
+  if (tab === 'refine') {
     Annotate.close();
     open(s.id);
   } else {
@@ -281,7 +281,7 @@ function choose(/** @type {SessionView} */ s, /** @type {Tab} */ tab) {
 /** Back on a session, the tab it was left on. */
 function restore(/** @type {SessionView} */ s) {
   const tab = left.get(s.id);
-  if (tab === 'grill' && enabled()) open(s.id);
+  if (tab === 'refine' && enabled()) open(s.id);
   else if (tab === 'preview' && enabled()) Annotate.open(s.id);
   else if (tab === 'prs') PrTab.open(s.id);
 }
@@ -301,7 +301,7 @@ export function open(/** @type {string} */ id) {
   renderTabs();
   void fetchBoard(id);
   // Off the terminal, so a bare key reaches the pane and not the pty under it.
-  const pane = $('grillpane');
+  const pane = $('refinepane');
   (topicIn(pane) ?? pane).focus({ preventScroll: true });
 }
 
@@ -312,8 +312,8 @@ export function close() {
   renderTabs();
 }
 
-/** The tabs in the context bar. Agent and PRs for every session; Grill and Preview
- *  only while the checkout has `grill_preview` on. */
+/** The tabs in the context bar. Agent and PRs for every session; Refine and Preview
+ *  only while the checkout has `refine_preview` on. */
 export function renderTabs() {
   const strip = $('ctxtabs');
   const s = currentSession();
@@ -321,20 +321,20 @@ export function renderTabs() {
   strip.hidden = !show;
   if (!show || !s) return;
   /** @type {Tab} */
-  const on = PrTab.isOpen() ? 'prs' : isOpen() ? 'grill' : Annotate.isOpen() ? 'preview' : 'agent';
+  const on = PrTab.isOpen() ? 'prs' : isOpen() ? 'refine' : Annotate.isOpen() ? 'preview' : 'agent';
   left.set(s.id, on);
-  const open = s.grill && !s.grill.finished ? s.grill.open : 0;
+  const open = s.refine && !s.refine.finished ? s.refine.open : 0;
   const starting = isStarting(s);
   const prs = PrTab.count(s);
-  const sig = JSON.stringify([s.id, on, enabled(), !!s.grill, open, starting, grillWaiting(s), !!s.preview, prs]);
+  const sig = JSON.stringify([s.id, on, enabled(), !!s.refine, open, starting, refineWaiting(s), !!s.preview, prs]);
   if (strip.dataset.sig === sig) return;
   strip.dataset.sig = sig;
   strip.replaceChildren();
-  const label = { agent: 'Agent', grill: 'Grill', preview: 'Preview', prs: 'PRs' };
+  const label = { agent: 'Agent', refine: 'Refine', preview: 'Preview', prs: 'PRs' };
   /** @type {Tab[]} */
-  const tabs = enabled() ? ['agent', 'grill', 'preview', 'prs'] : ['agent', 'prs'];
+  const tabs = enabled() ? ['agent', 'refine', 'preview', 'prs'] : ['agent', 'prs'];
   for (const tab of tabs) {
-    const started = tab === 'agent' || tab === 'prs' || (tab === 'grill' ? !!s.grill : !!s.preview);
+    const started = tab === 'agent' || tab === 'prs' || (tab === 'refine' ? !!s.refine : !!s.preview);
     const b = el('button', started ? 'ctxtab' : 'ctxtab off', label[tab]);
     b.type = 'button';
     b.setAttribute('role', 'tab');
@@ -342,12 +342,12 @@ export function renderTabs() {
     b.title = !started ? `Start a ${tab} in this session`
       : tab === 'agent' ? 'The agent\'s terminal'
       : tab === 'prs' ? 'The pull requests linked to this session · Esc goes back'
-      : tab === 'grill' && starting ? 'The agent prepares round 1 · Esc goes back'
+      : tab === 'refine' && starting ? 'The agent prepares round 1 · Esc goes back'
       : `The ${tab} · Esc goes back`;
-    if (tab === 'grill' && starting) {
+    if (tab === 'refine' && starting) {
       const spin = b.appendChild(el('span', 'rvspin'));
       spin.setAttribute('aria-label', 'starting');
-    } else if (tab === 'grill' && open) b.appendChild(el('span', grillWaiting(s) ? 'ctxn attn' : 'ctxn', String(open)));
+    } else if (tab === 'refine' && open) b.appendChild(el('span', refineWaiting(s) ? 'ctxn attn' : 'ctxn', String(open)));
     if (tab === 'prs' && prs) b.appendChild(el('span', 'ctxn', String(prs)));
     b.onclick = () => { choose(s, tab); };
     strip.appendChild(b);
@@ -367,7 +367,7 @@ export function render() {
   }
   renderTabs();
   if (isOpen() && s) {
-    const sig = JSON.stringify([s.grill, s.queue]);
+    const sig = JSON.stringify([s.refine, s.queue]);
     if (sig !== state.fetched) {
       state.fetched = sig;
       void fetchBoard(s.id);
@@ -380,26 +380,26 @@ export function render() {
 
 /** The agent's bubble, on the left. */
 function bubble(/** @type {string} */ cls = '') {
-  return el('div', cls ? `gr-msg gr-agent ${cls}` : 'gr-msg gr-agent');
+  return el('div', cls ? `rf-msg rf-agent ${cls}` : 'rf-msg rf-agent');
 }
 
 /** Yours, with whether it went, and a click back into the bar while it has not. */
 function mine(/** @type {string} */ text, /** @type {boolean} */ sent, /** @type {(() => void) | null} */ edit) {
-  const wrap = el('div', 'gr-mine-wrap');
-  const b = wrap.appendChild(el(edit ? 'button' : 'div', `gr-msg gr-mine${sent ? '' : ' staged'}`, text));
+  const wrap = el('div', 'rf-mine-wrap');
+  const b = wrap.appendChild(el(edit ? 'button' : 'div', `rf-msg rf-mine${sent ? '' : ' staged'}`, text));
   if (edit) {
     /** @type {HTMLButtonElement} */ (b).type = 'button';
     b.title = 'Not sent yet · click to change';
     b.onclick = edit;
   }
-  wrap.appendChild(el('span', 'gr-stat', sent ? 'sent' : 'not sent yet'));
+  wrap.appendChild(el('span', 'rf-stat', sent ? 'sent' : 'not sent yet'));
   return wrap;
 }
 
 /** The agent at work: three dots and what it is doing. */
 function typing(/** @type {string} */ what) {
-  const b = bubble('gr-typing');
-  const dots = b.appendChild(el('span', 'gr-dots'));
+  const b = bubble('rf-typing');
+  const dots = b.appendChild(el('span', 'rf-dots'));
   for (let i = 0; i < 3; i++) dots.appendChild(el('span'));
   b.appendChild(el('span', '', what));
   return b;
@@ -421,19 +421,19 @@ function fenceInfo(/** @type {string} */ info) {
  *  when the fence named where it starts. */
 function codeBlock(/** @type {string} */ info, /** @type {string} */ code) {
   const { path, named, lang, at } = fenceInfo(info);
-  const box = el('div', at ? 'gr-code numbered' : 'gr-code');
+  const box = el('div', at ? 'rf-code numbered' : 'rf-code');
   if (path || named) {
-    const head = box.appendChild(el('div', 'gr-codehead'));
-    head.appendChild(el('span', 'gr-codepath', path));
-    head.appendChild(el('span', 'gr-codelang', named));
+    const head = box.appendChild(el('div', 'rf-codehead'));
+    head.appendChild(el('span', 'rf-codepath', path));
+    head.appendChild(el('span', 'rf-codelang', named));
   }
-  const body = box.appendChild(el('div', 'gr-codebody'));
+  const body = box.appendChild(el('div', 'rf-codebody'));
   const text = code.replace(/\n$/, '');
   const toks = lineTokens(text, lang);
   text.split('\n').forEach((line, i) => {
-    const row = body.appendChild(el('div', 'gr-ln'));
-    if (at) row.appendChild(el('span', 'gr-no', String(at + i)));
-    row.appendChild(paintRanges(el('span', 'gr-src'), line, toks[i] ?? []));
+    const row = body.appendChild(el('div', 'rf-ln'));
+    if (at) row.appendChild(el('span', 'rf-no', String(at + i)));
+    row.appendChild(paintRanges(el('span', 'rf-src'), line, toks[i] ?? []));
   });
   return box;
 }
@@ -441,7 +441,7 @@ function codeBlock(/** @type {string} */ info, /** @type {string} */ code) {
 /** What the agent wrote, as markdown: its paragraphs and lists are what make a long
  *  answer readable. Fenced code is drawn as the rest of the tab draws it. */
 function prose(/** @type {string} */ text) {
-  const box = el('div', 'gr-prose');
+  const box = el('div', 'rf-prose');
   let at = 0;
   const words = (/** @type {string} */ md) => { if (md.trim()) box.appendChild(paintMarkdown(parse(md.trim()))); };
   for (const m of text.matchAll(/```([^\n]*)\n([\s\S]*?)```/g)) {
@@ -464,9 +464,9 @@ function evidence(/** @type {string} */ text) {
 
 /** The code of every answer in one spot, the marked one's shown. All of them take
  *  the room of the tallest, so moving between answers does not move the card. */
-function answerCode(/** @type {GrillQuestion} */ q) {
+function answerCode(/** @type {RefineQuestion} */ q) {
   if (!q.code && !q.options.some((o) => o.code)) return null;
-  const box = el('div', 'gr-codes');
+  const box = el('div', 'rf-codes');
   q.options.forEach((o, i) => {
     const one = box.appendChild(evidence(o.code ?? q.code ?? ''));
     one.dataset.answer = String(i);
@@ -480,30 +480,30 @@ function showFor(/** @type {number} */ i) {
   if (!q) return;
   if (i < q.options.length) state.look = i;
   showAnswer(state.look);
-  for (const one of $('grillpane').querySelectorAll('[data-answer]')) {
-    one.classList.toggle('on', /** @type {HTMLElement} */ (one).dataset.answer === String(one.closest('.gr-codes') ? state.look : i));
+  for (const one of $('refinepane').querySelectorAll('[data-answer]')) {
+    one.classList.toggle('on', /** @type {HTMLElement} */ (one).dataset.answer === String(one.closest('.rf-codes') ? state.look : i));
   }
 }
 
 /** One question's turn: the agent asks, your note and its replies, your answer. */
-function turn(/** @type {SessionView} */ s, /** @type {GrillQuestion} */ q, /** @type {number} */ n, /** @type {number} */ total, /** @type {boolean} */ asking) {
-  const out = el('div', 'gr-turn');
+function turn(/** @type {SessionView} */ s, /** @type {RefineQuestion} */ q, /** @type {number} */ n, /** @type {number} */ total, /** @type {boolean} */ asking) {
+  const out = el('div', 'rf-turn');
   const { answer, note } = itemsFor(q.id);
   const ask = out.appendChild(bubble(asking ? 'full' : ''));
-  const qn = ask.appendChild(el('span', 'gr-qn', asking ? `Q${n} of ${total}` : `Q${n}`));
+  const qn = ask.appendChild(el('span', 'rf-qn', asking ? `Q${n} of ${total}` : `Q${n}`));
   if (q.from) qn.append(` · from ${q.from}`);
   if (asking) {
-    ask.appendChild(el('div', 'gr-title', q.title));
-    if (q.body) ask.appendChild(el('div', 'gr-body')).appendChild(prose(q.body));
+    ask.appendChild(el('div', 'rf-title', q.title));
+    if (q.body) ask.appendChild(el('div', 'rf-body')).appendChild(prose(q.body));
     const picture = pictureFor(s, q);
     // One already on screen stays there, and a stand-in marks its place.
-    if (picture) ask.appendChild(picture.isConnected ? el('div', 'gr-picslot') : picture);
+    if (picture) ask.appendChild(picture.isConnected ? el('div', 'rf-picslot') : picture);
     const code = answerCode(q);
     if (code) ask.appendChild(code);
     if (q.chart) ask.appendChild(chartEl(q, q.chart));
     if (q.evidence) ask.appendChild(evidence(q.evidence));
   } else {
-    ask.appendChild(el('span', 'gr-qt', q.title));
+    ask.appendChild(el('span', 'rf-qt', q.title));
   }
   if (note) out.appendChild(mine(note.text, note.state === 'sent', null));
   for (const r of q.replies) out.appendChild(bubble()).appendChild(prose(r));
@@ -515,36 +515,36 @@ function turn(/** @type {SessionView} */ s, /** @type {GrillQuestion} */ q, /** 
   return out;
 }
 
-function thread(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ board) {
-  const scroll = el('div', 'gr-thread');
-  const col = scroll.appendChild(el('div', 'gr-col'));
+function thread(/** @type {SessionView} */ s, /** @type {RefineBoard | null} */ board) {
+  const scroll = el('div', 'rf-thread');
+  const col = scroll.appendChild(el('div', 'rf-col'));
   const q = current();
   if (board) {
     const all = board.questions;
     for (let r = 1; r <= board.round; r++) {
       const shown = all.filter((x) => x.round === r && (x.answer || itemsFor(x.id).answer || itemsFor(x.id).note || x.replies.length || x.id === q?.id));
       if (!shown.length) continue;
-      const head = col.appendChild(el('div', 'gr-roundhead'));
-      head.appendChild(el('span', 'gr-roundn', `Round ${r}`));
+      const head = col.appendChild(el('div', 'rf-roundhead'));
+      head.appendChild(el('span', 'rf-roundn', `Round ${r}`));
       if (r === 1) head.appendChild(el('span', '', board.title));
       for (const x of shown) col.appendChild(turn(s, x, all.indexOf(x) + 1, all.length, x.id === q?.id));
     }
     if (board.finished) {
-      const fin = col.appendChild(bubble('gr-fin'));
-      fin.appendChild(el('span', 'gr-done', '✓'));
+      const fin = col.appendChild(bubble('rf-fin'));
+      fin.appendChild(el('span', 'rf-done', '✓'));
       const decided = all.filter((x) => x.answer).length;
-      fin.appendChild(el('span', '', `Grill finished, ${decided} decision${decided === 1 ? '' : 's'}.`));
+      fin.appendChild(el('span', '', `Refine finished, ${decided} decision${decided === 1 ? '' : 's'}.`));
       if (board.finished.plan) {
         fin.append(' Plan in ');
-        fin.appendChild(el('span', 'gr-path', board.finished.plan));
+        fin.appendChild(el('span', 'rf-path', board.finished.plan));
       }
     } else if (!q && !staged().length && !isStarting(s)) {
       col.appendChild(typing('Reading your answers'));
     }
   }
-  if (!board) col.appendChild(startQuestion('grill'));
+  if (!board) col.appendChild(startQuestion('refine'));
   if (isStarting(s)) {
-    col.appendChild(mine(s.grill?.starting || 'the work in front of you', true, null)).querySelector('.gr-stat')?.remove();
+    col.appendChild(mine(s.refine?.starting || 'the work in front of you', true, null)).querySelector('.rf-stat')?.remove();
     col.appendChild(typing('Preparing round 1'));
   }
   return scroll;
@@ -552,13 +552,13 @@ function thread(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ b
 
 /* ---------- the bar ---------- */
 
-function optionButton(/** @type {GrillQuestion} */ q, /** @type {number} */ i) {
+function optionButton(/** @type {RefineQuestion} */ q, /** @type {number} */ i) {
   const c = q.options[i];
-  const b = el('button', 'oqopt gr-opt' + (i === state.opt ? ' marked' : ''));
+  const b = el('button', 'oqopt rf-opt' + (i === state.opt ? ' marked' : ''));
   b.type = 'button';
-  b.appendChild(el('span', 'gr-k', String(i + 1)));
+  b.appendChild(el('span', 'rf-k', String(i + 1)));
   b.appendChild(el('span', 'ol', c?.label ?? ''));
-  b.appendChild(el('span', 'gr-rectag', q.recommended === i ? 'recommended' : ''));
+  b.appendChild(el('span', 'rf-rectag', q.recommended === i ? 'recommended' : ''));
   if (c?.detail) b.appendChild(el('span', 'od', c.detail));
   b.onclick = () => pick(q, i);
   // A click takes the answer, so the mouse needs another way to see what it looks like.
@@ -568,12 +568,12 @@ function optionButton(/** @type {GrillQuestion} */ q, /** @type {number} */ i) {
 }
 
 /** The last answer, in your own words. */
-function ownAnswer(/** @type {GrillQuestion} */ q) {
+function ownAnswer(/** @type {RefineQuestion} */ q) {
   const i = q.options.length;
   const said = itemsFor(q.id).answer?.text ?? '';
-  const row = el('label', 'oqopt gr-opt gr-ownrow' + (i === state.opt ? ' marked' : ''));
-  row.appendChild(el('span', 'gr-k', String(i + 1)));
-  const area = /** @type {HTMLTextAreaElement} */ (row.appendChild(el('textarea', 'gr-own')));
+  const row = el('label', 'oqopt rf-opt rf-ownrow' + (i === state.opt ? ' marked' : ''));
+  row.appendChild(el('span', 'rf-k', String(i + 1)));
+  const area = /** @type {HTMLTextAreaElement} */ (row.appendChild(el('textarea', 'rf-own')));
   area.rows = 1;
   area.placeholder = 'something else, in your own words';
   area.setAttribute('aria-label', `Your own answer to ${q.id}`);
@@ -603,9 +603,9 @@ function ownAnswer(/** @type {GrillQuestion} */ q) {
 const plainEnter = (/** @type {KeyboardEvent} */ e) =>
   e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.ctrlKey && !e.metaKey;
 
-function noteBox(/** @type {GrillQuestion} */ q) {
+function noteBox(/** @type {RefineQuestion} */ q) {
   const { note } = itemsFor(q.id);
-  const area = /** @type {HTMLTextAreaElement} */ (el('textarea', 'gr-note'));
+  const area = /** @type {HTMLTextAreaElement} */ (el('textarea', 'rf-note'));
   area.rows = 1;
   area.placeholder = 'ask something back first, the question stays open';
   area.value = note?.text ?? '';
@@ -621,15 +621,15 @@ function noteBox(/** @type {GrillQuestion} */ q) {
   return area;
 }
 
-function bar(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ board) {
+function bar(/** @type {SessionView} */ s, /** @type {RefineBoard | null} */ board) {
   const q = current();
   const n = staged().length;
   if (!q && !n) {
     if (isStarting(s) || (board && !board.finished)) return null;
-    // No grill yet, or a finished one that keeps its thread: the bar starts one.
-    return startBar(s, 'grill', board ? { placeholder: 'what should the agent grill you on next?', ok: 'New grill' } : {});
+    // No refine yet, or a finished one that keeps its thread: the bar starts one.
+    return startBar(s, 'refine', board ? { placeholder: 'what do you want to refine next?', ok: 'New refinement' } : {});
   }
-  const foot = el('div', 'gr-bar');
+  const foot = el('div', 'rf-bar');
   if (q) {
     const opts = foot.appendChild(el('div', 'oqopts'));
     opts.setAttribute('role', 'listbox');
@@ -638,18 +638,18 @@ function bar(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ boar
     opts.appendChild(ownAnswer(q));
     foot.appendChild(noteBox(q));
   } else {
-    foot.appendChild(el('div', 'gr-ready', 'All answered. Send them to the agent.'));
+    foot.appendChild(el('div', 'rf-ready', 'All answered. Send them to the agent.'));
   }
-  const row = foot.appendChild(el('div', 'gr-barrow'));
+  const row = foot.appendChild(el('div', 'rf-barrow'));
   const round = (board?.questions ?? []).filter((x) => x.round === board?.round);
-  const segs = row.appendChild(el('div', 'gr-segs'));
+  const segs = row.appendChild(el('div', 'rf-segs'));
   for (const x of round) {
     const it = itemsFor(x.id).answer;
     segs.appendChild(el('span', x.id === q?.id ? 'now' : x.answer || it?.state === 'sent' ? 'sent' : it ? 'staged' : ''));
   }
   const done = round.filter((x) => x.answer || itemsFor(x.id).answer).length;
-  row.appendChild(el('span', 'gr-count', `${done} of ${round.length} · ←→ question · ↑↓ ↩ answer · n note`));
-  row.appendChild(el('span', 'gr-sp'));
+  row.appendChild(el('span', 'rf-count', `${done} of ${round.length} · ←→ question · ↑↓ ↩ answer · n note`));
+  row.appendChild(el('span', 'rf-sp'));
   const toDecide = openQuestions().filter((x) => !itemsFor(x.id).answer).length;
   if (toDecide) {
     const rest = row.appendChild(el('button', 'head-btn', `Use recommended (${toDecide})`));
@@ -664,7 +664,7 @@ function bar(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ boar
 }
 
 function paint() {
-  const pane = $('grillpane');
+  const pane = $('refinepane');
   const s = currentSession();
   const up = isOpen() && !!s;
   pane.hidden = !up;
@@ -678,17 +678,17 @@ function paint() {
   // words, and a repaint between the press and the click would eat the click.
   if (state.pressed) return;
   // The topic box does not need it: `startbox.js` keeps its words, and holding still
-  // for it would hide the grill that its own Enter started.
+  // for it would hide the refinement that its own Enter started.
   const typed = document.activeElement;
   if (pane.contains(typed) && typed?.tagName === 'TEXTAREA') return;
-  const sig = JSON.stringify([s.id, s.grill?.starting, !!s.grill, state.board, state.items, state.sel, state.opt]);
+  const sig = JSON.stringify([s.id, s.refine?.starting, !!s.refine, state.board, state.items, state.sel, state.opt]);
   if (sig === state.drawn) return;
   state.drawn = sig;
 
   const board = state.board;
   const inTopic = !!typed && typed === topicIn(pane);
-  if (!board && s.grill && !isStarting(s)) {
-    pane.replaceChildren(el('div', 'gr-empty', 'Reading the grill…'));
+  if (!board && s.refine && !isStarting(s)) {
+    pane.replaceChildren(el('div', 'rf-empty', 'Reading the refinement…'));
     return;
   }
   // The form is the whole pane, not the bar: `MOD Enter` looks up from the focus
@@ -696,11 +696,11 @@ function paint() {
   pane.dataset.form = '';
   const scroll = thread(s, board);
   const foot = bar(s, board);
-  const slot = /** @type {HTMLElement | null} */ (scroll.querySelector('.gr-picslot'));
-  const was = /** @type {HTMLElement | null} */ (pane.querySelector('.gr-thread'));
+  const slot = /** @type {HTMLElement | null} */ (scroll.querySelector('.rf-picslot'));
+  const was = /** @type {HTMLElement | null} */ (pane.querySelector('.rf-thread'));
   if (slot && was) {
     keepIn(was, slot);
-    pane.querySelector('.gr-bar')?.remove();
+    pane.querySelector('.rf-bar')?.remove();
     if (foot) pane.appendChild(foot);
   } else {
     pane.replaceChildren(scroll, ...(foot ? [foot] : []));
@@ -719,7 +719,7 @@ export function key(/** @type {KeyboardEvent} */ e) {
   const typing = !!/** @type {HTMLElement} */ (e.target).closest?.('textarea, input');
   if (e.key === 'Escape') {
     // An empty topic box has nothing to keep, so one Esc is enough to leave.
-    const topic = topicIn($('grillpane'));
+    const topic = topicIn($('refinepane'));
     if (typing && !(e.target === topic && !topic?.value)) /** @type {HTMLElement} */ (e.target).blur();
     else close();
     return true;
@@ -732,7 +732,7 @@ export function key(/** @type {KeyboardEvent} */ e) {
   const n = q.options.length + 1;
   const take = (/** @type {number} */ i) => {
     if (i < q.options.length) pick(q, i);
-    else /** @type {HTMLTextAreaElement | null} */ ($('grillpane').querySelector('.gr-own'))?.focus();
+    else /** @type {HTMLTextAreaElement | null} */ ($('refinepane').querySelector('.rf-own'))?.focus();
   };
   if (e.key === 'ArrowDown' || e.key === 'j') { state.opt = (state.opt + 1) % n; paint(); return true; }
   if (e.key === 'ArrowUp' || e.key === 'k') { state.opt = (state.opt + n - 1) % n; paint(); return true; }
@@ -745,18 +745,18 @@ export function key(/** @type {KeyboardEvent} */ e) {
     return true;
   }
   if (e.key === 'n') {
-    /** @type {HTMLTextAreaElement | null} */ ($('grillpane').querySelector('.gr-note'))?.focus();
+    /** @type {HTMLTextAreaElement | null} */ ($('refinepane').querySelector('.rf-note'))?.focus();
     return true;
   }
   return false;
 }
 
 // A PR or story the agent names, which `paintMarkdown` draws as a link.
-$('grillpane').addEventListener('click', (e) => {
+$('refinepane').addEventListener('click', (e) => {
   const ref = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest('a.md-ref'))?.dataset.ref;
   if (ref && state.open) callOn(endpoint(state.open), '/api/open/ref', { ref }).catch((err) => toast(reason(err), true));
 });
-$('grillpane').addEventListener('pointerdown', () => { state.pressed = true; });
+$('refinepane').addEventListener('pointerdown', () => { state.pressed = true; });
 for (const up of ['pointerup', 'pointercancel']) {
   // After the click this ends in, which comes before any timer.
   window.addEventListener(up, () => setTimeout(() => {

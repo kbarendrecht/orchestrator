@@ -64,10 +64,10 @@ orch — talk to the orchestrator you are running inside
   orch ask --question <text> --option <value>:<label> ...
       Ask the human something and block until they answer.
 
-  orch grill new --title <text> --file <questions.json> [--replace]
-  orch grill patch --file <round.json>
-  orch grill finish [--plan <path>]
-      Ask the human questions in rounds, on the app's Grill tab. Answers come
+  orch refine new --title <text> --file <questions.json> [--replace]
+  orch refine patch --file <round.json>
+  orch refine finish [--plan <path>]
+      Ask the human questions in rounds, on the app's Refine tab. Answers come
       back through `orch wait`. Refused unless the checkout turned it on.
 
   orch preview capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
@@ -77,7 +77,7 @@ orch — talk to the orchestrator you are running inside
 
   orch wait
       Block until the human sends what they staged for you, and print it.
-      Grill and Preview's channel; refused unless the checkout turned it on.
+      Refine and Preview's channel; refused unless the checkout turned it on.
 
   orch tell <id> --text <text>
       Message a session that changes files you changed. It reads it as its
@@ -275,28 +275,28 @@ their words on a second line when they wrote any.
 Each poll blocks up to a minute and loops, so a human taking ten minutes is safe.
 ";
 
-const HELP_GRILL: &str = r##"orch grill new --title <text> --file <questions.json> [--replace]
-orch grill patch --file <round.json>
-orch grill finish [--plan <path>]
+const HELP_REFINE: &str = r##"orch refine new --title <text> --file <questions.json> [--replace]
+orch refine patch --file <round.json>
+orch refine finish [--plan <path>]
 
-Put questions on the app's Grill tab, where the human answers them in a batch, then
-read the answers with `orch wait`. The method is in the `grill` skill; this is the
-mechanics. Refused unless the checkout has `grill_preview` turned on.
+Put questions on the app's Refine tab, where the human answers them in a batch, then
+read the answers with `orch wait`. The method is in the `refine` skill; this is the
+mechanics. Refused unless the checkout has `refine_preview` turned on.
 
-  new      Start a grill: round 1. Refused while another grill here has open
+  new      Start a refinement: round 1. Refused while another refinement here has open
            questions, unless --replace.
   patch    Add the next round, reply to the human's notes, or both.
-  finish   Close the grill. --plan names the plan file you wrote, so the tab's
+  finish   Close the refinement. --plan names the plan file you wrote, so the tab's
            closing card can point at it. Nothing opens it.
 
-  --title <text>     What the grill is about, one line. Required by new.
+  --title <text>     What the refinement is about, one line. Required by new.
   --file <path>      The JSON, read from that file; `-` reads stdin.
-  --replace          With new: drop the open grill rather than refuse.
+  --replace          With new: drop the open refinement rather than refuse.
   --plan <path>      With finish: where you wrote the plan.
 
 A question, in `new`'s `questions` and `patch`'s `questions`:
 
-  {"id": "q1",                              short, unique in this grill
+  {"id": "q1",                              short, unique in this refinement
    "title": "Where does a staged answer live?",
    "body": "One or two sentences of context.",
    "evidence": "web/js/core.js:234 keeps pane state per browser",
@@ -349,10 +349,10 @@ whose body says so, and it is laid out 640 wide, in the app's colours:
 2 to 6 options per question. Every rule is checked before anything is written, so
 a refused file changes nothing; the error says which question and why.
 
-What `orch wait` returns for a grill:
-  grill · q1        an answer; the question is settled on the tab. One of your
+What `orch wait` returns for a refinement:
+  refine · q1       an answer; the question is settled on the tab. One of your
     In the daemon   options, or the human's own words
-  grill-note · q2   a note with no answer: a question back to you. Reply in the
+  refine-note · q2  a note with no answer: a question back to you. Reply in the
     why not both?   next patch's "replies"; the question stays open.
 "##;
 
@@ -382,13 +382,13 @@ open     Show <file> on the app's Preview tab, where the human comments on it.
 
 Chrome: `ORCH_CHROME` names the binary when it is not on PATH as google-chrome or
 chromium; `ORCH_CHROME_FLAGS` adds flags, such as --no-sandbox in a container.
-Refused unless the checkout has `grill_preview` turned on.
+Refused unless the checkout has `refine_preview` turned on.
 ";
 
 const HELP_WAIT: &str = "\
 orch wait
 
-Block until the human sends what they staged for you on the Grill or Preview tab,
+Block until the human sends what they staged for you on the Refine or Preview tab,
 then print each item: where it came from, what it is about, and the words.
 
 Nothing arrives before they press Send. If they sent something while you were not
@@ -399,7 +399,7 @@ nothing in between. On Claude Code it does not print that; it keeps waiting in o
 call, and the call moves to the background after two minutes and wakes you when
 it returns.
 
-Refused unless the checkout has `grill_preview` turned on in its config.json.
+Refused unless the checkout has `refine_preview` turned on in its config.json.
 ";
 
 const HELP_TELL: &str = "\
@@ -498,7 +498,7 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "ls" => HELP_LS,
         "ask" => HELP_ASK,
         "wait" => HELP_WAIT,
-        "grill" => HELP_GRILL,
+        "refine" => HELP_REFINE,
         "preview" => HELP_PREVIEW,
         "tell" => HELP_TELL,
         "run" => HELP_RUN,
@@ -567,7 +567,7 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
             ("--width", Arity::Value),
             ("--height", Arity::Value),
         ],
-        "grill" => &[
+        "refine" => &[
             ("--title", Arity::Value),
             ("--file", Arity::Value),
             ("--replace", Arity::Flag),
@@ -608,7 +608,7 @@ fn words_wanted(cmd: &str) -> (usize, &'static str) {
         // `guard push`: the sub-verb is a word, and `guard` checks which one.
         "guard" => (1, "the only guard is `orch guard push`"),
         "hook" => (1, "hook needs the route it posts to"),
-        "grill" => (1, "grill needs new, patch or finish"),
+        "refine" => (1, "refine needs new, patch or finish"),
         "preview" => (1, "preview needs capture or open"),
         _ => (0, ""),
     }
@@ -1771,7 +1771,7 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 "refused — keep git inside this worktree".into()
             })
         }
-        "grill" => {
+        "refine" => {
             // Read from a file rather than an argument: a round of questions is a few
             // kilobytes of JSON with quotes in it, which no shell quotes reliably.
             let read = |a: &Parsed| -> Result<Value, Failure> {
@@ -1788,7 +1788,7 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
             };
             let (route, body) = match a.words[0].as_str() {
                 "new" => {
-                    let title = a.value("--title").ok_or("grill new needs --title")?;
+                    let title = a.value("--title").ok_or("refine new needs --title")?;
                     let questions = match read(a)? {
                         Value::Array(q) => Value::Array(q),
                         mut v => v
@@ -1797,14 +1797,14 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                             .unwrap_or(Value::Null),
                     };
                     (
-                        "grill-new",
+                        "refine-new",
                         json!({ "title": title, "questions": questions, "replace": a.has("--replace") }),
                     )
                 }
-                "patch" => ("grill-patch", read(a)?),
-                "finish" => ("grill-finish", json!({ "plan": a.value("--plan") })),
+                "patch" => ("refine-patch", read(a)?),
+                "finish" => ("refine-finish", json!({ "plan": a.value("--plan") })),
                 other => {
-                    return Err(format!("grill {other}: use new, patch or finish").into());
+                    return Err(format!("refine {other}: use new, patch or finish").into());
                 }
             };
             let out = http(
@@ -1814,9 +1814,9 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 Some(&body.to_string()),
             )?;
             let g = reply(&out)?;
-            let g = g.get("grill").cloned().unwrap_or(Value::Null);
+            let g = g.get("refine").cloned().unwrap_or(Value::Null);
             Ok(format!(
-                "grill {:?}: round {}, {} open{}",
+                "refine {:?}: round {}, {} open{}",
                 g.get("title").and_then(Value::as_str).unwrap_or(""),
                 g.get("round").and_then(Value::as_u64).unwrap_or(0),
                 g.get("open").and_then(Value::as_u64).unwrap_or(0),
@@ -1936,7 +1936,7 @@ mod tests {
         // And on every command, not just the one that bit: a tolerated flag on
         // `ask` sends a question nobody meant to ask.
         for cmd in [
-            "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait", "grill",
+            "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait", "refine",
             "preview",
         ] {
             assert!(
@@ -2055,7 +2055,7 @@ mod tests {
     fn every_command_documents_its_own_flags() {
         for cmd in [
             "new", "kill", "rename", "teardown", "done", "ls", "ask", "run", "outside", "guard",
-            "wait", "grill", "preview",
+            "wait", "refine", "preview",
         ] {
             let h = help_for(cmd).unwrap_or_else(|| panic!("{cmd} has no help"));
             let flags = spec(cmd).unwrap_or_else(|| panic!("{cmd} has no flag spec"));
@@ -2131,14 +2131,14 @@ mod tests {
     fn a_released_batch_prints_every_item_in_order() {
         let v: Value = serde_json::from_str(
             r##"{"released":true,"items":[
-                {"source":"grill","ref":"q1","text":"In the daemon"},
+                {"source":"refine","ref":"q1","text":"In the daemon"},
                 {"source":"preview","ref":"#save","text":"say what\nit saves"},
                 {"source":"start","ref":"","text":"/orchd:preview the settings page"}]}"##,
         )
         .unwrap();
         assert_eq!(
             released_items(&v),
-            "sent: 3\n\ngrill · q1\n  In the daemon\n\npreview · #save\n  say what\n  it saves\n\n\
+            "sent: 3\n\nrefine · q1\n  In the daemon\n\npreview · #save\n  say what\n  it saves\n\n\
              start\n  /orchd:preview the settings page"
         );
     }

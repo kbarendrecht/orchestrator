@@ -515,15 +515,15 @@ pub struct Inner {
     /// [`Inner::with_queue`], which writes the session's file. A session with
     /// nothing queued has no entry.
     pub queues: Durable<HashMap<SessionId, crate::queue::Queue>>,
-    /// Each session's grill ([`crate::grill`]), keyed like [`Self::queues`] and for
-    /// the same reason. Changed only through [`Inner::with_grill`].
-    pub grills: Durable<HashMap<SessionId, crate::grill::Board>>,
-    /// A grill the page started whose round 1 the agent has not written yet, by its
-    /// topic. Cleared by `orch grill new`. **In memory only**: a restart forgets it,
+    /// Each session's refinement ([`crate::refine`]), keyed like [`Self::queues`] and for
+    /// the same reason. Changed only through [`Inner::with_refine`].
+    pub refinements: Durable<HashMap<SessionId, crate::refine::Board>>,
+    /// A refinement the page started whose round 1 the agent has not written yet, by its
+    /// topic. Cleared by `orch refine new`. **In memory only**: a restart forgets it,
     /// which costs the spinner and nothing else, because the skill line is already
     /// in the agent's hands. Without it the tab had nothing to show for the minute
-    /// the agent spends reading, and a second click started a second grill.
-    pub grill_starts: HashMap<SessionId, String>,
+    /// the agent spends reading, and a second click started a second refine.
+    pub refine_starts: HashMap<SessionId, String>,
     /// The page each session shows on its Preview tab ([`crate::shown`]), relative
     /// to its directory. Changed only through [`Inner::show_page`].
     pub shown: Durable<HashMap<SessionId, crate::shown::Shown>>,
@@ -753,26 +753,26 @@ impl Inner {
         out
     }
 
-    /// One session's grill, and the write that keeps its file agreeing with it.
+    /// One session's refinement, and the write that keeps its file agreeing with it.
     ///
     /// `f` gets the board, or `None` when the session has none, and may put one
     /// there; it answers whether it changed anything. A failed write is logged, as
     /// in [`Self::with_queue`].
-    pub fn with_grill<R>(
+    pub fn with_refine<R>(
         &mut self,
         id: SessionId,
         why: &str,
-        f: impl FnOnce(&mut Option<crate::grill::Board>) -> (R, bool),
+        f: impl FnOnce(&mut Option<crate::refine::Board>) -> (R, bool),
     ) -> R {
-        let mut board = self.grills.0.remove(&id);
+        let mut board = self.refinements.0.remove(&id);
         let (out, changed) = f(&mut board);
         if let Some(b) = board {
             if changed {
-                if let Err(e) = crate::grill::save(id, &b) {
-                    tracing::error!("could not persist the grill of {id} ({why}): {e:#}");
+                if let Err(e) = crate::refine::save(id, &b) {
+                    tracing::error!("could not persist the refinement of {id} ({why}): {e:#}");
                 }
             }
-            self.grills.0.insert(id, b);
+            self.refinements.0.insert(id, b);
         }
         out
     }
@@ -1089,8 +1089,8 @@ impl AppState {
                 foreign_heads: HashMap::new(),
                 spare: Default::default(),
                 queues: Default::default(),
-                grills: Default::default(),
-                grill_starts: HashMap::new(),
+                refinements: Default::default(),
+                refine_starts: HashMap::new(),
                 shown: Default::default(),
                 viewer: None,
                 pr_error: None,
@@ -1540,7 +1540,7 @@ impl AppState {
         // `orchd-serve`, because tests share one config dir.
         let known: HashSet<SessionId> = inner.sessions.keys().copied().collect();
         inner.queues = Durable::new(crate::queue::load_all(&known));
-        inner.grills = Durable::new(crate::grill::load_all(&known));
+        inner.refinements = Durable::new(crate::refine::load_all(&known));
         inner.shown = Durable::new(crate::shown::load_all(&known));
         self.restored
             .store(true, std::sync::atomic::Ordering::SeqCst);

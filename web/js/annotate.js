@@ -8,7 +8,7 @@
 // this pane's own frame** (`event.source`): any other window can post here, and
 // none of them may open a comment box or put words in your queue.
 //
-// **Comments are queue items**, source `preview`, staged beside the grill's answers
+// **Comments are queue items**, source `preview`, staged beside the refinement's answers
 // and sent by the same Send. The agent reads them from `orch wait` as
 // `preview · <selector>` with the label and the words. Nothing is kept here: the
 // queue is the truth, read again after each change.
@@ -17,7 +17,7 @@
 // open` again; the snapshot's `opened` count moves, and the frame is pointed at the
 // page anew. `data-orch-rev` on what it changed is what "Show" flashes.
 //
-// A pane over the terminal, inside `#termwrap`, for the reason `grill.js` gives.
+// A pane over the terminal, inside `#termwrap`, for the reason `refine.js` gives.
 
 import { $, MOD_LABEL, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, reason, snap, toast } from './core.js';
 import { startBar, startQuestion, topicIn } from './startbox.js';
@@ -47,7 +47,7 @@ const state = {
   queueSig: '',
 };
 
-/** Called when the pane closes, so the tabs repaint. Set by `grill.js`. */
+/** Called when the pane closes, so the tabs repaint. Set by `refine.js`. */
 let onClose = () => {};
 export function closed(/** @type {() => void} */ fn) { onClose = fn; }
 
@@ -196,7 +196,7 @@ export function close() {
  *  session or once the feature is off. */
 export function render() {
   const s = currentSession();
-  if (state.open !== null && (!s || s.id !== state.open || snap.grill_preview !== true)) {
+  if (state.open !== null && (!s || s.id !== state.open || snap.refine_preview !== true)) {
     state.open = null;
     state.pop = null;
   }
@@ -228,8 +228,8 @@ function paintStart(/** @type {HTMLElement} */ pane, /** @type {SessionView} */ 
   state.loaded = -1;
   state.pop = null;
   pane.dataset.form = '';
-  const scroll = el('div', 'gr-thread');
-  scroll.appendChild(el('div', 'gr-col')).appendChild(startQuestion('preview'));
+  const scroll = el('div', 'rf-thread');
+  scroll.appendChild(el('div', 'rf-col')).appendChild(startQuestion('preview'));
   pane.replaceChildren(scroll, startBar(s, 'preview', { started: () => { if (state.open === s.id) close(); } }));
 }
 
@@ -268,7 +268,7 @@ function paint() {
     wrapEl.appendChild(f);
     wrapEl.appendChild(el('div', 'pv-popslot'));
     bodyEl.appendChild(el('aside', 'pv-side'));
-    pane.replaceChildren(el('div', 'pv-head'), bodyEl, el('div', 'gr-foot'));
+    pane.replaceChildren(el('div', 'pv-head'), bodyEl, el('div', 'rf-foot'));
     if (inTopic) pane.focus({ preventScroll: true });
   }
   const frame = state.frame;
@@ -287,7 +287,7 @@ function paint() {
     show.type = 'button';
     show.onclick = () => post({ type: 'flash', rev: rev.rev });
   }
-  head.appendChild(el('span', 'gr-sp'));
+  head.appendChild(el('span', 'rf-sp'));
   head.appendChild(el('span', 'pv-hint', state.comment ? 'click an element or select text' : 'the page works as a page'));
   const modes = head.appendChild(el('span', 'fnmode'));
   for (const [on, label] of /** @type {const} */ ([[true, 'Comment'], [false, 'Use']])) {
@@ -308,7 +308,7 @@ function paint() {
     box.style.left = `${Math.max(8, pop.rect.x)}px`;
     box.style.top = `${Math.max(8, pop.rect.y + pop.rect.h + 8)}px`;
     box.appendChild(el('span', 'pv-target', pop.quote ? `“${pop.quote}”` : pop.label));
-    const area = /** @type {HTMLTextAreaElement} */ (box.appendChild(el('textarea', 'gr-note')));
+    const area = /** @type {HTMLTextAreaElement} */ (box.appendChild(el('textarea', 'rf-note')));
     area.placeholder = 'What should change here?';
     area.setAttribute('aria-label', `Comment on ${pop.label}`);
     const row = box.appendChild(el('div', 'pv-row'));
@@ -316,11 +316,11 @@ function paint() {
     add.type = 'button';
     add.dataset.submit = '';
     add.onclick = () => { void addComment(area.value); };
-    row.appendChild(el('span', 'gr-keys', `${MOD_LABEL} ↩ add · Esc cancel`));
+    row.appendChild(el('span', 'rf-keys', `${MOD_LABEL} ↩ add · Esc cancel`));
   }
   const side = /** @type {HTMLElement} */ (pane.querySelector('.pv-side'));
   side.replaceChildren();
-  const sideHead = side.appendChild(el('div', 'gr-round'));
+  const sideHead = side.appendChild(el('div', 'rf-round'));
   sideHead.appendChild(el('span', 'eyebrow', 'Comments'));
   const mine = comments();
   sideHead.appendChild(el('span', 'ws-count', mine.filter((i) => i.state === 'staged').length ? `${mine.filter((i) => i.state === 'staged').length} in the queue` : ''));
@@ -342,12 +342,12 @@ function paint() {
     row.appendChild(el('div', 'pv-words', wordsOf(i)));
   });
 
-  const foot = /** @type {HTMLElement} */ (pane.querySelector('.gr-foot'));
+  const foot = /** @type {HTMLElement} */ (pane.querySelector('.rf-foot'));
   foot.replaceChildren();
   const n = staged().length;
   const answers = staged().filter((i) => i.source !== COMMENT).length;
-  foot.appendChild(el('span', 'gr-count', `${n - answers} comment${n - answers === 1 ? '' : 's'} · ${answers} grill answer${answers === 1 ? '' : 's'} in the queue`));
-  foot.appendChild(el('span', 'gr-sp'));
+  foot.appendChild(el('span', 'rf-count', `${n - answers} comment${n - answers === 1 ? '' : 's'} · ${answers} refine answer${answers === 1 ? '' : 's'} in the queue`));
+  foot.appendChild(el('span', 'rf-sp'));
   const go = /** @type {HTMLButtonElement} */ (foot.appendChild(el('button', 'oqsend', n ? `Send ${n}` : 'Send')));
   go.type = 'button';
   go.dataset.submit = '';

@@ -1,5 +1,5 @@
 //! `orch preview capture`: a real screen of the project, saved so an agent can edit
-//! it and the human can comment on it (`docs/grill-preview.md`, phase 3).
+//! it and the human can comment on it (`docs/refine-preview.md`, phase 3).
 //!
 //! **A preview starts from the project's own page, never a blank one.** The DOM is
 //! taken after the page's scripts ran, so it is what the framework rendered, in the

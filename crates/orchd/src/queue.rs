@@ -1,6 +1,6 @@
 //! What you have staged for a session's agent, and what one Send hands it.
 //!
-//! The channel Grill and Preview share (`docs/grill-preview.md`). The page stages
+//! The channel Refine and Preview share (`docs/refine-preview.md`). The page stages
 //! items — an answer, a comment — and **nothing reaches the agent until Send**:
 //! staging is free to change its mind, and an agent woken per keystroke would
 //! spend a turn on every one. Send turns everything staged into sent, and the
@@ -13,7 +13,7 @@
 //! config dir, written on every change, and keyed by the session id a resume keeps.
 //! The in-memory copy is `Inner::queues`, changed only through `Inner::with_queue`.
 //!
-//! Gated by `grill_preview` in the config; with it off the routes refuse and
+//! Gated by `refine_preview` in the config; with it off the routes refuse and
 //! nothing here is ever created.
 
 use anyhow::{Context, Result};
@@ -32,7 +32,7 @@ use crate::model::SessionId;
 /// it would be read back into the context on every turn after.
 pub const MAX_TEXT: usize = 8 * 1024;
 
-/// The most items a queue holds at once, staged and sent together. A grill round
+/// The most items a queue holds at once, staged and sent together. A refine round
 /// is a handful of questions; this is a bound on a runaway, not a design limit.
 pub const MAX_ITEMS: usize = 200;
 
@@ -61,7 +61,7 @@ pub enum ItemState {
 )]
 pub struct Item {
     pub id: Uuid,
-    /// Which part of the page made it: `grill`, `preview`, `start`. Free text the
+    /// Which part of the page made it: `refine`, `preview`, `start`. Free text the
     /// daemon only checks for shape, so a new source is a page change and no more.
     pub source: String,
     /// What it is about, in the source's own terms: a question id, an element.
@@ -108,7 +108,7 @@ pub fn check(source: &str, text: &str) -> Result<(), String> {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
         return Err(format!(
-            "an item source is a short lowercase word, like `grill`, not {source:?}"
+            "an item source is a short lowercase word, like `refine`, not {source:?}"
         ));
     }
     if text.trim().is_empty() {
@@ -315,7 +315,16 @@ fn load_from(dir: &Path, known: &HashSet<SessionId>) -> HashMap<SessionId, Queue
             .map_err(anyhow::Error::from)
             .and_then(|b| serde_json::from_slice::<Queue>(&b).map_err(anyhow::Error::from))
         {
-            Ok(q) if !q.items.is_empty() => {
+            Ok(mut q) if !q.items.is_empty() => {
+                // The names these sources had before, for an answer staged by an
+                // older build.
+                for item in &mut q.items {
+                    match item.source.as_str() {
+                        "grill" => item.source = "refine".into(),
+                        "grill-note" => item.source = "refine-note".into(),
+                        _ => {}
+                    }
+                }
                 out.insert(id, q);
             }
             Ok(_) => {}
@@ -336,7 +345,9 @@ mod tests {
     #[test]
     fn nothing_staged_is_sent_until_send() {
         let mut queue = q();
-        queue.add("grill", "q1", "In the daemon", false, 1).unwrap();
+        queue
+            .add("refine", "q1", "In the daemon", false, 1)
+            .unwrap();
         queue
             .add("preview", "#save", "say what it saves", false, 2)
             .unwrap();
@@ -356,7 +367,7 @@ mod tests {
     #[test]
     fn a_start_is_sent_without_send_and_leaves_staged_items_alone() {
         let mut queue = q();
-        queue.add("grill", "q1", "staged", false, 1).unwrap();
+        queue.add("refine", "q1", "staged", false, 1).unwrap();
         queue
             .add(
                 "start",
@@ -379,8 +390,8 @@ mod tests {
     #[test]
     fn a_sent_item_cannot_be_taken_back() {
         let mut queue = q();
-        let a = queue.add("grill", "q1", "yes", false, 1).unwrap();
-        let b = queue.add("grill", "q2", "no", false, 2).unwrap();
+        let a = queue.add("refine", "q1", "yes", false, 1).unwrap();
+        let b = queue.add("refine", "q2", "no", false, 2).unwrap();
         queue.remove(b.id).unwrap();
         queue.send();
         assert!(
@@ -393,18 +404,37 @@ mod tests {
     #[test]
     fn an_item_has_to_have_a_shape() {
         let mut queue = q();
-        for (source, text) in [("", "x"), ("Grill", "x"), ("a b", "x"), ("grill", "  ")] {
+        for (source, text) in [("", "x"), ("Refine", "x"), ("a b", "x"), ("refine", "  ")] {
             assert!(
                 queue.add(source, "", text, false, 0).is_err(),
                 "{source:?} / {text:?} was let in"
             );
         }
         let long = "x".repeat(MAX_TEXT + 1);
-        assert!(queue.add("grill", "", &long, false, 0).is_err());
+        assert!(queue.add("refine", "", &long, false, 0).is_err());
         for n in 0..MAX_ITEMS {
-            queue.add("grill", "", &n.to_string(), false, 0).unwrap();
+            queue.add("refine", "", &n.to_string(), false, 0).unwrap();
         }
-        assert!(queue.add("grill", "", "one more", false, 0).is_err());
+        assert!(queue.add("refine", "", "one more", false, 0).is_err());
+    }
+
+    #[test]
+    fn an_answer_staged_under_the_old_name_is_still_an_answer() {
+        let dir = std::env::temp_dir().join(format!("orchd-queue-old-{}", Uuid::new_v4()));
+        let id = Uuid::new_v4();
+        let mut queue = q();
+        queue.add("grill", "q1", "yes", false, 1).unwrap();
+        queue.add("grill-note", "q2", "why?", false, 1).unwrap();
+        orchd_base::atomic::write(&path_in(&dir, id), &serde_json::to_vec(&queue).unwrap())
+            .unwrap();
+        let loaded = load_from(&dir, &HashSet::from([id]));
+        let sources: Vec<_> = loaded[&id]
+            .items
+            .iter()
+            .map(|i| i.source.as_str())
+            .collect();
+        assert_eq!(sources, ["refine", "refine-note"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -412,7 +442,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("orchd-queue-{}", Uuid::new_v4()));
         let (kept, gone) = (Uuid::new_v4(), Uuid::new_v4());
         let mut queue = q();
-        queue.add("grill", "q1", "In the daemon", false, 7).unwrap();
+        queue
+            .add("refine", "q1", "In the daemon", false, 7)
+            .unwrap();
         for id in [kept, gone] {
             orchd_base::atomic::write(&path_in(&dir, id), &serde_json::to_vec(&queue).unwrap())
                 .unwrap();

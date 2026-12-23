@@ -1,6 +1,6 @@
-# Grill and Preview
+# Refine and Preview
 
-Two bundled skills, Grill and Preview, share one queue of things you want to tell
+Two bundled skills, Refine and Preview, share one queue of things you want to tell
 the agent. You stage answers and comments on two tabs in the context bar, one Send
 delivers them, and the agent receives them from `orch wait`. Nothing is built yet;
 this is the design and the order to build it in.
@@ -15,13 +15,13 @@ next revision changed. orchd's own transport replaces their servers.
 
 | Area | Decision |
 |---|---|
-| Layout | Tabs in the context bar: Agent · Grill · Preview, drawn with the segmented control of Changes \| Files. |
-| Start | Both are bundled skills. A tab is dimmed until its skill runs. Until then it asks what to start with, and Start types `/orchd:grill <topic>` into the session. While the agent waits, the start goes through the queue instead, because `tell_session` refuses to type mid-turn. |
-| Queue | One store per session. An item is `{source, ref, text}`. Grill answers and preview comments are two sources, and one Send delivers everything that is staged. |
+| Layout | Tabs in the context bar: Agent · Refine · Preview, drawn with the segmented control of Changes \| Files. |
+| Start | Both are bundled skills. A tab is dimmed until its skill runs. Until then it asks what to start with, and Start types `/orchd:refine <topic>` into the session. While the agent waits, the start goes through the queue instead, because `tell_session` refuses to type mid-turn. |
+| Queue | One store per session. An item is `{source, ref, text}`. Refine answers and preview comments are two sources, and one Send delivers everything that is staged. |
 | Wait | The agent calls `orch wait`. Nothing reaches the agent before Send. On Claude Code the call blocks until Send; on Codex it answers "not yet" within 25 seconds and the agent calls again (phase 0). |
-| Flag | One checkout config field, `grill_preview`, off by default and read from the config file only; the settings panel does not carry it. The work lands on `main` in small steps behind it rather than on a long branch. |
+| Flag | One checkout config field, `refine_preview`, off by default and read from the config file only; the settings panel does not carry it. The work lands on `main` in small steps behind it rather than on a long branch. |
 | Documents | Agent memory only: Markdown in the repo's plan directory, never opened for the user. Finish writes one plan. |
-| Phases | orchd knows nothing of research, plan or implement. Those are a repo's own convention; a repo's planning commands may send their decision tables through `orch grill`. |
+| Phases | orchd knows nothing of research, plan or implement. Those are a repo's own convention; a repo's planning commands may send their decision tables through `orch refine`. |
 | Preview | Capture a real screen first, with a screenshot check. Fallback: a page that links the project's built CSS. Else no preview. The dev server's address is a per-repo setting with no default. |
 
 ## Two corrections found while planning
@@ -81,7 +81,7 @@ two stacks.
 
 The daemon holds staged items per session and releases them to a waiting agent. No UI.
 
-- The `grill_preview` flag in the checkout config. Off, the snapshot says so, the
+- The `refine_preview` flag in the checkout config. Off, the snapshot says so, the
   skills are not written to the plugin dir, and the agent routes refuse with a
   sentence that names the flag.
 
@@ -100,27 +100,27 @@ staged answers "not yet" at its deadline; the agent route refuses the page's
 origin and the page's routes refuse the ask token; a start queued while the agent
 waits is released without Send.
 
-### 2. Grill: the skill and the tab — built 2026-12-04
+### 2. Refine: the skill and the tab — built 2026-12-04
 
 Two differences from the mock-up, both on purpose. The start box is on the tab
 itself (`web/js/startbox.js`) rather than in a popover under it: the question is
 the agent's first bubble, and the bar where you answer later takes the topic.
-And the tabs are Agent and Grill until
+And the tabs are Agent and Refine until
 phase 4 adds Preview. Not done yet: a real session through three rounds from a
 phone, and `mise run paint-check`, which needs the running app.
 
 
-- A new grill.rs in crates/orchd/src: rounds, questions, options, the
+- A new refinement.rs in crates/orchd/src: rounds, questions, options, the
   recommendation, evidence, source and answers. A patch is checked whole before
   the first write, as grill-with-ui's `validate` does.
-- `orch grill new | patch | finish`. A staged answer is a queue item with source
-  `grill`.
-- A new skills/grill/SKILL.md: a short stub that points to `orch grill --help`, as
+- `orch refine new | patch | finish`. A staged answer is a queue item with source
+  `refine`.
+- A new skills/refine/SKILL.md: a short stub that points to `orch refine --help`, as
   Lavish does, plus one line in `skills::VENDORED`.
-- The tabs in the context bar, and a new web/js/grill.js for the board and its
+- The tabs in the context bar, and a new web/js/refine.js for the board and its
   keys. The module needs its line in `module()` in `host.rs` and a place in the
   dependency graph.
-- The start box, and the rail's "grill · N open" in the colour that already means
+- The start box, and the rail's "refine · N open" in the colour that already means
   "needs you".
 
 Tests: patch validation (an unknown question, a duplicate id, an answer for a
@@ -216,7 +216,7 @@ named source.
 
 - The live dev server through `preview.rs`, so a comment lands on the running app.
   Hot reload and its websockets are the hard half.
-- The ask box as a grill with one question. Decided as the direction; the merge
+- The ask box as a refinement with one question. Decided as the direction; the merge
   waits until the duplicate code costs something.
 - Pointing at an element inside a card's picture. A note on the question says most
   of it, and the Preview tab has the pointing.
@@ -226,8 +226,8 @@ named source.
 
 | Risk | What happens | Answer |
 |---|---|---|
-| Wait cost | On Codex, a grill that waits an hour is about 140 polls, each costing the whole context. | Measured in phase 0. Claude Code blocks instead and pays two turns; on Codex the cost stands, and the skill says so. |
+| Wait cost | On Codex, a refinement that waits an hour is about 140 polls, each costing the whole context. | Measured in phase 0. Claude Code blocks instead and pays two turns; on Codex the cost stands, and the skill says so. |
 | No Chrome | A machine without Chrome cannot capture. | The fallback page with the project's CSS, and the skill says why. |
-| Skill reach | A session started before the skills existed lacks them until it resumes. | `orch grill --help` works in every session; the start box says when a resume is needed. |
+| Skill reach | A session started before the skills existed lacks them until it resumes. | `orch refine --help` works in every session; the start box says when a resume is needed. |
 | Selection in WebKit | Selecting text in a sandboxed frame can differ on WebKitGTK. | `mise run renderer-check`, and a real machine before the tag. |
 | One repo as the test | The capture works where it was tried and nowhere else. | Phase 3 requires two stacks, and the address has no default. |

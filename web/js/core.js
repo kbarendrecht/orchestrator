@@ -1432,12 +1432,12 @@ export function wordsPr(/** @type {import('../snapshot').SessionView} */ s) {
   return handedToPr(s) || (s.asleep && isStopped(s) ? prOf(s) || endedOf(s) : null);
 }
 
-/** A session whose grill waits on you: the agent sits in `orch wait` and questions
- *  are open (`web/js/grill.js`). Claude Code ends the turn while that wait runs in
+/** A session whose refinement waits on you: the agent sits in `orch wait` and questions
+ *  are open (`web/js/refine.js`). Claude Code ends the turn while that wait runs in
  *  the background, so without this the rail read "idle" for an agent that
  *  is blocked on you — and "working" before the wait moved to the background. */
-export function grillWaiting(/** @type {import('../snapshot').SessionView} */ s) {
-  return !!(s.queue?.waiting && s.grill && !s.grill.finished && s.grill.open > 0);
+export function refineWaiting(/** @type {import('../snapshot').SessionView} */ s) {
+  return !!(s.queue?.waiting && s.refine && !s.refine.finished && s.refine.open > 0);
 }
 
 /** What a session is doing, in the rail's words.
@@ -1448,7 +1448,7 @@ export function grillWaiting(/** @type {import('../snapshot').SessionView} */ s)
  *  its checks is just its number: the ring already says PR, and only a state you
  *  act on earns words. `full` is the sentence, for the tooltip. */
 export function stateLabel(/** @type {import('../snapshot').SessionView} */ s, full = false) {
-  if (grillWaiting(s)) return `grill · ${s.grill?.open} open`;
+  if (refineWaiting(s)) return `refine · ${s.refine?.open} open`;
   const handed = wordsPr(s);
   if (handed) {
     const pr = prState(handed);
@@ -1484,8 +1484,8 @@ export function stateLabel(/** @type {import('../snapshot').SessionView} */ s, f
 /** Dot colours are shared across every row so one legend covers them all (§9). */
 export function dotClass(/** @type {import('../snapshot').SessionView} */ s) {
   const k = s.state.state;
-  // Blocked on you, whatever the turn says: see `grillWaiting`.
-  if (grillWaiting(s)) return 'blocked';
+  // Blocked on you, whatever the turn says: see `refineWaiting`.
+  if (refineWaiting(s)) return 'blocked';
   if (k === 'build_failing' || k === 'error') return 'build';
   /* **No `pr` branch any more; the ring says that instead.** This used to return
      `pr` whenever `handedToPr` answered, which made the hollow dot a *state* — it
@@ -1518,7 +1518,7 @@ export function dotClass(/** @type {import('../snapshot').SessionView} */ s) {
 
 export function stateClass(/** @type {import('../snapshot').SessionView} */ s) {
   const k = s.state.state;
-  if (grillWaiting(s)) return 'blocked';
+  if (refineWaiting(s)) return 'blocked';
   if (k === 'build_failing' || k === 'error') return 'build';
   // Killed is the error colour; sleeping is not an error, so it takes none.
   if (isStopped(s)) return s.killed ? 'build' : '';

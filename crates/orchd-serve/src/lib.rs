@@ -304,7 +304,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     let mut cfg = Config::load_or_init(opts.main_checkout)?;
     // From the argv of whoever spawned us, never from the file this just read.
     cfg.host_origin = opts.host_origin.clone();
-    cfg.grill_preview |= opts.features.iter().any(|f| f == "grill_preview");
+    cfg.refine_preview |= opts.features.iter().any(|f| f == "refine_preview");
     let cfg_host_origin = cfg.host_origin.clone();
     check_config(&cfg)?;
     // Read before `cfg` is moved into the state, and used by the phase line at the
@@ -395,7 +395,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     // Non-fatal on purpose: a session without the `orch` skill still works, and
     // Claude Code ignores a `--plugin-dir` that is not there — so the flag every
     // spawn pushes costs nothing when this failed.
-    match skills::write_plugin(cfg.grill_preview) {
+    match skills::write_plugin(cfg.refine_preview) {
         Ok(at) => tracing::info!("session skills at {}", at.display()),
         Err(e) => tracing::warn!("could not write the session skills: {e:#}"),
     }
@@ -493,12 +493,12 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     phases.mark("records");
     adopt_existing_worktrees(&app).await?;
     app.restore_sessions(records.clone()).await;
-    // The queue and grill files of sessions that no longer exist, swept once here
+    // The queue and refine files of sessions that no longer exist, swept once here
     // rather than inside `restore_sessions`, which tests call over a shared dir.
     {
         let known: std::collections::HashSet<_> = records.iter().map(|r| r.id).collect();
         orchd::queue::prune(&known);
-        orchd::grill::prune(&known);
+        orchd::refine::prune(&known);
         orchd::shown::prune(&known);
     }
     /* **"Start empty" is written down before `ready`, not left to the first
@@ -847,9 +847,9 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/ask", post(api::ask))
         .route("/api/session/:id/ask/:ask/wait", get(api::ask_wait))
         .route("/api/session/:id/answer", post(api::answer))
-        // Grill and Preview's queue (`crate::queue`). The page's four on the app
+        // Refine and Preview's queue (`crate::queue`). The page's four on the app
         // token; `inbox` is `orch wait`, on the session's ask token. All refuse
-        // while `grill_preview` is off.
+        // while `refine_preview` is off.
         .route("/api/session/:id/queue", get(api::queue_get))
         .route("/api/session/:id/queue/item", post(api::queue_add))
         .route(
@@ -858,12 +858,12 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         )
         .route("/api/session/:id/queue/send", post(api::queue_send))
         .route("/api/session/:id/inbox", get(api::queue_inbox))
-        // The grill: the page reads it and starts it; the agent writes it.
-        .route("/api/session/:id/grill", get(api::grill_get))
-        .route("/api/session/:id/grill/start", post(api::grill_start))
-        .route("/api/session/:id/grill-new", post(api::grill_new))
-        .route("/api/session/:id/grill-patch", post(api::grill_patch))
-        .route("/api/session/:id/grill-finish", post(api::grill_finish))
+        // The refinement: the page reads it and starts it; the agent writes it.
+        .route("/api/session/:id/refine", get(api::refine_get))
+        .route("/api/session/:id/refine/start", post(api::refine_start))
+        .route("/api/session/:id/refine-new", post(api::refine_new))
+        .route("/api/session/:id/refine-patch", post(api::refine_patch))
+        .route("/api/session/:id/refine-finish", post(api::refine_finish))
         .route("/api/session/:id/preview-open", post(api::preview_open))
         .route("/api/session/:id/delete", post(api::delete_session))
         .route("/api/worktree", post(api::new_worktree))
@@ -2231,9 +2231,9 @@ mod tests {
         };
         assert_eq!(
             features(argv(
-                "orchd --main /x --feature grill_preview --announce --feature other"
+                "orchd --main /x --feature refine_preview --announce --feature other"
             )),
-            ["grill_preview", "other"]
+            ["refine_preview", "other"]
         );
         assert!(features(argv("orchd --main /x --feature")).is_empty());
     }

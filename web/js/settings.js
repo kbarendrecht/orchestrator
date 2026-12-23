@@ -404,12 +404,12 @@ let featuresLoading = false;
 /** Read the app's features into their checkboxes, disabled until the host
  *  answers, as the usage ping's box is. */
 async function loadFeatures() {
-  const box = ctl('setgrill');
+  const box = ctl('setrefine');
   box.disabled = true;
   featuresLoading = true;
   try {
     await featuresSaving;
-    box.checked = !!(await getHost('/api/host/features')).grill_preview;
+    box.checked = !!(await getHost('/api/host/features')).refine_preview;
     box.disabled = false;
   } catch (e) {
     $('setnote').textContent = `could not read the features: ${reason(e)}`;
@@ -421,12 +421,12 @@ async function loadFeatures() {
 /** Write the features to `host.json` and restart the app: each daemon reads
  *  them only as its `--feature` at start, so a save alone changes nothing. */
 function saveFeatures() {
-  const box = ctl('setgrill');
+  const box = ctl('setrefine');
   const on = !!box.checked;
   box.disabled = true;
   featuresSaving = (async () => {
     try {
-      await callHost('/api/host/features', { grill_preview: on });
+      await callHost('/api/host/features', { refine_preview: on });
     } catch (e) {
       box.checked = !on;
       $('setnote').textContent = `could not save the features: ${reason(e)}`;
@@ -1185,7 +1185,7 @@ function setupSettings() {
   $('wsup').onclick = () => saveWheel(setWheel(stepped(wheelSpeed + WHEEL.step)));
   $('wsreset').onclick = () => saveWheel(setWheel(WHEEL.def));
   ctl('setping').onchange = () => void saveUsagePing();
-  ctl('setgrill').onchange = () => void saveFeatures();
+  ctl('setrefine').onchange = () => void saveFeatures();
   ctl('setvoice').onchange = () => void saveVoice();
   $('setvoiceremove').onclick = () => void removeVoiceModel();
   ctl('thcompact').checked = railCompact();

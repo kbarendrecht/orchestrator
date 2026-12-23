@@ -165,142 +165,6 @@ may_be_live: boolean, agent: Agent, };
  */
 export type Gate = { "gate": "dirty", files: Array<string>, } | { "gate": "rebasing" } | { "gate": "fix_pr_running" };
 
-/**
- * One bar. Named after an option, it lights up while that option is marked.
- */
-export type GrillBar = { label: string, value: number, };
-
-/**
- * A session's grill.
- */
-export type GrillBoard = { title: string, 
-/**
- * The latest round. Starts at 1.
- */
-round: number, questions: Array<GrillQuestion>, finished: GrillFinished | null, };
-
-/**
- * Numbers for the page to draw: bars that compare, or lines over something that
- * runs. Numbers and never a drawing, because a bar placed by hand can be the wrong
- * length and still look right.
- */
-export type GrillChart = { 
-/**
- * Where the numbers come from: the command, the file, the run. Required, so a
- * chart cannot show a guess as a measurement.
- */
-source: string, unit: string, 
-/**
- * What the lines run along. Unused by bars.
- */
-x_unit: string, bars: Array<GrillBar>, lines: Array<GrillLine>, };
-
-/**
- * One answer the human may pick.
- */
-export type GrillChoice = { label: string, 
-/**
- * What picking it means or costs, one line under the label.
- */
-detail: string, 
-/**
- * A page in the session's worktree that shows this answer, for a question
- * about how something looks. The Grill tab draws it on the question's card
- * while the answer is marked.
- */
-show: string | null, 
-/**
- * What the code would be with this answer, in a fenced block.
- */
-code: string | null, };
-
-/**
- * How a grill ended.
- */
-export type GrillFinished = { 
-/**
- * Where the agent wrote the plan, for the closing card to name. Never opened:
- * it is the agent's memory, not a page for you.
- */
-plan: string | null, at_ms: number, };
-
-/**
- * One line, as `[x, y]` points from left to right.
- */
-export type GrillLine = { label: string, points: Array<[number, number]>, };
-
-/**
- * One question on the board.
- */
-export type GrillQuestion = { 
-/**
- * The agent's own id, `q1`. The answer comes back under it.
- */
-id: string, 
-/**
- * Which round asked it. Set by the daemon, never by the agent.
- */
-round: number, title: string, 
-/**
- * The context a reader needs to decide, in a sentence or two.
- */
-body: string, 
-/**
- * Why the recommendation: `file:line`, a measurement, a precedent.
- */
-evidence: string, options: Array<GrillChoice>, 
-/**
- * The page for an option that shows none of its own: how it looks now.
- */
-show: string | null, 
-/**
- * A CSS selector in those pages, for the card to zoom in on. The whole screen
- * without one, or on a page that has no such element.
- */
-focus: string | null, 
-/**
- * The code for an option that names none of its own: how it is now.
- */
-code: string | null, chart: GrillChart | null, 
-/**
- * The option the agent recommends, by index. The page marks it, and Enter
- * takes it, so a reader who agrees answers in one key.
- */
-recommended: number | null, 
-/**
- * Who raised it, when not the agent itself: a reviewer, say.
- */
-from: string | null, 
-/**
- * What was decided, once delivered. Set by the daemon on delivery.
- */
-answer: string | null, 
-/**
- * The agent's answers to notes sent on this question, oldest first.
- */
-replies: Array<string>, };
-
-/**
- * What the snapshot carries: enough for the tab's count and the rail's line, and
- * not the questions, which only the page that shows them asks for.
- */
-export type GrillSummary = { title: string, round: number, 
-/**
- * Questions with no answer yet.
- */
-open: number, 
-/**
- * How many replies the agent has written. The page rereads the board when this
- * summary changes, and a reply changes nothing else in it.
- */
-replies: number, finished: boolean, 
-/**
- * The topic of a grill the page started whose round 1 the agent has not
- * written yet. The rest describes the board before it: a finished one, or none
- * (`round` 0).
- */
-starting: string | null, };
-
 export type Health = { "health": "starting" } | { "health": "ok" } | { "health": "failing", summary: string, } | { "health": "dead" };
 
 /**
@@ -550,7 +414,7 @@ waiting: boolean, };
  */
 export type QueueItem = { id: string, 
 /**
- * Which part of the page made it: `grill`, `preview`, `start`. Free text the
+ * Which part of the page made it: `refine`, `preview`, `start`. Free text the
  * daemon only checks for shape, so a new source is a page change and no more.
  */
 source: string, 
@@ -568,6 +432,142 @@ at_ms: number, };
  * taken is removed, because the agent's own context is its record from then on.
  */
 export type QueueItemState = "staged" | "sent";
+
+/**
+ * One bar. Named after an option, it lights up while that option is marked.
+ */
+export type RefineBar = { label: string, value: number, };
+
+/**
+ * A session's refinement.
+ */
+export type RefineBoard = { title: string, 
+/**
+ * The latest round. Starts at 1.
+ */
+round: number, questions: Array<RefineQuestion>, finished: RefineFinished | null, };
+
+/**
+ * Numbers for the page to draw: bars that compare, or lines over something that
+ * runs. Numbers and never a drawing, because a bar placed by hand can be the wrong
+ * length and still look right.
+ */
+export type RefineChart = { 
+/**
+ * Where the numbers come from: the command, the file, the run. Required, so a
+ * chart cannot show a guess as a measurement.
+ */
+source: string, unit: string, 
+/**
+ * What the lines run along. Unused by bars.
+ */
+x_unit: string, bars: Array<RefineBar>, lines: Array<RefineLine>, };
+
+/**
+ * One answer the human may pick.
+ */
+export type RefineChoice = { label: string, 
+/**
+ * What picking it means or costs, one line under the label.
+ */
+detail: string, 
+/**
+ * A page in the session's worktree that shows this answer, for a question
+ * about how something looks. The Refine tab draws it on the question's card
+ * while the answer is marked.
+ */
+show: string | null, 
+/**
+ * What the code would be with this answer, in a fenced block.
+ */
+code: string | null, };
+
+/**
+ * How a refinement ended.
+ */
+export type RefineFinished = { 
+/**
+ * Where the agent wrote the plan, for the closing card to name. Never opened:
+ * it is the agent's memory, not a page for you.
+ */
+plan: string | null, at_ms: number, };
+
+/**
+ * One line, as `[x, y]` points from left to right.
+ */
+export type RefineLine = { label: string, points: Array<[number, number]>, };
+
+/**
+ * One question on the board.
+ */
+export type RefineQuestion = { 
+/**
+ * The agent's own id, `q1`. The answer comes back under it.
+ */
+id: string, 
+/**
+ * Which round asked it. Set by the daemon, never by the agent.
+ */
+round: number, title: string, 
+/**
+ * The context a reader needs to decide, in a sentence or two.
+ */
+body: string, 
+/**
+ * Why the recommendation: `file:line`, a measurement, a precedent.
+ */
+evidence: string, options: Array<RefineChoice>, 
+/**
+ * The page for an option that shows none of its own: how it looks now.
+ */
+show: string | null, 
+/**
+ * A CSS selector in those pages, for the card to zoom in on. The whole screen
+ * without one, or on a page that has no such element.
+ */
+focus: string | null, 
+/**
+ * The code for an option that names none of its own: how it is now.
+ */
+code: string | null, chart: RefineChart | null, 
+/**
+ * The option the agent recommends, by index. The page marks it, and Enter
+ * takes it, so a reader who agrees answers in one key.
+ */
+recommended: number | null, 
+/**
+ * Who raised it, when not the agent itself: a reviewer, say.
+ */
+from: string | null, 
+/**
+ * What was decided, once delivered. Set by the daemon on delivery.
+ */
+answer: string | null, 
+/**
+ * The agent's answers to notes sent on this question, oldest first.
+ */
+replies: Array<string>, };
+
+/**
+ * What the snapshot carries: enough for the tab's count and the rail's line, and
+ * not the questions, which only the page that shows them asks for.
+ */
+export type RefineSummary = { title: string, round: number, 
+/**
+ * Questions with no answer yet.
+ */
+open: number, 
+/**
+ * How many replies the agent has written. The page rereads the board when this
+ * summary changes, and a reply changes nothing else in it.
+ */
+replies: number, finished: boolean, 
+/**
+ * The topic of a refinement the page started whose round 1 the agent has not
+ * written yet. The rest describes the board before it: a finished one, or none
+ * (`round` 0).
+ */
+starting: string | null, };
 
 export type Repos = { 
 /**
@@ -642,19 +642,19 @@ has_transcript: boolean,
 interaction: Interaction | null, 
 /**
  * What is staged and sent for this session's agent, and whether it is waiting
- * in `orch wait`. `None` while `grill_preview` is off, so the page draws
+ * in `orch wait`. `None` while `refine_preview` is off, so the page draws
  * nothing for a feature this checkout has not turned on.
  */
 queue: QueueCounts | null, 
 /**
- * The session's grill, in summary: its title, round and how many questions are
- * open. `None` without one, and always while `grill_preview` is off.
+ * The session's refinement, in summary: its title, round and how many questions are
+ * open. `None` without one, and always while `refine_preview` is off.
  */
-grill: GrillSummary | null, 
+refine: RefineSummary | null, 
 /**
  * The page this session shows on its Preview tab, relative to its directory,
  * and how often it was opened — a new count is the tab's cue to reload. `None`
- * until `orch preview open`, and always while `grill_preview` is off.
+ * until `orch preview open`, and always while `refine_preview` is off.
  */
 preview: ShownPage | null, 
 /**
@@ -762,13 +762,13 @@ export type Snapshot = {
  */
 tracker_server: string | null, 
 /**
- * Whether this checkout has Grill and Preview turned on (`grill_preview` in the
+ * Whether this checkout has Refine and Preview turned on (`refine_preview` in the
  * config). The page draws their tabs only when it is set.
  */
-grill_preview: boolean, 
+refine_preview: boolean, 
 /**
  * The checkout's dev server address (`preview_url`), for `orch preview
- * capture` to default to. `None` when unset or while `grill_preview` is off.
+ * capture` to default to. `None` when unset or while `refine_preview` is off.
  */
 preview_url: string | null, 
 /**

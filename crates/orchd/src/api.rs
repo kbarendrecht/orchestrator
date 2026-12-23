@@ -184,14 +184,14 @@ fn is_ask_route(path: &str) -> bool {
         // `orch wait`. Not `/wait`, which is the ask box's, and not `/queue`, the
         // page's view of the same queue on the app token.
         "/inbox",
-        // `orch grill new | patch | finish`. Hyphenated so no SPA route on a
-        // session can end the same way; the page's own is `/grill`.
-        "/grill-new",
-        "/grill-patch",
-        "/grill-finish",
+        // `orch refine new | patch | finish`. Hyphenated so no SPA route on a
+        // session can end the same way; the page's own is `/refine`.
+        "/refine-new",
+        "/refine-patch",
+        "/refine-finish",
         // `orch preview open`. The page's own reads go through `preview.rs`.
         "/preview-open",
-        // `orch done`. Hyphenated like the grill's, so no SPA route matches it.
+        // `orch done`. Hyphenated like the refinement's, so no SPA route matches it.
         "/pass-done",
     ];
     path.starts_with("/api/session/") && ASK_ROUTES.iter().any(|s| path.ends_with(s))
@@ -1187,7 +1187,7 @@ pub(crate) async fn ask_token_ok(
 
 /// How long one `orch wait` poll holds on Codex before answering "not yet".
 ///
-/// **Measured, and the reason this differs by agent** (`docs/grill-preview.md`,
+/// **Measured, and the reason this differs by agent** (`docs/refine-preview.md`,
 /// phase 0). Codex 0.166 hands a shell call back to the model after about thirty
 /// seconds while it is still running, and whether the model then keeps polling is
 /// its own choice — one run did, one ended the turn. So on Codex the call has to
@@ -1207,9 +1207,9 @@ fn inbox_wait(agent: crate::agent::Agent) -> (u64, bool) {
 
 /// The refusal every queue route gives while the checkout has not turned it on.
 fn queue_on(app: &AppState) -> Result<(), ApiError> {
-    if !app.cfg.grill_preview {
+    if !app.cfg.refine_preview {
         refuse!(
-            "grill and preview are off in this checkout: set \"grill_preview\": true in its \
+            "refine and preview are off in this checkout: set \"refine_preview\": true in its \
              config.json and restart the app"
         );
     }
@@ -1432,7 +1432,7 @@ pub async fn queue_inbox(
             // Settled as it is delivered, under the same lock: the board then says
             // what was decided at exactly the moment the agent learns it.
             if !items.is_empty() {
-                inner.with_grill(id, "settle answers", |b| {
+                inner.with_refine(id, "settle answers", |b| {
                     let changed = b.as_mut().is_some_and(|b| b.settle(&items));
                     ((), changed)
                 });
@@ -1453,12 +1453,12 @@ pub async fn queue_inbox(
 }
 
 // ---------------------------------------------------------------------------
-// The grill: the agent writes the board, the page answers through the queue
+// The refinement: the agent writes the board, the page answers through the queue
 // ---------------------------------------------------------------------------
 
-/// The page's view of the grill: the board, and the session's queue beside it, so
+/// The page's view of the refinement: the board, and the session's queue beside it, so
 /// one request draws the tab — which answers are staged is the queue's to say.
-pub async fn grill_get(
+pub async fn refine_get(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<serde_json::Value> {
@@ -1470,7 +1470,7 @@ pub async fn grill_get(
     let waiting = app.waiting_on_queue(id);
     let queue = inner.queues.get(&id).cloned().unwrap_or_default();
     Ok(Json(json!({
-        "board": inner.grills.get(&id),
+        "board": inner.refinements.get(&id),
         "items": queue.items,
         "counts": queue.counts(waiting),
     })))
@@ -1481,8 +1481,8 @@ pub async fn grill_get(
 async fn checked_pages(
     app: &AppState,
     id: Uuid,
-    mut questions: Vec<crate::grill::Question>,
-) -> Result<Vec<crate::grill::Question>, ApiError> {
+    mut questions: Vec<crate::refine::Question>,
+) -> Result<Vec<crate::refine::Question>, ApiError> {
     let cwd = app
         .inner
         .read()
@@ -1492,19 +1492,19 @@ async fn checked_pages(
         .ok_or_else(|| crate::state::no_such_session(id))?
         .cwd
         .clone();
-    let checked = crate::proc::run_blocking("checking a grill's pages", move || {
-        crate::grill::check_pages(&cwd, &mut questions).map(|()| questions)
+    let checked = crate::proc::run_blocking("checking a refinement's pages", move || {
+        crate::refine::check_pages(&cwd, &mut questions).map(|()| questions)
     })
     .await?;
     checked.map_err(|e| ApiError(anyhow::anyhow!(e)))
 }
 
-/// `orch grill new`: start a grill, round 1.
-pub async fn grill_new(
+/// `orch refine new`: start a refinement, round 1.
+pub async fn refine_new(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
     headers: axum::http::HeaderMap,
-    Json(mut body): Json<crate::grill::NewBody>,
+    Json(mut body): Json<crate::refine::NewBody>,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
     queue_on(&app)?;
@@ -1514,32 +1514,35 @@ pub async fn grill_new(
         if !inner.sessions.contains_key(&id) {
             return Err(crate::state::no_such_session(id).into());
         }
-        let started = inner.with_grill(id, "start a grill", |b| {
-            match crate::grill::Board::start(b.as_ref(), body) {
-                Ok(board) => {
-                    let summary = board.summary();
-                    *b = Some(board);
-                    (Ok(summary), true)
-                }
-                Err(e) => (Err(e), false),
-            }
-        });
+        let started =
+            inner.with_refine(
+                id,
+                "start a refinement",
+                |b| match crate::refine::Board::start(b.as_ref(), body) {
+                    Ok(board) => {
+                        let summary = board.summary();
+                        *b = Some(board);
+                        (Ok(summary), true)
+                    }
+                    Err(e) => (Err(e), false),
+                },
+            );
         if started.is_ok() {
-            inner.grill_starts.remove(&id);
+            inner.refine_starts.remove(&id);
         }
         started
     };
     let summary = started.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
     app.notify().await;
-    Ok(Json(json!({ "grill": summary })))
+    Ok(Json(json!({ "refine": summary })))
 }
 
-/// `orch grill patch`: a new round, replies to notes, or both.
-pub async fn grill_patch(
+/// `orch refine patch`: a new round, replies to notes, or both.
+pub async fn refine_patch(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
     headers: axum::http::HeaderMap,
-    Json(mut body): Json<crate::grill::PatchBody>,
+    Json(mut body): Json<crate::refine::PatchBody>,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
     queue_on(&app)?;
@@ -1549,9 +1552,9 @@ pub async fn grill_patch(
         if !inner.sessions.contains_key(&id) {
             return Err(crate::state::no_such_session(id).into());
         }
-        inner.with_grill(id, "patch the grill", |b| match b.as_mut() {
+        inner.with_refine(id, "patch the refinement", |b| match b.as_mut() {
             None => (
-                Err("no grill here yet; start one with `orch grill new`".to_string()),
+                Err("no refinement here yet; start one with `orch refine new`".to_string()),
                 false,
             ),
             Some(board) => match board.patch(body) {
@@ -1562,21 +1565,21 @@ pub async fn grill_patch(
     };
     let summary = patched.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
     app.notify().await;
-    Ok(Json(json!({ "grill": summary })))
+    Ok(Json(json!({ "refine": summary })))
 }
 
 #[derive(Deserialize)]
-pub struct GrillFinishBody {
+pub struct RefineFinishBody {
     #[serde(default)]
     pub plan: Option<String>,
 }
 
-/// `orch grill finish`: close the grill, naming the plan the agent wrote.
-pub async fn grill_finish(
+/// `orch refine finish`: close the refinement, naming the plan the agent wrote.
+pub async fn refine_finish(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
     headers: axum::http::HeaderMap,
-    Json(body): Json<GrillFinishBody>,
+    Json(body): Json<RefineFinishBody>,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
     queue_on(&app)?;
@@ -1585,8 +1588,8 @@ pub async fn grill_finish(
         if !inner.sessions.contains_key(&id) {
             return Err(crate::state::no_such_session(id).into());
         }
-        inner.with_grill(id, "finish the grill", |b| match b.as_mut() {
-            None => (Err("no grill here to finish".to_string()), false),
+        inner.with_refine(id, "finish the refinement", |b| match b.as_mut() {
+            None => (Err("no refinement here to finish".to_string()), false),
             Some(board) => match board.finish(body.plan.filter(|p| !p.trim().is_empty()), now_ms())
             {
                 Ok(()) => (Ok(board.summary()), true),
@@ -1596,7 +1599,7 @@ pub async fn grill_finish(
     };
     let summary = finished.map_err(|e| ApiError(anyhow::anyhow!(e)))?;
     app.notify().await;
-    Ok(Json(json!({ "grill": summary })))
+    Ok(Json(json!({ "refine": summary })))
 }
 
 #[derive(Deserialize)]
@@ -1633,10 +1636,10 @@ pub async fn preview_open(
 
 /// The skills a tab may start. A list rather than any name, so the page cannot be
 /// made to type an arbitrary command into a session.
-const STARTABLE: &[&str] = &["grill", "preview"];
+const STARTABLE: &[&str] = &["refine", "preview"];
 
 #[derive(Deserialize)]
-pub struct GrillStartBody {
+pub struct RefineStartBody {
     pub skill: String,
     #[serde(default)]
     pub topic: String,
@@ -1649,10 +1652,10 @@ pub struct GrillStartBody {
 /// wait itself is holding off. So while it waits, the start travels as a queue item
 /// sent at once, which `orch wait` returns; otherwise it is typed the way
 /// [`tell_session`] types any message, asleep and mid-turn sessions included.
-pub async fn grill_start(
+pub async fn refine_start(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
-    Json(body): Json<GrillStartBody>,
+    Json(body): Json<RefineStartBody>,
 ) -> ApiResult<serde_json::Value> {
     queue_on(&app)?;
     if !STARTABLE.contains(&body.skill.as_str()) {
@@ -1662,7 +1665,7 @@ pub async fn grill_start(
     if topic.len() > 400 {
         refuse!("a topic is a line, not a page: keep it under 400 characters");
     }
-    let grill = body.skill == "grill";
+    let refine = body.skill == "refine";
     let (agent, waiting) = {
         let mut inner = app.inner.write().await;
         let s = inner
@@ -1670,20 +1673,20 @@ pub async fn grill_start(
             .get(&id)
             .ok_or_else(|| crate::state::no_such_session(id))?;
         let (agent, live) = (s.agent, s.state.is_live());
-        // One grill at a time: a second line typed while the agent still reads the
-        // first starts a second grill on top of it. Taken under the same lock as the
+        // One refine at a time: a second line typed while the agent still reads the
+        // first starts a second refine on top of it. Taken under the same lock as the
         // check, so two clicks cannot both pass.
-        if grill {
-            if live && inner.grill_starts.contains_key(&id) {
-                refuse!("a grill is already starting here; round 1 shows on the Grill tab once the agent writes it");
+        if refine {
+            if live && inner.refine_starts.contains_key(&id) {
+                refuse!("a refinement is already starting here; round 1 shows on the Refine tab once the agent writes it");
             }
-            inner.grill_starts.insert(id, topic.to_string());
+            inner.refine_starts.insert(id, topic.to_string());
         }
         (agent, app.waiting_on_queue(id))
     };
     let started = start_skill(&app, id, agent, &body.skill, topic, waiting).await;
-    if grill && started.is_err() {
-        app.inner.write().await.grill_starts.remove(&id);
+    if refine && started.is_err() {
+        app.inner.write().await.refine_starts.remove(&id);
     }
     app.notify().await;
     started
@@ -4945,14 +4948,14 @@ mod tests {
         let e = queue_add(
             State(app.clone()),
             Path(id),
-            item("grill", "q1", "yes", false),
+            item("refine", "q1", "yes", false),
         )
         .await
         .map(|_| ())
         .map_err(err)
         .expect_err("staged with the flag off");
         assert!(
-            e.contains("grill_preview"),
+            e.contains("refine_preview"),
             "the refusal does not name the flag: {e}"
         );
         assert!(queue_get(State(app.clone()), Path(id)).await.is_err());
@@ -4966,7 +4969,7 @@ mod tests {
             .sessions
             .iter()
             .all(|s| s.queue.is_none()));
-        assert!(!app.snapshot().await.grill_preview);
+        assert!(!app.snapshot().await.refine_preview);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4975,7 +4978,7 @@ mod tests {
     /// file are empty after.
     #[tokio::test]
     async fn a_send_releases_the_wait_the_agent_is_sitting_in() {
-        let (app, dir) = crate::testutil::app_with("queue-send", r#""grill_preview":true"#);
+        let (app, dir) = crate::testutil::app_with("queue-send", r#""refine_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
 
         let mut wrong = axum::http::HeaderMap::new();
@@ -4990,7 +4993,7 @@ mod tests {
         let _ = queue_add(
             State(app.clone()),
             Path(id),
-            item("grill", "q1", "In the daemon", false),
+            item("refine", "q1", "In the daemon", false),
         )
         .await
         .map_err(err)
@@ -5052,12 +5055,12 @@ mod tests {
     /// A Send while the agent is busy is not lost: the next wait returns it at once.
     #[tokio::test]
     async fn a_send_before_the_wait_is_returned_by_the_next_one() {
-        let (app, dir) = crate::testutil::app_with("queue-early", r#""grill_preview":true"#);
+        let (app, dir) = crate::testutil::app_with("queue-early", r#""refine_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Codex).await;
         let _ = queue_add(
             State(app.clone()),
             Path(id),
-            item("grill", "q2", "No", false),
+            item("refine", "q2", "No", false),
         )
         .await
         .map_err(err)
@@ -5082,12 +5085,12 @@ mod tests {
     /// goes through the queue at once — and must not take staged answers with it.
     #[tokio::test]
     async fn an_item_sent_now_needs_no_send_and_leaves_the_staged_ones() {
-        let (app, dir) = crate::testutil::app_with("queue-now", r#""grill_preview":true"#);
+        let (app, dir) = crate::testutil::app_with("queue-now", r#""refine_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let _ = queue_add(
             State(app.clone()),
             Path(id),
-            item("grill", "q1", "staged", false),
+            item("refine", "q1", "staged", false),
         )
         .await
         .map_err(err)
@@ -5127,13 +5130,13 @@ mod tests {
     /// Send with nothing staged is a mistake to say, and a sent item is the agent's.
     #[tokio::test]
     async fn a_sent_item_stays_sent_and_an_empty_send_is_refused() {
-        let (app, dir) = crate::testutil::app_with("queue-rules", r#""grill_preview":true"#);
+        let (app, dir) = crate::testutil::app_with("queue-rules", r#""refine_preview":true"#);
         let (id, _) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         assert!(queue_send(State(app.clone()), Path(id)).await.is_err());
         let added = queue_add(
             State(app.clone()),
             Path(id),
-            item("grill", "q1", "yes", false),
+            item("refine", "q1", "yes", false),
         )
         .await
         .map_err(err)
@@ -5159,7 +5162,7 @@ mod tests {
     /// which is how a closed connection ends a handler — no line after it runs.
     #[tokio::test]
     async fn a_dropped_wait_stops_counting_as_waiting() {
-        let (app, dir) = crate::testutil::app_with("queue-drop", r#""grill_preview":true"#);
+        let (app, dir) = crate::testutil::app_with("queue-drop", r#""refine_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let waiter = tokio::spawn({
             let (app, agent) = (app.clone(), agent.clone());
@@ -5220,19 +5223,19 @@ mod tests {
     /// the queue on disk and puts it back under the same session.
     #[tokio::test]
     async fn a_staged_item_survives_a_restart() {
-        let (app, dir) = crate::testutil::app_with("queue-restart", r#""grill_preview":true"#);
+        let (app, dir) = crate::testutil::app_with("queue-restart", r#""refine_preview":true"#);
         let (id, _) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let _ = queue_add(
             State(app.clone()),
             Path(id),
-            item("grill", "q1", "In the daemon", false),
+            item("refine", "q1", "In the daemon", false),
         )
         .await
         .map_err(err)
         .unwrap();
         let record = crate::store::SessionRecord::of(&app.inner.read().await.sessions[&id]);
 
-        let again = crate::testutil::app_at(&dir, r#""grill_preview":true"#);
+        let again = crate::testutil::app_at(&dir, r#""refine_preview":true"#);
         again.restore_sessions(vec![record]).await;
         let back = queue_get(State(again.clone()), Path(id))
             .await
@@ -5242,7 +5245,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn grill_question(id: &str) -> crate::grill::Question {
+    fn refine_question(id: &str) -> crate::refine::Question {
         serde_json::from_value(json!({
             "id": id,
             "title": format!("What about {id}?"),
@@ -5252,36 +5255,36 @@ mod tests {
         .unwrap()
     }
 
-    /// The whole grill loop over the real routes: the agent starts a round, the
+    /// The whole refine loop over the real routes: the agent starts a round, the
     /// page stages an answer and a note, Send hands both to `orch wait`, the answer
     /// settles its question and the note does not, and a reply and a second round
     /// follow.
     #[tokio::test]
-    async fn a_grill_round_trips_and_settles_what_was_answered() {
-        let (app, dir) = crate::testutil::app_with("grill-loop", r#""grill_preview":true"#);
+    async fn a_refine_round_trips_and_settles_what_was_answered() {
+        let (app, dir) = crate::testutil::app_with("refine-loop", r#""refine_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
 
-        let started = grill_new(
+        let started = refine_new(
             State(app.clone()),
             Path(id),
             agent.clone(),
-            Json(crate::grill::NewBody {
+            Json(crate::refine::NewBody {
                 title: "placement".into(),
-                questions: vec![grill_question("q1"), grill_question("q2")],
+                questions: vec![refine_question("q1"), refine_question("q2")],
                 replace: false,
             }),
         )
         .await
         .map_err(err)
         .unwrap();
-        assert_eq!(started.0["grill"]["open"], 2);
+        assert_eq!(started.0["refine"]["open"], 2);
         let seen = app.snapshot().await;
         let summary = seen
             .sessions
             .iter()
             .find(|s| s.id == id)
             .unwrap()
-            .grill
+            .refine
             .clone()
             .unwrap();
         assert_eq!((summary.round, summary.open), (1, 2));
@@ -5289,7 +5292,7 @@ mod tests {
         let _ = queue_add(
             State(app.clone()),
             Path(id),
-            item(crate::grill::ANSWER, "q1", "Yes", false),
+            item(crate::refine::ANSWER, "q1", "Yes", false),
         )
         .await
         .map_err(err)
@@ -5297,7 +5300,7 @@ mod tests {
         let _ = queue_add(
             State(app.clone()),
             Path(id),
-            item(crate::grill::NOTE, "q2", "why not both?", false),
+            item(crate::refine::NOTE, "q2", "why not both?", false),
         )
         .await
         .map_err(err)
@@ -5312,7 +5315,7 @@ mod tests {
             .unwrap();
         assert_eq!(got.0["items"].as_array().unwrap().len(), 2);
 
-        let page = grill_get(State(app.clone()), Path(id))
+        let page = refine_get(State(app.clone()), Path(id))
             .await
             .map_err(err)
             .unwrap();
@@ -5322,13 +5325,13 @@ mod tests {
             "a note settled q2"
         );
 
-        let patched = grill_patch(
+        let patched = refine_patch(
             State(app.clone()),
             Path(id),
             agent.clone(),
             Json(
                 serde_json::from_value(json!({
-                    "questions": [grill_question("q3")],
+                    "questions": [refine_question("q3")],
                     "replies": [{"id": "q2", "text": "both costs two routes"}]
                 }))
                 .unwrap(),
@@ -5339,12 +5342,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             (
-                patched.0["grill"]["round"].as_u64(),
-                patched.0["grill"]["open"].as_u64()
+                patched.0["refine"]["round"].as_u64(),
+                patched.0["refine"]["open"].as_u64()
             ),
             (Some(2), Some(2))
         );
-        let page = grill_get(State(app.clone()), Path(id))
+        let page = refine_get(State(app.clone()), Path(id))
             .await
             .map_err(err)
             .unwrap();
@@ -5353,19 +5356,19 @@ mod tests {
             "both costs two routes"
         );
 
-        let done = grill_finish(
+        let done = refine_finish(
             State(app.clone()),
             Path(id),
             agent.clone(),
-            Json(GrillFinishBody {
+            Json(RefineFinishBody {
                 plan: Some(".plan/placement.md".into()),
             }),
         )
         .await
         .map_err(err)
         .unwrap();
-        assert_eq!(done.0["grill"]["finished"], true);
-        let page = grill_get(State(app.clone()), Path(id))
+        assert_eq!(done.0["refine"]["finished"], true);
+        let page = refine_get(State(app.clone()), Path(id))
             .await
             .map_err(err)
             .unwrap();
@@ -5373,35 +5376,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The agent's grill routes take only this session's own token, and refuse
+    /// The agent's refine routes take only this session's own token, and refuse
     /// with the flag off; a refused round leaves the board as it was.
     #[tokio::test]
-    async fn the_grill_routes_refuse_what_they_should() {
-        let (off, dir_off) = crate::testutil::app("grill-off");
+    async fn the_refine_routes_refuse_what_they_should() {
+        let (off, dir_off) = crate::testutil::app("refine-off");
         let (id, agent) = queue_session(&off, &dir_off, crate::agent::Agent::Claude).await;
         let body = || {
-            Json(crate::grill::NewBody {
+            Json(crate::refine::NewBody {
                 title: "t".into(),
-                questions: vec![grill_question("q1")],
+                questions: vec![refine_question("q1")],
                 replace: false,
             })
         };
-        let e = grill_new(State(off.clone()), Path(id), agent, body())
+        let e = refine_new(State(off.clone()), Path(id), agent, body())
             .await
             .map_err(err)
             .unwrap_err();
-        assert!(e.contains("grill_preview"), "{e}");
+        assert!(e.contains("refine_preview"), "{e}");
         let _ = std::fs::remove_dir_all(&dir_off);
 
-        let (app, dir) = crate::testutil::app_with("grill-refuse", r#""grill_preview":true"#);
+        let (app, dir) = crate::testutil::app_with("refine-refuse", r#""refine_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let mut wrong = axum::http::HeaderMap::new();
         wrong.insert("x-orch-ask", "not-the-token".parse().unwrap());
-        assert!(grill_new(State(app.clone()), Path(id), wrong, body())
+        assert!(refine_new(State(app.clone()), Path(id), wrong, body())
             .await
             .is_err());
         assert!(
-            grill_patch(
+            refine_patch(
                 State(app.clone()),
                 Path(id),
                 agent.clone(),
@@ -5409,29 +5412,29 @@ mod tests {
             )
             .await
             .is_err(),
-            "a patch with no grill was taken"
+            "a patch with no refinement was taken"
         );
-        let _ = grill_new(State(app.clone()), Path(id), agent.clone(), body())
+        let _ = refine_new(State(app.clone()), Path(id), agent.clone(), body())
             .await
             .map_err(err)
             .unwrap();
-        let before = app.inner.read().await.grills.get(&id).cloned();
-        let bad = grill_patch(
+        let before = app.inner.read().await.refinements.get(&id).cloned();
+        let bad = refine_patch(
             State(app.clone()),
             Path(id),
             agent.clone(),
-            Json(serde_json::from_value(json!({"questions":[grill_question("q1")]})).unwrap()),
+            Json(serde_json::from_value(json!({"questions":[refine_question("q1")]})).unwrap()),
         )
         .await
         .map_err(err)
         .unwrap_err();
         assert!(bad.contains("used twice"), "{bad}");
-        assert_eq!(app.inner.read().await.grills.get(&id).cloned(), before);
+        assert_eq!(app.inner.read().await.refinements.get(&id).cloned(), before);
         assert!(
-            grill_new(State(app.clone()), Path(id), agent, body())
+            refine_new(State(app.clone()), Path(id), agent, body())
                 .await
                 .is_err(),
-            "an open grill was replaced"
+            "an open refinement was replaced"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5441,15 +5444,15 @@ mod tests {
     /// start then shows in the snapshot, refuses a second, and clears on round 1.
     #[tokio::test]
     async fn a_start_while_the_agent_waits_travels_through_the_queue_and_shows_until_round_one() {
-        let (app, dir) = crate::testutil::app_with("grill-start", r#""grill_preview":true"#);
+        let (app, dir) = crate::testutil::app_with("refine-start", r#""refine_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Codex).await;
         let start = |skill: &str| {
-            Json(GrillStartBody {
+            Json(RefineStartBody {
                 skill: skill.into(),
                 topic: "the placement".into(),
             })
         };
-        assert!(grill_start(State(app.clone()), Path(id), start("rm -rf"))
+        assert!(refine_start(State(app.clone()), Path(id), start("rm -rf"))
             .await
             .is_err());
 
@@ -5458,7 +5461,7 @@ mod tests {
             async move { queue_inbox(State(app), Path(id), agent).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let started = grill_start(State(app.clone()), Path(id), start("grill"))
+        let started = refine_start(State(app.clone()), Path(id), start("refine"))
             .await
             .map_err(err)
             .unwrap();
@@ -5471,39 +5474,39 @@ mod tests {
             .unwrap();
         assert_eq!(got.0["items"][0]["source"], "start");
         assert_eq!(
-            got.0["items"][0]["text"], "orchd:grill the placement",
+            got.0["items"][0]["text"], "orchd:refine the placement",
             "Codex's skill line"
         );
 
         // Until round 1 lands the snapshot says it is starting, and a second start
         // is refused rather than typed on top of the first.
-        let grill_of = |snap: crate::state::Snapshot| {
+        let refine_of = |snap: crate::state::Snapshot| {
             snap.sessions
                 .into_iter()
                 .find(|s| s.id == id)
                 .unwrap()
-                .grill
+                .refine
         };
-        let starting = grill_of(app.snapshot().await).expect("no grill while starting");
+        let starting = refine_of(app.snapshot().await).expect("no refinement while starting");
         assert_eq!(starting.starting.as_deref(), Some("the placement"));
-        assert!(grill_start(State(app.clone()), Path(id), start("grill"))
+        assert!(refine_start(State(app.clone()), Path(id), start("refine"))
             .await
             .is_err());
 
-        let _ = grill_new(
+        let _ = refine_new(
             State(app.clone()),
             Path(id),
             agent.clone(),
-            Json(crate::grill::NewBody {
+            Json(crate::refine::NewBody {
                 title: "placement".into(),
-                questions: vec![grill_question("q1")],
+                questions: vec![refine_question("q1")],
                 replace: false,
             }),
         )
         .await
         .map_err(err)
         .unwrap();
-        let landed = grill_of(app.snapshot().await).unwrap();
+        let landed = refine_of(app.snapshot().await).unwrap();
         assert_eq!(landed.starting, None, "round 1 did not clear the start");
         assert_eq!(landed.open, 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -6209,11 +6212,11 @@ mod tests {
             // app token, so a missing entry here would make the grant unreadable
             // and the refusal permanent.
             "/api/session/<id>/outside",
-            // `orch wait`, the agent's side of the Grill and Preview queue.
+            // `orch wait`, the agent's side of the Refine and Preview queue.
             "/api/session/<id>/inbox",
-            "/api/session/<id>/grill-new",
-            "/api/session/<id>/grill-patch",
-            "/api/session/<id>/grill-finish",
+            "/api/session/<id>/refine-new",
+            "/api/session/<id>/refine-patch",
+            "/api/session/<id>/refine-finish",
             "/api/session/<id>/preview-open",
             // `orch done`, on the caller's own pass and nothing else.
             "/api/session/<id>/pass-done",

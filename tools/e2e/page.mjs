@@ -102,9 +102,9 @@ const t = await sandbox({
   turns: 1,
   reviewsCommand: ['/nonexistent-orchd-probe'],
   log: 'warn,orchd_serve::ws=info',
-  // On, so the Grill tab is checked below and every other check runs with the
+  // On, so the Refine tab is checked below and every other check runs with the
   // context bar carrying its tabs, which is the bar a user with the flag sees.
-  grillPreview: true,
+  refinePreview: true,
 })
 let browser
 try {
@@ -738,15 +738,15 @@ try {
   /* **A feature is the app's, saved at once**, and each daemon reads it when it
      next starts: the box writes `host.json`, and a second click turns it off. */
   await page.click('.settings-tab[data-tab="other"]')
-  await page.waitForSelector('#setgrill:not([disabled])', { timeout: 5000 }).catch(() => {})
-  const feature = async () => (await t.api('GET', '/api/host/features'))?.grill_preview
-  await page.click('#setgrill')
-  await page.waitForSelector('#setgrill:not([disabled])', { timeout: 5000 }).catch(() => {})
+  await page.waitForSelector('#setrefine:not([disabled])', { timeout: 5000 }).catch(() => {})
+  const feature = async () => (await t.api('GET', '/api/host/features'))?.refine_preview
+  await page.click('#setrefine')
+  await page.waitForSelector('#setrefine:not([disabled])', { timeout: 5000 }).catch(() => {})
   const turnedOn = await feature()
-  await page.click('#setgrill')
-  await page.waitForSelector('#setgrill:not([disabled])', { timeout: 5000 }).catch(() => {})
+  await page.click('#setrefine')
+  await page.waitForSelector('#setrefine:not([disabled])', { timeout: 5000 }).catch(() => {})
   check(turnedOn === true && await feature() === false,
-    `the Grill and Preview box saves the app's feature both ways, got ${JSON.stringify({ turnedOn })}`)
+    `the Refine and Preview box saves the app's feature both ways, got ${JSON.stringify({ turnedOn })}`)
 
   /* **A project's colour, on its own page.** The project's heading opens it: eight
      swatches, a picker and auto. A pick goes to the host and comes back as the new
@@ -4609,7 +4609,7 @@ try {
   for (const at of [tree, leftTree]) fs.rmSync(path.join(at, 'both-made.txt'))
   for (const ws of [pageWs, leftWs]) await t.api('POST', `/api/workspace/${ws}/reconcile`)
 
-  /* **The Grill tab** (`grill.js`): a tab whose skill has not started says so, its
+  /* **The Refine tab** (`refine.js`): a tab whose skill has not started says so, its
      count follows the board, Enter stages the marked answer (the recommendation
      until you move), the Send label is
      the count the daemon holds — two copies of one number is the drift a label
@@ -4618,97 +4618,97 @@ try {
     await page.click(`#rail .sess[data-id="${session}"]`)
     await page.waitForSelector('#ctxtabs:not([hidden])', { timeout: 5000 })
     const unstarted = await page.$eval('#ctxtabs button:nth-child(2)', (b) => b.className)
-    check(/\boff\b/.test(unstarted), `a grill not yet started shows as one (${unstarted})`)
+    check(/\boff\b/.test(unstarted), `a refinement not yet started shows as one (${unstarted})`)
     // Both tabs ask on the tab itself, never in a dialog, and an empty box takes one Esc.
-    for (const [nth, pane] of [[2, '#grillpane'], [3, '#previewpane']]) {
+    for (const [nth, pane, ask] of [[2, '#refinepane', 'What do you want to refine?'], [3, '#previewpane', 'What should the agent show you?']]) {
       await page.click(`#ctxtabs button:nth-child(${nth})`)
-      await page.waitForSelector(`${pane}:not([hidden]) .gr-topic`, { timeout: 5000 })
-      check((await page.textContent(`${pane} .gr-agent`))?.startsWith('What should the agent') === true,
+      await page.waitForSelector(`${pane}:not([hidden]) .rf-topic`, { timeout: 5000 })
+      check((await page.textContent(`${pane} .rf-agent`))?.startsWith(ask) === true,
         `${pane} asks what to start with`)
-      check(await page.$eval(`${pane} .gr-topic`, (i) => i === document.activeElement), `${pane} has its topic box focused`)
+      check(await page.$eval(`${pane} .rf-topic`, (i) => i === document.activeElement), `${pane} has its topic box focused`)
       await page.keyboard.press('Escape')
       check(await page.isHidden(pane), `Esc in an empty topic box leaves ${pane}`)
     }
     // The words outlive a tab switch, and a started preview hands over to the agent.
     await page.click('#ctxtabs button:nth-child(3)')
-    await page.fill('#previewpane .gr-topic', 'the rail')
+    await page.fill('#previewpane .rf-topic', 'the rail')
     await page.click('#ctxtabs button:nth-child(1)')
     await page.click('#ctxtabs button:nth-child(3)')
-    check(await page.inputValue('#previewpane .gr-topic') === 'the rail', 'a topic survives a tab switch')
+    check(await page.inputValue('#previewpane .rf-topic') === 'the rail', 'a topic survives a tab switch')
     await page.keyboard.press('Enter')
     await page.waitForSelector('#previewpane', { state: 'hidden', timeout: 5000 })
     // With no topic, which the snapshot carries as an empty string.
     await page.click('#ctxtabs button:nth-child(2)')
     await page.keyboard.press('Enter')
-    await page.waitForSelector('#grillpane .gr-typing', { timeout: 5000 })
-    check(!(await page.$('#grillpane .gr-topic')), 'a grill that is starting asks for no second topic')
+    await page.waitForSelector('#refinepane .rf-typing', { timeout: 5000 })
+    check(!(await page.$('#refinepane .rf-topic')), 'a refinement that is starting asks for no second topic')
     await page.keyboard.press('Escape')
-    await t.api('POST', `/api/session/${session}/grill-new`, {
+    await t.api('POST', `/api/session/${session}/refine-new`, {
       title: 'page check',
       questions: ['q1', 'q2'].map((id) => ({ id, title: `Pick for ${id}?`, options: [{ label: 'Yes' }, { label: 'No' }], recommended: 0 })),
     })
     await until('the tab to count the open questions', async () =>
-      (await page.textContent('#ctxtabs button:nth-child(2)'))?.trim() === 'Grill2', { timeout: 5000 })
+      (await page.textContent('#ctxtabs button:nth-child(2)'))?.trim() === 'Refine2', { timeout: 5000 })
     await page.click('#ctxtabs button:nth-child(2)')
-    await page.waitForSelector('#grillpane:not([hidden]) .gr-opt.marked', { timeout: 5000 })
+    await page.waitForSelector('#refinepane:not([hidden]) .rf-opt.marked', { timeout: 5000 })
     check(await page.$eval('#ctxtabs button:nth-child(2)', (b) => b.getAttribute('aria-pressed')) === 'true',
-      'the open grill is the pressed tab')
+      'the open refinement is the pressed tab')
     await page.keyboard.press('Enter')
     await until('Enter to stage the recommendation', async () =>
       (await t.api('GET', `/api/session/${session}/queue`)).counts.staged === 1, { timeout: 5000 })
     await until('the Send label to catch up', async () =>
-      (await page.textContent('#grillpane .oqsend'))?.trim() === 'Send 1', { timeout: 5000 })
-    check((await page.textContent('#grillpane .oqsend'))?.trim() === 'Send 1', 'the Send label is the staged count')
+      (await page.textContent('#refinepane .oqsend'))?.trim() === 'Send 1', { timeout: 5000 })
+    check((await page.textContent('#refinepane .oqsend'))?.trim() === 'Send 1', 'the Send label is the staged count')
     /* A question about looks shows the marked answer's page. The frame must be the
        same one after a repaint, since a moved frame reloads and flashes. */
-    const shots = path.join((await t.session(session)).cwd, '.plan/preview/grill')
+    const shots = path.join((await t.session(session)).cwd, '.plan/preview/refine')
     fs.mkdirSync(shots, { recursive: true })
     for (const name of ['left', 'right']) {
       fs.writeFileSync(path.join(shots, `${name}.html`),
         `<!doctype html><html><body><h1 style="height:300px">${name}</h1><button id="save" style="width:200px;height:60px">Save</button></body></html>`)
     }
     const visual = (id, more = {}) => ({ id, title: `Which side for ${id}?`, recommended: 0, ...more,
-      options: ['left', 'right'].map((name) => ({ label: name, show: `.plan/preview/grill/${name}.html` })) })
-    await t.api('POST', `/api/session/${session}/grill-new`, { title: 'pictures', replace: true, questions: [visual('v1'), visual('v2', { focus: '#save' })] })
-    await page.waitForSelector('#grillpane .gr-page.on', { timeout: 5000 })
-    const onPage = () => page.$eval('#grillpane .gr-page.on', (f) => f.title.split('/').pop())
+      options: ['left', 'right'].map((name) => ({ label: name, show: `.plan/preview/refine/${name}.html` })) })
+    await t.api('POST', `/api/session/${session}/refine-new`, { title: 'pictures', replace: true, questions: [visual('v1'), visual('v2', { focus: '#save' })] })
+    await page.waitForSelector('#refinepane .rf-page.on', { timeout: 5000 })
+    const onPage = () => page.$eval('#refinepane .rf-page.on', (f) => f.title.split('/').pop())
     const inPage = (name) => page.frames().find((f) => f.url().endsWith(`/${name}.html`))
     await until('both pages to load', async () => !!inPage('left') && !!inPage('right'), { timeout: 5000 })
     await inPage('left').evaluate(() => { document.title = 'kept' })
     check(await onPage() === 'left.html', 'the picture is the marked answer')
     await page.keyboard.press('ArrowDown')
     check(await onPage() === 'right.html', 'moving to another answer moves the picture')
-    await page.hover('#grillpane .gr-opt >> nth=0')
+    await page.hover('#refinepane .rf-opt >> nth=0')
     check(await onPage() === 'left.html', 'hovering an answer shows its picture without taking it')
     check(await inPage('left')?.evaluate(() => document.title) === 'kept', 'a repaint does not reload the picture')
-    const fits = await page.$eval('#grillpane .gr-pic', (b) => {
-      const pane = b.closest('.grillpane')
+    const fits = await page.$eval('#refinepane .rf-pic', (b) => {
+      const pane = b.closest('.refinepane')
       return b.clientHeight > 100 && b.clientHeight <= pane.clientHeight * 0.45 + 1
     })
     check(fits, 'the picture leaves room for the question')
-    const wide = await page.$eval('#grillpane .gr-page.on', (f) => new DOMMatrix(getComputedStyle(f).transform).a)
+    const wide = await page.$eval('#refinepane .rf-page.on', (f) => new DOMMatrix(getComputedStyle(f).transform).a)
     await page.mouse.move(5, 5)
     await page.keyboard.press('1')
-    await until('the next question to zoom in on its focus', () => page.$eval('#grillpane .gr-page.on', (f, was) =>
+    await until('the next question to zoom in on its focus', () => page.$eval('#refinepane .rf-page.on', (f, was) =>
       new DOMMatrix(getComputedStyle(f).transform).a > was * 1.5, wide), { timeout: 5000 })
-    check((await page.textContent('#grillpane .gr-title')) === 'Which side for v2?', 'and it is the second question that zooms')
+    check((await page.textContent('#refinepane .rf-title')) === 'Which side for v2?', 'and it is the second question that zooms')
     /* The other visuals: code per answer, a chart whose bars are as long as their
        numbers, and a diagram that is dressed in the app's colours. */
     fs.writeFileSync(path.join(shots, 'flow.html'), `<!doctype html><html><head></head><body data-orch-figure><svg viewBox="0 0 640 160">
       <rect class="box" x="10" y="40" width="160" height="60"/><path class="link" d="M170 70H300" marker-end="url(#orch-arrow)"/></svg></body></html>`)
     const plain = (id, more) => ({ id, title: `About ${id}?`, recommended: 0, options: [{ label: 'New' }, { label: 'Old' }], ...more })
-    await t.api('POST', `/api/session/${session}/grill-new`, { title: 'visuals', replace: true, questions: [
+    await t.api('POST', `/api/session/${session}/refine-new`, { title: 'visuals', replace: true, questions: [
       plain('c1', { code: '```js a.js:4\nold()\n```', options: [{ label: 'New', code: '```js a.js:4\nfresh()\n```' }, { label: 'Old' }] }),
       plain('c2', { chart: { source: 'counted by hand', unit: 'ms', bars: [{ label: 'New', value: 50 }, { label: 'Old', value: 200 }] } }),
       plain('c3', { chart: { source: 'counted by hand', unit: 'MB', x_unit: 'min', lines: [{ label: 'daemon', points: [[0, 0], [5, 40], [10, 80]] }] } }),
-      plain('c4', { show: '.plan/preview/grill/flow.html' }),
+      plain('c4', { show: '.plan/preview/refine/flow.html' }),
     ] })
-    const asked = (id) => until(`${id} to be asked`, async () => (await page.textContent('#grillpane .gr-title').catch(() => '')) === `About ${id}?`, { timeout: 5000 })
+    const asked = (id) => until(`${id} to be asked`, async () => (await page.textContent('#refinepane .rf-title').catch(() => '')) === `About ${id}?`, { timeout: 5000 })
     await asked('c1')
     /* What the agent answers keeps its paragraphs and lists, and stays text. */
-    await t.api('POST', `/api/session/${session}/grill-patch`, { replies: [{ id: 'c1', text: 'Keep it.\n\nChange it if:\n\n- one <b>\n- two' }] })
-    await page.waitForSelector('#grillpane .gr-prose .md-li', { timeout: 5000 })
-    check(await page.$$eval('#grillpane .gr-prose .md-p, #grillpane .gr-prose .md-li', (n) => n.map((x) => x.textContent).join('|')) === 'Keep it.|Change it if:|one <b>|two',
+    await t.api('POST', `/api/session/${session}/refine-patch`, { replies: [{ id: 'c1', text: 'Keep it.\n\nChange it if:\n\n- one <b>\n- two' }] })
+    await page.waitForSelector('#refinepane .rf-prose .md-li', { timeout: 5000 })
+    check(await page.$$eval('#refinepane .rf-prose .md-p, #refinepane .rf-prose .md-li', (n) => n.map((x) => x.textContent).join('|')) === 'Keep it.|Change it if:|one <b>|two',
       'a reply keeps its paragraphs and its list')
     /* Left and right walk the questions, and the last answer is your own words. */
     await page.keyboard.press('ArrowRight')
@@ -4716,7 +4716,7 @@ try {
     await page.keyboard.press('ArrowLeft')
     await asked('c1')
     const answers = async () => Object.fromEntries((await t.api('GET', `/api/session/${session}/queue`)).items
-      .filter((i) => i.source === 'grill' && i.ref.startsWith('c')).map((i) => [i.ref, i.text]))
+      .filter((i) => i.source === 'refine' && i.ref.startsWith('c')).map((i) => [i.ref, i.text]))
     const answered = (want) => until(`the answers to be ${JSON.stringify(want)}`,
       async () => JSON.stringify(await answers()) === JSON.stringify(want), { timeout: 5000 })
     await page.keyboard.press('3')
@@ -4725,7 +4725,7 @@ try {
     await asked('c2')
     await answered({ c1: 'neither, drop it' })
     await page.keyboard.press('ArrowLeft')
-    check(await page.inputValue('#grillpane .gr-own') === 'neither, drop it', 'your own answer is there to change')
+    check(await page.inputValue('#refinepane .rf-own') === 'neither, drop it', 'your own answer is there to change')
     // Three answers faster than one is saved: each used to be able to lose the next.
     await page.keyboard.press('1')
     await page.keyboard.press('1')
@@ -4734,29 +4734,29 @@ try {
     check(true, 'three quick answers all arrive, and an option replaces your own words')
     for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft')
     await asked('c1')
-    const codeOn = () => page.$$eval('#grillpane .gr-codes > .on .gr-src', (ls) => ls.map((l) => l.textContent).join())
+    const codeOn = () => page.$$eval('#refinepane .rf-codes > .on .rf-src', (ls) => ls.map((l) => l.textContent).join())
     const first = await codeOn()
     await page.keyboard.press('ArrowDown')
     check(first === 'fresh()' && await codeOn() === 'old()', 'the code is the marked answer, or the question where it has none')
     await page.keyboard.press('ArrowRight')
     await asked('c2')
-    const bars = await page.$$eval('#grillpane .gr-barline', (rows) => rows.map((r) => ({
-      on: r.classList.contains('on'), long: r.querySelector('.gr-fill').getBoundingClientRect().width, of: r.querySelector('.gr-track').getBoundingClientRect().width })))
+    const bars = await page.$$eval('#refinepane .rf-barline', (rows) => rows.map((r) => ({
+      on: r.classList.contains('on'), long: r.querySelector('.rf-fill').getBoundingClientRect().width, of: r.querySelector('.rf-track').getBoundingClientRect().width })))
     check(Math.abs(bars[0].long / bars[1].long - 0.25) < 0.01 && Math.abs(bars[1].long - bars[1].of) < 1, `a bar is as long as its number, got ${JSON.stringify(bars)}`)
     check(bars[0].on && !bars[1].on, 'and the marked answer is the lit one')
     await page.keyboard.press('ArrowRight')
     await asked('c3')
-    const drawn = await page.$eval('#grillpane .gr-line', (l) => l.getAttribute('points').split(' ').map((p) => p.split(',').map(Number)))
+    const drawn = await page.$eval('#refinepane .rf-line', (l) => l.getAttribute('points').split(' ').map((p) => p.split(',').map(Number)))
     check(Math.abs((drawn[0][1] + drawn[2][1]) / 2 - drawn[1][1]) < 0.01 && drawn[2][1] < drawn[0][1], 'a line runs through its numbers')
     await page.keyboard.press('ArrowRight')
     await asked('c4')
-    await until('the diagram to be sized', () => page.$eval('#grillpane .gr-page.on', (f) => f.style.width === '640px'), { timeout: 5000 })
+    await until('the diagram to be sized', () => page.$eval('#refinepane .rf-page.on', (f) => f.style.width === '640px'), { timeout: 5000 })
     const dressed = await inPage('flow').evaluate(() => getComputedStyle(document.body).backgroundColor)
     check(dressed === await page.evaluate(() => { const p = document.body.appendChild(document.createElement('i')); p.style.background = 'var(--bg)'; const c = getComputedStyle(p).backgroundColor; p.remove(); return c }),
       `a diagram has the app's ground, got ${dressed}`)
     check(await inPage('flow').evaluate(() => !!document.querySelector('svg #orch-arrow')), 'and an arrowhead for its links')
     await page.keyboard.press('Escape')
-    check(await page.isHidden('#grillpane'), 'Esc hands the pane back to the agent')
+    check(await page.isHidden('#refinepane'), 'Esc hands the pane back to the agent')
   }
 
   /* **The Preview tab** (`annotate.js`, `web/frame/annotate.js`): a click inside the
@@ -4788,7 +4788,7 @@ try {
     await page.fill('#previewpane .pv-pop textarea', 'bigger')
     await page.click('#previewpane .pv-pop .head-btn')
     await until('the comment to be listed', async () => (await page.$$('#previewpane .pv-cmt')).length === 1, { timeout: 5000 })
-    await page.click('#previewpane .gr-foot .oqsend')
+    await page.click('#previewpane .rf-foot .oqsend')
     let sent = false
     await until('the comment to be sent', async () => {
       const q = await t.api('GET', `/api/session/${session}/queue`)

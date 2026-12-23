@@ -1212,17 +1212,18 @@ fn default_usage_ping() -> bool {
 /// as the daemon's `--feature` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Features {
-    /// Grill and Preview (`docs/grill-preview.md`).
-    #[serde(default)]
-    pub grill_preview: bool,
+    /// Refine and Preview (`docs/refine-preview.md`).
+    /// `grill_preview` is what the key was called before.
+    #[serde(default, alias = "grill_preview")]
+    pub refine_preview: bool,
 }
 
 impl Features {
     /// The `--feature` names that are on.
     fn names(&self) -> Vec<String> {
         let mut on = Vec::new();
-        if self.grill_preview {
-            on.push("grill_preview".to_string());
+        if self.refine_preview {
+            on.push("refine_preview".to_string());
         }
         on
     }
@@ -2113,7 +2114,7 @@ async fn module(UrlPath(file): UrlPath<String>) -> Response {
         "markdown.js" => include_str!("../../../web/js/markdown.js"),
         "fileview.js" => include_str!("../../../web/js/fileview.js"),
         "split.js" => include_str!("../../../web/js/split.js"),
-        "grill.js" => include_str!("../../../web/js/grill.js"),
+        "refine.js" => include_str!("../../../web/js/refine.js"),
         "annotate.js" => include_str!("../../../web/js/annotate.js"),
         "prtab.js" => include_str!("../../../web/js/prtab.js"),
         "chart.js" => include_str!("../../../web/js/chart.js"),
@@ -2889,6 +2890,12 @@ mod tests {
     /// colours in `app.css`, the names `badges.js` gives them, and [`BANDS`], the
     /// most a picked band may be. A colour added to one and not the others is a
     /// badge with no colour, or a colour nobody can pick.
+    #[test]
+    fn the_refine_switch_reads_its_old_name() {
+        let on: Features = serde_json::from_str(r#"{"grill_preview": true}"#).unwrap();
+        assert_eq!(on.names(), ["refine_preview"]);
+    }
+
     #[test]
     fn the_band_palette_is_the_same_size_everywhere() {
         const CSS: &str = include_str!("../../../web/app.css");

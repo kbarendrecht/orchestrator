@@ -3,7 +3,7 @@
 // session, and a stylesheet the browser gets but the capture cannot fetch fails the
 // check by name.
 //
-// Through the real `orch` and the real Chrome, like flow 58 drives `orch grill`,
+// Through the real `orch` and the real Chrome, like flow 58 drives `orch refine`,
 // because the capture's whole value is the round trip through a browser that no
 // unit test reaches: what Chrome serialises, what it fetches, what it paints.
 
@@ -17,7 +17,7 @@ import { repoRoot } from '../harness.mjs'
 const ORCH = path.join(repoRoot, 'target/debug/orch')
 
 export const name = 'a captured page matches the live one, a lost stylesheet fails the check, and a comment travels with an answer'
-export const options = { grillPreview: true }
+export const options = { refinePreview: true }
 
 /** A page whose content only exists once its script has run, styled from a
  *  stylesheet whose background is far from Chrome's default white — so a capture
@@ -88,15 +88,15 @@ export async function run(t) {
     assert.equal(again.preview.opened, 2, 'a second open of the same page is a new count, so the tab reloads')
     await assert.rejects(t.api('POST', `/api/session/${session}/preview-open`, { path: '../outside.html' }), /leaves/)
 
-    // A comment and a grill answer travel in one Send, and `orch wait` prints both.
+    // A comment and a refinement answer travel in one Send, and `orch wait` prints both.
     await t.api('POST', `/api/session/${session}/queue/item`, { source: 'preview', ref: 'body > h1', text: 'on h1 "Notifications"\nbigger' })
-    await t.api('POST', `/api/session/${session}/queue/item`, { source: 'grill', ref: 'q1', text: 'Yes' })
+    await t.api('POST', `/api/session/${session}/queue/item`, { source: 'refine', ref: 'q1', text: 'Yes' })
     await t.api('POST', `/api/session/${session}/queue/send`)
     const both = await orch(['wait'])
     assert.equal(both.code, 0, both.text)
     assert.match(both.text, /^sent: 2/, both.text)
     assert.match(both.text, /preview · body > h1\n {2}on h1 "Notifications"\n {2}bigger/, both.text)
-    assert.match(both.text, /grill · q1\n {2}Yes/, both.text)
+    assert.match(both.text, /refine · q1\n {2}Yes/, both.text)
 
     // The stylesheet is now the browser's only: the copy is unstyled, the live page
     // is not, and the check fails naming the file it could not fetch.
