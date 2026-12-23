@@ -16,7 +16,7 @@ next revision changed. orchd's own transport replaces their servers.
 | Area | Decision |
 |---|---|
 | Layout | Tabs in the context bar: Agent · Grill · Preview, drawn with the segmented control of Changes \| Files. |
-| Start | Both are bundled skills. A tab shows "+" until its skill runs. The first click opens a start box, and Start types `/orchd:grill <topic>` into the session. While the agent waits, the start goes through the queue instead, because `tell_session` refuses to type mid-turn. |
+| Start | Both are bundled skills. A tab shows "+" until its skill runs. Until then the tab asks what to start with, and Start types `/orchd:grill <topic>` into the session. While the agent waits, the start goes through the queue instead, because `tell_session` refuses to type mid-turn. |
 | Queue | One store per session. An item is `{source, ref, text}`. Grill answers and preview comments are two sources, and one Send delivers everything that is staged. |
 | Wait | The agent calls `orch wait`. Nothing reaches the agent before Send. On Claude Code the call blocks until Send; on Codex it answers "not yet" within 25 seconds and the agent calls again (phase 0). |
 | Flag | One checkout config field, `grill_preview`, off by default and read from the config file only; the settings panel does not carry it. The work lands on `main` in small steps behind it rather than on a long branch. |
@@ -102,9 +102,10 @@ waits is released without Send.
 
 ### 2. Grill: the skill and the tab — built 2026-12-04
 
-Two differences from the mock-up, both on purpose. The start box is the app's
-own `promptBox` dialog rather than a popover under the tab, because that dialog
-already owns focus, Enter and Escape. And the tabs are Agent and Grill until
+Two differences from the mock-up, both on purpose. The start box is on the tab
+itself (`web/js/startbox.js`) rather than in a popover under it: the question is
+the agent's first bubble, and the bar where you answer later takes the topic.
+And the tabs are Agent and Grill until
 phase 4 adds Preview. Not done yet: a real session through three rounds from a
 phone, and `mise run paint-check`, which needs the running app.
 

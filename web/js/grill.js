@@ -10,7 +10,9 @@
 // **A thread, read from the bottom.** The agent's questions on the left, your
 // answers on the right, and the answers to pick in a bar under it, where the
 // agent pane has its prompt: you read and type at the bottom of the pane already.
-// A finished grill stays readable, and the bar then starts the next one.
+// Before the first grill the thread is one question, what to grill you on, and the
+// bar takes the answer. A finished grill stays readable, and the bar then starts
+// the next one.
 //
 // **A pane over the terminal, inside `#termwrap`.** Hiding the terminal instead
 // would give xterm no size, and a refit at zero columns resizes the agent's pty.
@@ -27,8 +29,9 @@
 
 import * as Annotate from './annotate.js';
 import * as PrTab from './prtab.js';
-import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, grillWaiting, promptBox, reason, snap, toast } from './core.js';
+import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, grillWaiting, reason, snap, toast } from './core.js';
 import { detailEl, langFor, lineTokens, paintRanges } from './source.js';
+import { startBar, startQuestion, topicIn } from './startbox.js';
 
 /** @typedef {import('../snapshot').GrillBoard} GrillBoard */
 /** @typedef {import('../snapshot').GrillQuestion} GrillQuestion */
@@ -68,6 +71,10 @@ const endpoint = (/** @type {string} */ id) => checkoutOf(id) ?? activeCheckout(
 
 /** Whether the pane is up for the session on screen. */
 export const isOpen = () => state.open !== null && state.open === currentSession()?.id;
+
+/** A grill started from the page whose round 1 is not there yet. Its topic is empty
+ *  when you typed none, so this asks for null and not for a truthy string. */
+const isStarting = (/** @type {SessionView} */ s) => s.grill?.starting != null;
 
 /** Whether this checkout has the feature turned on at all. */
 const enabled = () => snap.grill_preview === true;
@@ -186,31 +193,12 @@ async function send() {
   await change('/queue/send', {});
   toast('sent to the agent');
   // What happens next happens in the agent's terminal, so that is where you go.
-  if (s) void choose(s, 'agent');
+  if (s) choose(s, 'agent');
 }
 
-/** What each tab's start box asks, when its skill has not run in this session. */
-const START = {
-  grill: { ask: 'Start a grill. What should the agent grill you on?', placeholder: 'the work in front of it', done: 'started; the agent prepares round 1' },
-  preview: { ask: 'Start a preview. What should the agent show you?', placeholder: 'the screen you are about to change', done: 'started; the agent captures a page to show' },
-};
-
-/** Type a skill's start into the session. Answers whether it went. */
-async function start(/** @type {SessionView} */ s, /** @type {'grill' | 'preview'} */ tab, /** @type {string} */ topic) {
-  try {
-    const r = await callOn(endpoint(s.id), `/api/session/${s.id}/grill/start`, { skill: tab, topic });
-    toast(r.via === 'queue' ? 'sent to the waiting agent' : START[tab].done);
-    return true;
-  } catch (e) {
-    toast(`${tab}: ${reason(e)}`, true);
-    return false;
-  }
-}
-
-/** A tab's click: the pane when its skill has something to show, else its start box.
- *  The two panes are never up together; the tab pressed is the one on screen.
- *  A grill that is starting has something to show: that it is starting. */
-async function choose(/** @type {SessionView} */ s, /** @type {Tab} */ tab) {
+/** A tab's click: its pane, which asks what to start with while its skill has not
+ *  run. The panes are never up together; the tab pressed is the one on screen. */
+function choose(/** @type {SessionView} */ s, /** @type {Tab} */ tab) {
   if (tab === 'agent') {
     close();
     Annotate.close();
@@ -225,29 +213,21 @@ async function choose(/** @type {SessionView} */ s, /** @type {Tab} */ tab) {
     return;
   }
   PrTab.close();
-  const ready = tab === 'grill' ? !!s.grill : !!s.preview;
-  if (ready) {
-    if (tab === 'grill') {
-      Annotate.close();
-      open(s.id);
-    } else {
-      close();
-      Annotate.open(s.id);
-      renderTabs();
-    }
-    return;
+  if (tab === 'grill') {
+    Annotate.close();
+    open(s.id);
+  } else {
+    close();
+    Annotate.open(s.id);
+    renderTabs();
   }
-  const words = START[tab];
-  const topic = await promptBox(words.ask, { placeholder: words.placeholder, ok: 'Start' });
-  if (topic === null) return;
-  if (await start(s, tab, topic) && tab === 'grill') open(s.id);
 }
 
-/** Back on a session, the tab it was left on, if that tab still has something. */
+/** Back on a session, the tab it was left on. */
 function restore(/** @type {SessionView} */ s) {
   const tab = left.get(s.id);
-  if (tab === 'grill' && enabled() && s.grill) open(s.id);
-  else if (tab === 'preview' && enabled() && s.preview) Annotate.open(s.id);
+  if (tab === 'grill' && enabled()) open(s.id);
+  else if (tab === 'preview' && enabled()) Annotate.open(s.id);
   else if (tab === 'prs') PrTab.open(s.id);
 }
 
@@ -266,7 +246,8 @@ export function open(/** @type {string} */ id) {
   renderTabs();
   void fetchBoard(id);
   // Off the terminal, so a bare key reaches the pane and not the pty under it.
-  $('grillpane').focus({ preventScroll: true });
+  const pane = $('grillpane');
+  (topicIn(pane) ?? pane).focus({ preventScroll: true });
 }
 
 export function close() {
@@ -288,7 +269,7 @@ export function renderTabs() {
   const on = PrTab.isOpen() ? 'prs' : isOpen() ? 'grill' : Annotate.isOpen() ? 'preview' : 'agent';
   left.set(s.id, on);
   const open = s.grill && !s.grill.finished ? s.grill.open : 0;
-  const starting = !!s.grill?.starting;
+  const starting = isStarting(s);
   const prs = PrTab.count(s);
   const sig = JSON.stringify([s.id, on, enabled(), !!s.grill, open, starting, grillWaiting(s), !!s.preview, prs]);
   if (strip.dataset.sig === sig) return;
@@ -313,7 +294,7 @@ export function renderTabs() {
       spin.setAttribute('aria-label', 'starting');
     } else if (tab === 'grill' && open) b.appendChild(el('span', grillWaiting(s) ? 'ctxn attn' : 'ctxn', String(open)));
     if (tab === 'prs' && prs) b.appendChild(el('span', 'ctxn', String(prs)));
-    b.onclick = () => { void choose(s, tab); };
+    b.onclick = () => { choose(s, tab); };
     strip.appendChild(b);
   }
 }
@@ -468,12 +449,13 @@ function thread(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ b
         fin.append(' Plan in ');
         fin.appendChild(el('span', 'gr-path', board.finished.plan));
       }
-    } else if (!q && !staged().length && !s.grill?.starting) {
+    } else if (!q && !staged().length && !isStarting(s)) {
       col.appendChild(typing('Reading your answers'));
     }
   }
-  if (s.grill?.starting) {
-    col.appendChild(mine(s.grill.starting || 'a new grill', true, null)).querySelector('.gr-stat')?.remove();
+  if (!board) col.appendChild(startQuestion('grill'));
+  if (isStarting(s)) {
+    col.appendChild(mine(s.grill?.starting || 'the work in front of you', true, null)).querySelector('.gr-stat')?.remove();
     col.appendChild(typing('Preparing round 1'));
   }
   return scroll;
@@ -516,23 +498,9 @@ function bar(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ boar
   const q = current();
   const n = staged().length;
   if (!q && !n) {
-    if (!board?.finished || s.grill?.starting) return null;
-    // A finished grill keeps its thread; the bar starts the next one.
-    const foot = el('div', 'gr-bar');
-    const row = foot.appendChild(el('div', 'gr-barrow'));
-    const input = /** @type {HTMLInputElement} */ (row.appendChild(el('input', 'gr-topic')));
-    input.placeholder = 'what should the agent grill you on next?';
-    input.setAttribute('aria-label', 'topic for a new grill');
-    const go = row.appendChild(el('button', 'oqsend', 'New grill'));
-    const begin = () => { void start(s, 'grill', input.value.trim()); };
-    go.onclick = begin;
-    input.onkeydown = (e) => {
-      if (e.key === 'Enter' && !e.isComposing) {
-        e.preventDefault();
-        begin();
-      }
-    };
-    return foot;
+    if (isStarting(s) || (board && !board.finished)) return null;
+    // No grill yet, or a finished one that keeps its thread: the bar starts one.
+    return startBar(s, 'grill', board ? { placeholder: 'what should the agent grill you on next?', ok: 'New grill' } : {});
   }
   const foot = el('div', 'gr-bar');
   if (q) {
@@ -579,14 +547,17 @@ function paint() {
   }
   // Something being typed keeps its box: a snapshot lands every few seconds, and a
   // rebuild would throw the half-written words away.
+  // The topic box does not need it: `startbox.js` keeps its words, and holding still
+  // for it would hide the grill that its own Enter started.
   const typed = document.activeElement;
-  if (pane.contains(typed) && (typed?.tagName === 'TEXTAREA' || typed?.tagName === 'INPUT')) return;
-  const sig = JSON.stringify([s.id, s.grill?.starting, state.board, state.items, state.sel, state.opt, state.busy]);
+  if (pane.contains(typed) && typed?.tagName === 'TEXTAREA') return;
+  const sig = JSON.stringify([s.id, s.grill?.starting, !!s.grill, state.board, state.items, state.sel, state.opt, state.busy]);
   if (sig === state.drawn) return;
   state.drawn = sig;
 
   const board = state.board;
-  if (!board && !s.grill?.starting) {
+  const inTopic = !!typed && typed === topicIn(pane);
+  if (!board && s.grill && !isStarting(s)) {
     pane.replaceChildren(el('div', 'gr-empty', 'Reading the grill…'));
     return;
   }
@@ -596,6 +567,7 @@ function paint() {
   const scroll = thread(s, board);
   const foot = bar(s, board);
   pane.replaceChildren(scroll, ...(foot ? [foot] : []));
+  if (inTopic) (topicIn(pane) ?? pane).focus({ preventScroll: true });
   // Read from the bottom, like the terminal it covers.
   scroll.scrollTop = scroll.scrollHeight;
 }
@@ -606,7 +578,9 @@ export function key(/** @type {KeyboardEvent} */ e) {
   if (!isOpen()) return false;
   const typing = !!/** @type {HTMLElement} */ (e.target).closest?.('textarea, input');
   if (e.key === 'Escape') {
-    if (typing) /** @type {HTMLElement} */ (e.target).blur();
+    // An empty topic box has nothing to keep, so one Esc is enough to leave.
+    const topic = topicIn($('grillpane'));
+    if (typing && !(e.target === topic && !topic?.value)) /** @type {HTMLElement} */ (e.target).blur();
     else close();
     return true;
   }

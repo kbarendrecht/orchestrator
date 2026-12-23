@@ -4609,6 +4609,30 @@ try {
     await page.waitForSelector('#ctxtabs:not([hidden])', { timeout: 5000 })
     const unstarted = await page.$eval('#ctxtabs button:nth-child(2)', (b) => b.className)
     check(/\boff\b/.test(unstarted), `a grill not yet started shows as one (${unstarted})`)
+    // Both tabs ask on the tab itself, never in a dialog, and an empty box takes one Esc.
+    for (const [nth, pane] of [[2, '#grillpane'], [3, '#previewpane']]) {
+      await page.click(`#ctxtabs button:nth-child(${nth})`)
+      await page.waitForSelector(`${pane}:not([hidden]) .gr-topic`, { timeout: 5000 })
+      check((await page.textContent(`${pane} .gr-agent`))?.startsWith('What should the agent') === true,
+        `${pane} asks what to start with`)
+      check(await page.$eval(`${pane} .gr-topic`, (i) => i === document.activeElement), `${pane} has its topic box focused`)
+      await page.keyboard.press('Escape')
+      check(await page.isHidden(pane), `Esc in an empty topic box leaves ${pane}`)
+    }
+    // The words outlive a tab switch, and a started preview hands over to the agent.
+    await page.click('#ctxtabs button:nth-child(3)')
+    await page.fill('#previewpane .gr-topic', 'the rail')
+    await page.click('#ctxtabs button:nth-child(1)')
+    await page.click('#ctxtabs button:nth-child(3)')
+    check(await page.inputValue('#previewpane .gr-topic') === 'the rail', 'a topic survives a tab switch')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('#previewpane', { state: 'hidden', timeout: 5000 })
+    // With no topic, which the snapshot carries as an empty string.
+    await page.click('#ctxtabs button:nth-child(2)')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('#grillpane .gr-typing', { timeout: 5000 })
+    check(!(await page.$('#grillpane .gr-topic')), 'a grill that is starting asks for no second topic')
+    await page.keyboard.press('Escape')
     await t.api('POST', `/api/session/${session}/grill-new`, {
       title: 'page check',
       questions: ['q1', 'q2'].map((id) => ({ id, title: `Pick for ${id}?`, options: [{ label: 'Yes' }, { label: 'No' }], recommended: 0 })),

@@ -20,6 +20,7 @@
 // A pane over the terminal, inside `#termwrap`, for the reason `grill.js` gives.
 
 import { $, MOD_LABEL, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, reason, snap, toast } from './core.js';
+import { startBar, startQuestion, topicIn } from './startbox.js';
 
 /** @typedef {import('../snapshot').QueueItem} QueueItem */
 /** @typedef {import('../snapshot').SessionView} SessionView */
@@ -179,7 +180,8 @@ export function open(/** @type {string} */ id) {
   const s = currentSession();
   if (s) void load(s);
   void refresh(id);
-  $('previewpane').focus({ preventScroll: true });
+  const pane = $('previewpane');
+  (topicIn(pane) ?? pane).focus({ preventScroll: true });
 }
 
 export function close() {
@@ -194,7 +196,7 @@ export function close() {
  *  session or once the feature is off. */
 export function render() {
   const s = currentSession();
-  if (state.open !== null && (!s || s.id !== state.open || snap.grill_preview !== true || !s.preview)) {
+  if (state.open !== null && (!s || s.id !== state.open || snap.grill_preview !== true)) {
     state.open = null;
     state.pop = null;
   }
@@ -217,13 +219,31 @@ function latestRev() {
   return { rev, count: state.revs[rev] ?? 0 };
 }
 
+/** No page yet: ask what to show. Once it is started the pane hands over to the
+ *  agent, whose terminal is where the capture happens. */
+function paintStart(/** @type {HTMLElement} */ pane, /** @type {SessionView} */ s) {
+  if (topicIn(pane)) return;
+  // A page shown after this gets a new frame, whatever its count says.
+  state.frame = null;
+  state.loaded = -1;
+  state.pop = null;
+  pane.dataset.form = '';
+  const scroll = el('div', 'gr-thread');
+  scroll.appendChild(el('div', 'gr-col')).appendChild(startQuestion('preview'));
+  pane.replaceChildren(scroll, startBar(s, 'preview', { started: () => { if (state.open === s.id) close(); } }));
+}
+
 function paint() {
   const pane = $('previewpane');
   const s = currentSession();
-  const up = isOpen() && !!s?.preview;
+  const up = isOpen() && !!s;
   pane.hidden = !up;
-  if (!up || !s?.preview) {
-    if (!up) state.frame = null;
+  if (!up || !s) {
+    state.frame = null;
+    return;
+  }
+  if (!s.preview) {
+    paintStart(pane, s);
     return;
   }
   // A comment being written keeps its box through a snapshot.
@@ -238,6 +258,7 @@ function paint() {
      Each repaint replaces what is *around* the frame: the head, the comment box,
      the list and the footer. */
   if (!state.frame || !pane.contains(state.frame)) {
+    const inTopic = !!document.activeElement && document.activeElement === topicIn(pane);
     const f = /** @type {HTMLIFrameElement} */ (el('iframe', 'pv-frame'));
     f.setAttribute('sandbox', 'allow-scripts');
     f.setAttribute('referrerpolicy', 'no-referrer');
@@ -248,6 +269,7 @@ function paint() {
     wrapEl.appendChild(el('div', 'pv-popslot'));
     bodyEl.appendChild(el('aside', 'pv-side'));
     pane.replaceChildren(el('div', 'pv-head'), bodyEl, el('div', 'gr-foot'));
+    if (inTopic) pane.focus({ preventScroll: true });
   }
   const frame = state.frame;
   frame.title = s.preview.path;
@@ -338,11 +360,13 @@ export function key(/** @type {KeyboardEvent} */ e) {
   if (!isOpen()) return false;
   const typing = !!/** @type {HTMLElement} */ (e.target).closest?.('textarea, input');
   if (e.key === 'Escape') {
-    if (state.pop) { closePop(); paint(); } else if (typing) /** @type {HTMLElement} */ (e.target).blur();
+    // An empty topic box has nothing to keep, so one Esc is enough to leave.
+    const topic = topicIn($('previewpane'));
+    if (state.pop) { closePop(); paint(); } else if (typing && !(e.target === topic && !topic?.value)) /** @type {HTMLElement} */ (e.target).blur();
     else close();
     return true;
   }
   if (typing || e.ctrlKey || e.altKey || e.metaKey) return false;
-  if (e.key === 'c') { setMode(!state.comment); return true; }
+  if (e.key === 'c' && state.frame) { setMode(!state.comment); return true; }
   return false;
 }
