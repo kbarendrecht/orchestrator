@@ -1404,6 +1404,12 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .gr-col{margin:auto auto 0;width:100%;max-width:var(--grill-col);display:flex;flex-direction:column;gap:14px}
 .gr-roundhead{display:flex;align-items:baseline;gap:10px;justify-content:center;font-size:var(--t-body);color:var(--faint-solid)}
 .gr-roundn{color:var(--text);font-weight:500}
+.gr-pic{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--bg);box-sizing:content-box}
+/* A card is as wide as its words; one with a picture takes the column. */
+.gr-agent.full:has(.gr-pic){width:100%}
+.gr-page{position:absolute;top:0;left:0;border:0;transform-origin:0 0;visibility:hidden;pointer-events:none;background:#fff}
+.gr-page.on{visibility:visible}
+.gr-picerr{padding:9px 12px;color:var(--faint-solid)}
 .gr-turn{display:flex;flex-direction:column;gap:8px}
 .gr-msg{max-width:88%;font-size:var(--t-body);line-height:1.5;overflow-wrap:anywhere}
 .gr-agent{align-self:flex-start;display:flex;gap:10px;align-items:baseline;background:var(--surface);border:1px solid var(--line-soft);border-radius:4px 14px 14px 14px;padding:8px 14px;color:var(--dim)}

@@ -194,13 +194,23 @@ Tests: a message from any window other than the frame is ignored; an e2e flow wi
 a comment and an answer in one Send. `mise run renderer-check` before a tag,
 because the frame and the selection run in WebKitGTK and WKWebView.
 
+### 5. Pictures on a question
+
+A question about how something looks shows it. Each option names a page (`show`),
+made with `orch preview capture` and edited per answer, and the card draws the page
+of the answer that is marked, in one spot, so a difference is seen as a change
+rather than looked for across two small pictures (`web/js/picture.js`). `focus`
+zooms in on one element, since a screen scaled to a card is too small to judge a
+detail by. The pages are checked, served and sandboxed as the Preview tab's are.
+
 ## Later, each only with a reason
 
 - The live dev server through `preview.rs`, so a comment lands on the running app.
   Hot reload and its websockets are the hard half.
 - The ask box as a grill with one question. Decided as the direction; the merge
   waits until the duplicate code costs something.
-- A picture as an option on a card.
+- Pointing at an element inside a card's picture. A note on the question says most
+  of it, and the Preview tab has the pointing.
 - Notes on the diff as a third source for the queue.
 
 ## Risks

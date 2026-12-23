@@ -275,7 +275,7 @@ their words on a second line when they wrote any.
 Each poll blocks up to a minute and loops, so a human taking ten minutes is safe.
 ";
 
-const HELP_GRILL: &str = r#"orch grill new --title <text> --file <questions.json> [--replace]
+const HELP_GRILL: &str = r##"orch grill new --title <text> --file <questions.json> [--replace]
 orch grill patch --file <round.json>
 orch grill finish [--plan <path>]
 
@@ -308,6 +308,17 @@ A question, in `new`'s `questions` and `patch`'s `questions`:
 new's file:    {"questions": [ ... ]}       (a bare [ ... ] works too)
 patch's file:  {"questions": [ ... ], "replies": [{"id": "q2", "text": "..."}]}
 
+A question about how something looks can show it. Give each option a page, and the
+card draws the page of the answer the human has marked:
+
+  "options": [{"label": "On the tab", "show": ".plan/preview/start/tab.html"},
+              {"label": "As it is"}],
+  "show": ".plan/preview/start/index.html",  for the options with no page of their own
+  "focus": "#ctxtabs"                        optional: a CSS selector to zoom in on
+
+Pages are .html files in your worktree, as for `orch preview open`, laid out 1280
+wide. Make them with `orch preview capture`.
+
 2 to 6 options per question. Every rule is checked before anything is written, so
 a refused file changes nothing; the error says which question and why.
 
@@ -316,7 +327,7 @@ What `orch wait` returns for a grill:
     In the daemon
   grill-note · q2   a note with no answer: a question back to you. Reply in the
     why not both?   next patch's "replies"; the question stays open.
-"#;
+"##;
 
 const HELP_PREVIEW: &str = "\
 orch preview capture [<url>] [--out <dir>] [--width <px>] [--height <px>]

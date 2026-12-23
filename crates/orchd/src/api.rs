@@ -1476,15 +1476,39 @@ pub async fn grill_get(
     })))
 }
 
+/// The questions of a round with every page they show checked against the
+/// session's directory. Before the write lock, because it reads the disk.
+async fn checked_pages(
+    app: &AppState,
+    id: Uuid,
+    mut questions: Vec<crate::grill::Question>,
+) -> Result<Vec<crate::grill::Question>, ApiError> {
+    let cwd = app
+        .inner
+        .read()
+        .await
+        .sessions
+        .get(&id)
+        .ok_or_else(|| crate::state::no_such_session(id))?
+        .cwd
+        .clone();
+    let checked = crate::proc::run_blocking("checking a grill's pages", move || {
+        crate::grill::check_pages(&cwd, &mut questions).map(|()| questions)
+    })
+    .await?;
+    checked.map_err(|e| ApiError(anyhow::anyhow!(e)))
+}
+
 /// `orch grill new`: start a grill, round 1.
 pub async fn grill_new(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
     headers: axum::http::HeaderMap,
-    Json(body): Json<crate::grill::NewBody>,
+    Json(mut body): Json<crate::grill::NewBody>,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
     queue_on(&app)?;
+    body.questions = checked_pages(&app, id, body.questions).await?;
     let started = {
         let mut inner = app.inner.write().await;
         if !inner.sessions.contains_key(&id) {
@@ -1515,10 +1539,11 @@ pub async fn grill_patch(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
     headers: axum::http::HeaderMap,
-    Json(body): Json<crate::grill::PatchBody>,
+    Json(mut body): Json<crate::grill::PatchBody>,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
     queue_on(&app)?;
+    body.questions = checked_pages(&app, id, body.questions).await?;
     let patched = {
         let mut inner = app.inner.write().await;
         if !inner.sessions.contains_key(&id) {

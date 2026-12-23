@@ -31,6 +31,7 @@ import * as Annotate from './annotate.js';
 import * as PrTab from './prtab.js';
 import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, grillWaiting, reason, snap, toast } from './core.js';
 import { detailEl, langFor, lineTokens, paintRanges } from './source.js';
+import { keepIn, pictureFor, showAnswer } from './picture.js';
 import { startBar, startQuestion, topicIn } from './startbox.js';
 
 /** @typedef {import('../snapshot').GrillBoard} GrillBoard */
@@ -403,7 +404,7 @@ function evidence(/** @type {string} */ text) {
 }
 
 /** One question's turn: the agent asks, your note and its replies, your answer. */
-function turn(/** @type {GrillQuestion} */ q, /** @type {number} */ n, /** @type {number} */ total, /** @type {boolean} */ asking) {
+function turn(/** @type {SessionView} */ s, /** @type {GrillQuestion} */ q, /** @type {number} */ n, /** @type {number} */ total, /** @type {boolean} */ asking) {
   const out = el('div', 'gr-turn');
   const { answer, note } = itemsFor(q.id);
   const ask = out.appendChild(bubble(asking ? 'full' : ''));
@@ -412,6 +413,9 @@ function turn(/** @type {GrillQuestion} */ q, /** @type {number} */ n, /** @type
   if (asking) {
     ask.appendChild(el('div', 'gr-title', q.title));
     if (q.body) ask.appendChild(el('div', 'gr-body', q.body));
+    const picture = pictureFor(s, q);
+    // One already on screen stays there, and a stand-in marks its place.
+    if (picture) ask.appendChild(picture.isConnected ? el('div', 'gr-picslot') : picture);
     if (q.evidence) ask.appendChild(evidence(q.evidence));
   } else {
     ask.appendChild(el('span', 'gr-qt', q.title));
@@ -438,7 +442,7 @@ function thread(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ b
       const head = col.appendChild(el('div', 'gr-roundhead'));
       head.appendChild(el('span', 'gr-roundn', `Round ${r}`));
       if (r === 1) head.appendChild(el('span', '', board.title));
-      for (const x of shown) col.appendChild(turn(x, all.indexOf(x) + 1, all.length, x.id === q?.id));
+      for (const x of shown) col.appendChild(turn(s, x, all.indexOf(x) + 1, all.length, x.id === q?.id));
     }
     if (board.finished) {
       const fin = col.appendChild(bubble('gr-fin'));
@@ -472,6 +476,9 @@ function optionButton(/** @type {GrillQuestion} */ q, /** @type {number} */ i) {
   b.appendChild(el('span', 'gr-rectag', q.recommended === i ? 'recommended' : ''));
   if (c?.detail) b.appendChild(el('span', 'od', c.detail));
   b.onclick = () => { void pick(q, i); };
+  // A click takes the answer, so the mouse needs another way to see its picture.
+  b.onmouseenter = () => showAnswer(i);
+  b.onmouseleave = () => showAnswer(state.opt);
   return b;
 }
 
@@ -566,10 +573,20 @@ function paint() {
   pane.dataset.form = '';
   const scroll = thread(s, board);
   const foot = bar(s, board);
-  pane.replaceChildren(scroll, ...(foot ? [foot] : []));
+  const slot = /** @type {HTMLElement | null} */ (scroll.querySelector('.gr-picslot'));
+  const was = /** @type {HTMLElement | null} */ (pane.querySelector('.gr-thread'));
+  if (slot && was) {
+    keepIn(was, slot);
+    pane.querySelector('.gr-bar')?.remove();
+    if (foot) pane.appendChild(foot);
+  } else {
+    pane.replaceChildren(scroll, ...(foot ? [foot] : []));
+  }
+  showAnswer(state.opt);
   if (inTopic) (topicIn(pane) ?? pane).focus({ preventScroll: true });
   // Read from the bottom, like the terminal it covers.
-  scroll.scrollTop = scroll.scrollHeight;
+  const shown = slot && was ? was : scroll;
+  shown.scrollTop = shown.scrollHeight;
 }
 
 /** The pane's own keys, asked by `keymap` while it is open. Answers whether it

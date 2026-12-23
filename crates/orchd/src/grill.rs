@@ -46,6 +46,11 @@ pub struct Choice {
     /// What picking it means or costs, one line under the label.
     #[serde(default)]
     pub detail: String,
+    /// A page in the session's worktree that shows this answer, for a question
+    /// about how something looks. The Grill tab draws it on the question's card
+    /// while the answer is marked.
+    #[serde(default)]
+    pub show: Option<String>,
 }
 
 /// One question on the board.
@@ -69,6 +74,13 @@ pub struct Question {
     #[serde(default)]
     pub evidence: String,
     pub options: Vec<Choice>,
+    /// The page for an option that shows none of its own: how it looks now.
+    #[serde(default)]
+    pub show: Option<String>,
+    /// A CSS selector in those pages, for the card to zoom in on. The whole screen
+    /// without one, or on a page that has no such element.
+    #[serde(default)]
+    pub focus: Option<String>,
     /// The option the agent recommends, by index. The page marks it, and Enter
     /// takes it, so a reader who agrees answers in one key.
     #[serde(default)]
@@ -245,6 +257,22 @@ fn check_questions(existing: &[Question], new: &[Question]) -> Result<(), String
             short_text(&format!("an option of {id}"), &c.label)?;
             short_text(&format!("an option of {id}"), &c.detail)?;
         }
+        let pictured = q.options.iter().filter(|c| c.show.is_some()).count();
+        if q.show.is_none() && pictured > 0 && pictured < q.options.len() {
+            return Err(format!(
+                "question {id} shows {pictured} of its {} options; give each one a page, or the \
+                 question a `show` for the rest",
+                q.options.len()
+            ));
+        }
+        if let Some(focus) = &q.focus {
+            if q.show.is_none() && pictured == 0 {
+                return Err(format!(
+                    "question {id} has a focus and no page to find it on"
+                ));
+            }
+            short_text(&format!("question {id}'s focus"), focus)?;
+        }
         if q.recommended.is_some_and(|r| r >= q.options.len()) {
             return Err(format!(
                 "question {id} recommends option {} of {}; it counts from 0",
@@ -256,6 +284,24 @@ fn check_questions(existing: &[Question], new: &[Question]) -> Result<(), String
             return Err(format!(
                 "question {id} arrives answered; answers and replies come from the human and from patch"
             ));
+        }
+    }
+    Ok(())
+}
+
+/// Check every page the questions show, and write each as the path the Grill tab
+/// asks for: relative to the session's directory, on the terms of `orch preview
+/// open` ([`crate::shown::check`]). A stat per page, so off the worker.
+pub fn check_pages(cwd: &Path, questions: &mut [Question]) -> Result<(), String> {
+    for q in questions {
+        let shows = q
+            .options
+            .iter_mut()
+            .map(|c| &mut c.show)
+            .chain(std::iter::once(&mut q.show));
+        for show in shows.flatten() {
+            *show =
+                crate::shown::check(cwd, show).map_err(|e| format!("question {}: {e}", q.id))?;
         }
     }
     Ok(())
@@ -440,17 +486,51 @@ mod tests {
                 Choice {
                     label: "Here".into(),
                     detail: String::new(),
+                    show: None,
                 },
                 Choice {
                     label: "There".into(),
                     detail: "costs a route".into(),
+                    show: None,
                 },
             ],
+            show: None,
+            focus: None,
             recommended: Some(0),
             from: None,
             answer: None,
             replies: Vec::new(),
         }
+    }
+
+    /// A picture for some answers and none for the rest would leave the card empty
+    /// on the others, and a page is held to what `orch preview open` allows.
+    #[test]
+    fn pictures_cover_every_answer_and_stay_in_the_worktree() {
+        let mut q = question("q1");
+        q.options[0].show = Some("a.html".into());
+        assert!(check_questions(&[], std::slice::from_ref(&q)).is_err());
+        q.show = Some("./now.html".into());
+        assert!(check_questions(&[], std::slice::from_ref(&q)).is_ok());
+
+        let mut bare = question("q2");
+        bare.focus = Some("#save".into());
+        assert!(check_questions(&[], &[bare]).is_err(), "a focus on no page");
+
+        let dir = crate::testutil::scratch_repo("grill-pages");
+        let e = check_pages(&dir, std::slice::from_mut(&mut q)).unwrap_err();
+        assert!(e.contains("q1") && e.contains("a.html"), "{e}");
+        std::fs::write(dir.join("a.html"), "a").unwrap();
+        std::fs::write(dir.join("now.html"), "now").unwrap();
+        q.options[0].show = Some(dir.join("a.html").to_string_lossy().into_owned());
+        check_pages(&dir, std::slice::from_mut(&mut q)).unwrap();
+        assert_eq!(
+            q.options[0].show.as_deref(),
+            Some("a.html"),
+            "made relative"
+        );
+        q.show = Some("../now.html".into());
+        assert!(check_pages(&dir, std::slice::from_mut(&mut q)).is_err());
     }
 
     fn new_body(ids: &[&str]) -> NewBody {

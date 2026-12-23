@@ -4659,6 +4659,39 @@ try {
     await until('the Send label to catch up', async () =>
       (await page.textContent('#grillpane .oqsend'))?.trim() === 'Send 1', { timeout: 5000 })
     check((await page.textContent('#grillpane .oqsend'))?.trim() === 'Send 1', 'the Send label is the staged count')
+    /* A question about looks shows the marked answer's page. The frame must be the
+       same one after a repaint, since a moved frame reloads and flashes. */
+    const shots = path.join((await t.session(session)).cwd, '.plan/preview/grill')
+    fs.mkdirSync(shots, { recursive: true })
+    for (const name of ['left', 'right']) {
+      fs.writeFileSync(path.join(shots, `${name}.html`),
+        `<!doctype html><html><body><h1 style="height:300px">${name}</h1><button id="save" style="width:200px;height:60px">Save</button></body></html>`)
+    }
+    const visual = (id, more = {}) => ({ id, title: `Which side for ${id}?`, recommended: 0, ...more,
+      options: ['left', 'right'].map((name) => ({ label: name, show: `.plan/preview/grill/${name}.html` })) })
+    await t.api('POST', `/api/session/${session}/grill-new`, { title: 'pictures', replace: true, questions: [visual('v1'), visual('v2', { focus: '#save' })] })
+    await page.waitForSelector('#grillpane .gr-page.on', { timeout: 5000 })
+    const onPage = () => page.$eval('#grillpane .gr-page.on', (f) => f.title.split('/').pop())
+    const inPage = (name) => page.frames().find((f) => f.url().endsWith(`/${name}.html`))
+    await until('both pages to load', async () => !!inPage('left') && !!inPage('right'), { timeout: 5000 })
+    await inPage('left').evaluate(() => { document.title = 'kept' })
+    check(await onPage() === 'left.html', 'the picture is the marked answer')
+    await page.keyboard.press('ArrowDown')
+    check(await onPage() === 'right.html', 'moving to another answer moves the picture')
+    await page.hover('#grillpane .gr-opt >> nth=0')
+    check(await onPage() === 'left.html', 'hovering an answer shows its picture without taking it')
+    check(await inPage('left')?.evaluate(() => document.title) === 'kept', 'a repaint does not reload the picture')
+    const fits = await page.$eval('#grillpane .gr-pic', (b) => {
+      const pane = b.closest('.grillpane')
+      return b.clientHeight > 100 && b.clientHeight <= pane.clientHeight * 0.45 + 1
+    })
+    check(fits, 'the picture leaves room for the question')
+    const wide = await page.$eval('#grillpane .gr-page.on', (f) => new DOMMatrix(getComputedStyle(f).transform).a)
+    await page.mouse.move(5, 5)
+    await page.keyboard.press('1')
+    await until('the next question to zoom in on its focus', () => page.$eval('#grillpane .gr-page.on', (f, was) =>
+      new DOMMatrix(getComputedStyle(f).transform).a > was * 1.5, wide), { timeout: 5000 })
+    check((await page.textContent('#grillpane .gr-title')) === 'Which side for v2?', 'and it is the second question that zooms')
     await page.keyboard.press('Escape')
     check(await page.isHidden('#grillpane'), 'Esc hands the pane back to the agent')
   }

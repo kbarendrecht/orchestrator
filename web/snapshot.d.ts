@@ -181,7 +181,13 @@ export type GrillChoice = { label: string,
 /**
  * What picking it means or costs, one line under the label.
  */
-detail: string, };
+detail: string, 
+/**
+ * A page in the session's worktree that shows this answer, for a question
+ * about how something looks. The Grill tab draws it on the question's card
+ * while the answer is marked.
+ */
+show: string | null, };
 
 /**
  * How a grill ended.
@@ -213,6 +219,15 @@ body: string,
  * Why the recommendation: `file:line`, a measurement, a precedent.
  */
 evidence: string, options: Array<GrillChoice>, 
+/**
+ * The page for an option that shows none of its own: how it looks now.
+ */
+show: string | null, 
+/**
+ * A CSS selector in those pages, for the card to zoom in on. The whole screen
+ * without one, or on a page that has no such element.
+ */
+focus: string | null, 
 /**
  * The option the agent recommends, by index. The page marks it, and Enter
  * takes it, so a reader who agrees answers in one key.

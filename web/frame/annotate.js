@@ -10,8 +10,10 @@
 //
 // Messages in (from the parent): `{orch: 'mode', comment}` turns pointing on or
 // off; `{orch: 'pins', pins: [{n, selector}]}` draws the comment numbers;
-// `{orch: 'flash', rev}` flashes what one round changed. Messages out: `ready`,
-// `revs` (how many elements each `data-orch-rev` round marks) and `target`.
+// `{orch: 'flash', rev}` flashes what one round changed; `{orch: 'where', selector}`
+// asks where an element is, for a grill's picture (`picture.js`). Messages out:
+// `ready`, `revs` (how many elements each `data-orch-rev` round marks), `target`
+// and `at`, the answer to `where`.
 (() => {
   const UI = 'data-orch-ui';
   let comment = true;
@@ -140,6 +142,12 @@
       if (!comment) hover(null);
     } else if (m.type === 'pins' && Array.isArray(m.pins)) {
       pins(m.pins);
+    } else if (m.type === 'where' && typeof m.selector === 'string') {
+      let el = null;
+      try { el = document.querySelector(m.selector); } catch { el = null; }
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      post({ type: 'at', rect: box(el.getBoundingClientRect()) });
     } else if (m.type === 'flash' && Number.isInteger(m.rev)) {
       const marked = document.querySelectorAll(`[data-orch-rev="${m.rev}"]`);
       marked.forEach((el) => el.removeAttribute('data-orch-flash'));

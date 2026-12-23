@@ -34,12 +34,35 @@ as its evidence.
   costs, so they can disagree on the merits.
 - **2 to 6 options**, mutually exclusive. If the honest answer is "it depends",
   the question is not ready.
+- **Show what is about looks.** When seeing it could change the answer (layout,
+  placement, density, a colour), give the question pictures; section 3. When it
+  could not, words are quicker for both of you.
 - **Small rounds.** Three to six questions. Ask first what the later questions
   depend on; a round 2 built on round 1's answers beats one long list.
 
 `orch grill new --title "<topic>" --file <questions.json>`, then `orch wait`.
 
-## 3. Read the answers
+## 3. Show the answers of a visual question
+
+Capture the real screen once, copy the page per answer, and change in each copy
+only what that answer changes:
+
+    orch preview capture <url> --out .plan/preview/<topic>
+    cp .plan/preview/<topic>/index.html .plan/preview/<topic>/<answer>.html
+
+Keep the copies beside `index.html`, so they find the styles it links. The
+`preview` skill has the rules for the capture and for editing it: never a page you
+styled yourself, and check a capture that failed before you use it.
+
+Point each option's `show` at its page, and the question's `show` at `index.html`
+for the answer that keeps things as they are. A whole screen is scaled to about
+half size on the card, enough for a layout and too small for a button, so set
+`focus` to a selector around what changes when it is a detail. Pick an element
+that is there in every copy.
+
+No dev server or no Chrome: ask in words.
+
+## 4. Read the answers
 
 `orch wait` blocks until they press Send, then prints each item:
 
@@ -53,7 +76,7 @@ Answers can change the plan. Say in a line what changed, then write the next rou
 from where the answers leave you: `orch grill patch --file <round.json>`, then
 `orch wait` again. Do not ask again what was answered.
 
-## 4. Finish
+## 5. Finish
 
 Stop when nothing open blocks the work. Write the outcome where the repo keeps its
 plans — one Markdown file, for you and for the next session to read, with every
