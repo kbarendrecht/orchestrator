@@ -258,16 +258,10 @@ this file, which churned it from every build; that feature is gone.
   machine staying up, and whether WSL keeps a distro alive with no window open is
   unmeasured.
 
-- **Refine and Preview: two bundled skills over one queue.** Questions in rounds and
-  comments on a page, staged on two tabs and delivered by one Send to an agent
-  waiting in `orch wait`. The design, the two corrections planning found, and the
-  phases (measure, queue, refine, capture, comments) are in
-  [docs/refine-preview.md](docs/refine-preview.md). All four phases are
-  built, behind the `refine_preview` flag. What is left before the flag can default
-  on: `mise run renderer-check` and a real machine for the Preview tab (text
-  selection in a sandboxed frame is where WebKitGTK may differ from Chrome), a real
-  session through a refinement and a preview from a phone, and `mise run paint-check`
-  with the tabs up.
+- **Refine is not proven everywhere it runs.** Built and driven in Chrome and on a
+  Mac ([docs/refine.md](docs/refine.md)). Open: `mise run renderer-check` with a
+  picture on a card, since a sandboxed frame is where WebKitGTK may differ, a real
+  session from a phone, and `mise run paint-check` with the tab up.
 
 - **Make it run somewhere other than this machine.** The hardcoded assumptions are
   gone: the six stack-specific settings are `#[serde(default)]` values editable in

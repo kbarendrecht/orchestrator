@@ -746,7 +746,7 @@ try {
   await page.click('#setrefine')
   await page.waitForSelector('#setrefine:not([disabled])', { timeout: 5000 }).catch(() => {})
   check(turnedOn === true && await feature() === false,
-    `the Refine and Preview box saves the app's feature both ways, got ${JSON.stringify({ turnedOn })}`)
+    `the Refine box saves the app's feature both ways, got ${JSON.stringify({ turnedOn })}`)
 
   /* **A project's colour, on its own page.** The project's heading opens it: eight
      swatches, a picker and auto. A pick goes to the host and comes back as the new
@@ -4619,26 +4619,25 @@ try {
     await page.waitForSelector('#ctxtabs:not([hidden])', { timeout: 5000 })
     const unstarted = await page.$eval('#ctxtabs button:nth-child(2)', (b) => b.className)
     check(/\boff\b/.test(unstarted), `a refinement not yet started shows as one (${unstarted})`)
-    // Both tabs ask on the tab itself, never in a dialog, and an empty box takes one Esc.
-    for (const [nth, pane, ask] of [[2, '#refinepane', 'What do you want to refine?'], [3, '#previewpane', 'What should the agent show you?']]) {
-      await page.click(`#ctxtabs button:nth-child(${nth})`)
+    // It asks on the tab itself, never in a dialog, and an empty box takes one Esc.
+    {
+      const pane = '#refinepane'
+      await page.click('#ctxtabs button:nth-child(2)')
       await page.waitForSelector(`${pane}:not([hidden]) .rf-topic`, { timeout: 5000 })
-      check((await page.textContent(`${pane} .rf-agent`))?.startsWith(ask) === true,
+      check((await page.textContent(`${pane} .rf-agent`)) === 'What do you want to refine?',
         `${pane} asks what to start with`)
       check(await page.$eval(`${pane} .rf-topic`, (i) => i === document.activeElement), `${pane} has its topic box focused`)
       await page.keyboard.press('Escape')
       check(await page.isHidden(pane), `Esc in an empty topic box leaves ${pane}`)
     }
-    // The words outlive a tab switch, and a started preview hands over to the agent.
-    await page.click('#ctxtabs button:nth-child(3)')
-    await page.fill('#previewpane .rf-topic', 'the rail')
-    await page.click('#ctxtabs button:nth-child(1)')
-    await page.click('#ctxtabs button:nth-child(3)')
-    check(await page.inputValue('#previewpane .rf-topic') === 'the rail', 'a topic survives a tab switch')
-    await page.keyboard.press('Enter')
-    await page.waitForSelector('#previewpane', { state: 'hidden', timeout: 5000 })
-    // With no topic, which the snapshot carries as an empty string.
+    // The words outlive a tab switch.
     await page.click('#ctxtabs button:nth-child(2)')
+    await page.fill('#refinepane .rf-topic', 'the rail')
+    await page.click('#ctxtabs button:nth-child(1)')
+    await page.click('#ctxtabs button:nth-child(2)')
+    check(await page.inputValue('#refinepane .rf-topic') === 'the rail', 'a topic survives a tab switch')
+    // With no topic, which the snapshot carries as an empty string.
+    await page.fill('#refinepane .rf-topic', '')
     await page.keyboard.press('Enter')
     await page.waitForSelector('#refinepane .rf-typing', { timeout: 5000 })
     check(!(await page.$('#refinepane .rf-topic')), 'a refinement that is starting asks for no second topic')
@@ -4661,14 +4660,14 @@ try {
     check((await page.textContent('#refinepane .oqsend'))?.trim() === 'Send 1', 'the Send label is the staged count')
     /* A question about looks shows the marked answer's page. The frame must be the
        same one after a repaint, since a moved frame reloads and flashes. */
-    const shots = path.join((await t.session(session)).cwd, '.plan/preview/refine')
+    const shots = path.join((await t.session(session)).cwd, '.plan/refine/page-check')
     fs.mkdirSync(shots, { recursive: true })
     for (const name of ['left', 'right']) {
       fs.writeFileSync(path.join(shots, `${name}.html`),
         `<!doctype html><html><body><h1 style="height:300px">${name}</h1><button id="save" style="width:200px;height:60px">Save</button></body></html>`)
     }
     const visual = (id, more = {}) => ({ id, title: `Which side for ${id}?`, recommended: 0, ...more,
-      options: ['left', 'right'].map((name) => ({ label: name, show: `.plan/preview/refine/${name}.html` })) })
+      options: ['left', 'right'].map((name) => ({ label: name, show: `.plan/refine/page-check/${name}.html` })) })
     await t.api('POST', `/api/session/${session}/refine-new`, { title: 'pictures', replace: true, questions: [visual('v1'), visual('v2', { focus: '#save' })] })
     await page.waitForSelector('#refinepane .rf-page.on', { timeout: 5000 })
     const onPage = () => page.$eval('#refinepane .rf-page.on', (f) => f.title.split('/').pop())
@@ -4701,7 +4700,7 @@ try {
       plain('c1', { code: '```js a.js:4\nold()\n```', options: [{ label: 'New', code: '```js a.js:4\nfresh()\n```' }, { label: 'Old' }] }),
       plain('c2', { chart: { source: 'counted by hand', unit: 'ms', bars: [{ label: 'New', value: 50 }, { label: 'Old', value: 200 }] } }),
       plain('c3', { chart: { source: 'counted by hand', unit: 'MB', x_unit: 'min', lines: [{ label: 'daemon', points: [[0, 0], [5, 40], [10, 80]] }] } }),
-      plain('c4', { show: '.plan/preview/refine/flow.html' }),
+      plain('c4', { show: '.plan/refine/page-check/flow.html' }),
     ] })
     const asked = (id) => until(`${id} to be asked`, async () => (await page.textContent('#refinepane .rf-title').catch(() => '')) === `About ${id}?`, { timeout: 5000 })
     await asked('c1')
@@ -4772,46 +4771,6 @@ try {
     check(await inPage('flow').evaluate(() => !!document.querySelector('svg #orch-arrow')), 'and an arrowhead for its links')
     await page.keyboard.press('Escape')
     check(await page.isHidden('#refinepane'), 'Esc hands the pane back to the agent')
-  }
-
-  /* **The Preview tab** (`annotate.js`, `web/frame/annotate.js`): a click inside the
-     frame opens a comment box on what was clicked, a message from any window other
-     than the frame opens nothing — the one check between a page and your queue —
-     and Send hands the comment over. */
-  {
-    const me = await t.session(session)
-    const dir = path.join(me.cwd, '.plan/preview/page-check')
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'index.html'),
-      '<!doctype html><html><body><h1>Page check</h1><button class="go" data-orch-rev="1">Go</button></body></html>')
-    await t.api('POST', `/api/session/${session}/preview-open`, { path: '.plan/preview/page-check/index.html' })
-    await until('the Preview tab to be started', async () =>
-      !(await page.$eval('#ctxtabs button:nth-child(3)', (b) => b.className)).includes('off'), { timeout: 5000 })
-    await page.click('#ctxtabs button:nth-child(3)')
-    const frame = page.frameLocator('#previewpane .pv-frame')
-    await frame.locator('button.go').waitFor({ timeout: 10000 })
-    await until('the page to report its round', async () =>
-      (await page.textContent('#previewpane .pv-head'))?.includes('rev 1'), { timeout: 5000 })
-    await page.evaluate(() => window.postMessage(
-      { orch: true, type: 'target', selector: 'body', label: 'forged', quote: null, rect: { x: 1, y: 1, w: 1, h: 1 } }, '*'))
-    await page.waitForTimeout(300)
-    check(!(await page.isVisible('#previewpane .pv-pop')), 'a message from outside the frame opens no comment box')
-    await frame.locator('button.go').click()
-    await page.waitForSelector('#previewpane .pv-pop textarea', { timeout: 5000 })
-    check((await page.textContent('#previewpane .pv-target'))?.includes('button "Go"') === true,
-      'a click in the page opens a box on what was clicked')
-    await page.fill('#previewpane .pv-pop textarea', 'bigger')
-    await page.click('#previewpane .pv-pop .head-btn')
-    await until('the comment to be listed', async () => (await page.$$('#previewpane .pv-cmt')).length === 1, { timeout: 5000 })
-    await page.click('#previewpane .rf-foot .oqsend')
-    let sent = false
-    await until('the comment to be sent', async () => {
-      const q = await t.api('GET', `/api/session/${session}/queue`)
-      sent = q.items.some((i) => i.source === 'preview' && i.state === 'sent' && i.text.endsWith('bigger'))
-      return sent
-    }, { timeout: 5000 })
-    check(sent, 'Send hands the comment to the agent')
-    await page.keyboard.press('Escape')
   }
 
   /* **Restart from a row's menu selects that row.** You restart a session to

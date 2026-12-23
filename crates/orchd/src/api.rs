@@ -156,7 +156,7 @@ pub fn origin_ok(
 /// A list rather than a growing chain of `ends_with`, because it has been
 /// outgrown once already — see the note in [`guard`].
 fn is_ask_route(path: &str) -> bool {
-    const ASK_ROUTES: [&str; 16] = [
+    const ASK_ROUTES: [&str; 15] = [
         "/ask",
         "/wait",
         // The worktree grant, asked by the agent and read by the push guard —
@@ -189,8 +189,6 @@ fn is_ask_route(path: &str) -> bool {
         "/refine-new",
         "/refine-patch",
         "/refine-finish",
-        // `orch preview open`. The page's own reads go through `preview.rs`.
-        "/preview-open",
         // `orch done`. Hyphenated like the refinement's, so no SPA route matches it.
         "/pass-done",
     ];
@@ -1187,7 +1185,7 @@ pub(crate) async fn ask_token_ok(
 
 /// How long one `orch wait` poll holds on Codex before answering "not yet".
 ///
-/// **Measured, and the reason this differs by agent** (`docs/refine-preview.md`,
+/// **Measured, and the reason this differs by agent** (`docs/refine.md`,
 /// phase 0). Codex 0.166 hands a shell call back to the model after about thirty
 /// seconds while it is still running, and whether the model then keeps polling is
 /// its own choice — one run did, one ended the turn. So on Codex the call has to
@@ -1209,7 +1207,7 @@ fn inbox_wait(agent: crate::agent::Agent) -> (u64, bool) {
 fn queue_on(app: &AppState) -> Result<(), ApiError> {
     if !app.cfg.refine_preview {
         refuse!(
-            "refine and preview are off in this checkout: set \"refine_preview\": true in its \
+            "refine is off in this checkout: set \"refine_preview\": true in its \
              config.json and restart the app"
         );
     }
@@ -1605,49 +1603,12 @@ pub async fn refine_finish(
 }
 
 #[derive(Deserialize)]
-pub struct PreviewOpenBody {
-    pub path: String,
-}
-
-/// `orch preview open`: put a page from the session's worktree on its Preview tab.
-pub async fn preview_open(
-    State(app): State<Arc<AppState>>,
-    Path(id): Path<Uuid>,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<PreviewOpenBody>,
-) -> ApiResult<serde_json::Value> {
-    ask_token_ok(&app, id, &headers).await?;
-    queue_on(&app)?;
-    let cwd = {
-        let inner = app.inner.read().await;
-        inner
-            .sessions
-            .get(&id)
-            .ok_or_else(|| crate::state::no_such_session(id))?
-            .cwd
-            .clone()
-    };
-    // One stat and a few path checks; a hop off the worker would cost more.
-    let page = crate::shown::check(&cwd, &body.path).map_err(|e| ApiError(anyhow::anyhow!(e)))?;
-    let shown = app.inner.write().await.show_page(id, page);
-    app.notify().await;
-    Ok(Json(
-        json!({ "preview": shown.path, "opened": shown.opened }),
-    ))
-}
-
-/// The skills a tab may start. A list rather than any name, so the page cannot be
-/// made to type an arbitrary command into a session.
-const STARTABLE: &[&str] = &["refine", "preview"];
-
-#[derive(Deserialize)]
 pub struct RefineStartBody {
-    pub skill: String,
     #[serde(default)]
     pub topic: String,
 }
 
-/// A tab's first click: start its skill in the session.
+/// The Refine tab's first click: start its skill in the session.
 ///
 /// **Two ways in, because a waiting agent cannot be typed at.** An agent inside
 /// `orch wait` is mid-turn, and a line typed then waits for a turn end that the
@@ -1660,14 +1621,10 @@ pub async fn refine_start(
     Json(body): Json<RefineStartBody>,
 ) -> ApiResult<serde_json::Value> {
     queue_on(&app)?;
-    if !STARTABLE.contains(&body.skill.as_str()) {
-        refuse!("{:?} is not a skill a tab can start", body.skill);
-    }
     let topic = body.topic.trim();
     if topic.len() > 400 {
         refuse!("a topic is a line, not a page: keep it under 400 characters");
     }
-    let refine = body.skill == "refine";
     let (agent, waiting) = {
         let mut inner = app.inner.write().await;
         let s = inner
@@ -1678,16 +1635,14 @@ pub async fn refine_start(
         // One refine at a time: a second line typed while the agent still reads the
         // first starts a second refine on top of it. Taken under the same lock as the
         // check, so two clicks cannot both pass.
-        if refine {
-            if live && inner.refine_starts.contains_key(&id) {
-                refuse!("a refinement is already starting here; round 1 shows on the Refine tab once the agent writes it");
-            }
-            inner.refine_starts.insert(id, topic.to_string());
+        if live && inner.refine_starts.contains_key(&id) {
+            refuse!("a refinement is already starting here; round 1 shows on the Refine tab once the agent writes it");
         }
+        inner.refine_starts.insert(id, topic.to_string());
         (agent, app.waiting_on_queue(id))
     };
-    let started = start_skill(&app, id, agent, &body.skill, topic, waiting).await;
-    if refine && started.is_err() {
+    let started = start_skill(&app, id, agent, topic, waiting).await;
+    if started.is_err() {
         app.inner.write().await.refine_starts.remove(&id);
     }
     app.notify().await;
@@ -1699,16 +1654,15 @@ async fn start_skill(
     app: &Arc<AppState>,
     id: Uuid,
     agent: crate::agent::Agent,
-    skill: &str,
     topic: &str,
     waiting: bool,
 ) -> ApiResult<serde_json::Value> {
-    let line = agent.skill_line(skill, topic);
+    let line = agent.skill_line("refine", topic);
     if waiting {
         let added = {
             let mut inner = app.inner.write().await;
             inner.with_queue(id, "start a skill", |q| {
-                let r = q.add("start", skill, &line, true, now_ms());
+                let r = q.add("start", "refine", &line, true, now_ms());
                 let changed = r.is_ok();
                 (r, changed)
             })
@@ -5105,7 +5059,7 @@ mod tests {
         let _ = queue_add(
             State(app.clone()),
             Path(id),
-            item("start", "preview", "/orchd:preview", true),
+            item("start", "refine", "/orchd:refine", true),
         )
         .await
         .map_err(err)
@@ -5442,28 +5396,24 @@ mod tests {
     }
 
     /// A tab's start while the agent waits goes through the queue at once, as the
-    /// skill line for that agent; a skill that is not on the list is refused. The
+    /// skill line for that agent. The
     /// start then shows in the snapshot, refuses a second, and clears on round 1.
     #[tokio::test]
     async fn a_start_while_the_agent_waits_travels_through_the_queue_and_shows_until_round_one() {
         let (app, dir) = crate::testutil::app_with("refine-start", r#""refine_preview":true"#);
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Codex).await;
-        let start = |skill: &str| {
+        let start = || {
             Json(RefineStartBody {
-                skill: skill.into(),
                 topic: "the placement".into(),
             })
         };
-        assert!(refine_start(State(app.clone()), Path(id), start("rm -rf"))
-            .await
-            .is_err());
 
         let waiter = tokio::spawn({
             let (app, agent) = (app.clone(), agent.clone());
             async move { queue_inbox(State(app), Path(id), agent).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let started = refine_start(State(app.clone()), Path(id), start("refine"))
+        let started = refine_start(State(app.clone()), Path(id), start())
             .await
             .map_err(err)
             .unwrap();
@@ -5491,7 +5441,7 @@ mod tests {
         };
         let starting = refine_of(app.snapshot().await).expect("no refinement while starting");
         assert_eq!(starting.starting.as_deref(), Some("the placement"));
-        assert!(refine_start(State(app.clone()), Path(id), start("refine"))
+        assert!(refine_start(State(app.clone()), Path(id), start())
             .await
             .is_err());
 
@@ -6214,12 +6164,11 @@ mod tests {
             // app token, so a missing entry here would make the grant unreadable
             // and the refusal permanent.
             "/api/session/<id>/outside",
-            // `orch wait`, the agent's side of the Refine and Preview queue.
+            // `orch wait`, the agent's side of Refine's queue.
             "/api/session/<id>/inbox",
             "/api/session/<id>/refine-new",
             "/api/session/<id>/refine-patch",
             "/api/session/<id>/refine-finish",
-            "/api/session/<id>/preview-open",
             // `orch done`, on the caller's own pass and nothing else.
             "/api/session/<id>/pass-done",
         ] {

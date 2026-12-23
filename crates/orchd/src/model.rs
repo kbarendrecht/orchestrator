@@ -674,10 +674,10 @@ pub struct PreviewGrant {
     /// file is served: its folder is somewhere an agent left it, not a site, so
     /// nothing beside it is read. `workspace` and `page_ignored` are unused then.
     pub outside: Option<std::path::PathBuf>,
-    /// Minted for the Preview tab: the page is served with the comment script in it
-    /// (`preview::with_annotate`). Part of the grant, so the file pane's token for
-    /// the same page never carries the script, and the tab's always does.
-    pub annotate: bool,
+    /// Minted for a picture on a refinement's question: the page is served with the
+    /// script that answers the card in it (`preview::with_picture`). Part of the
+    /// grant, so the file pane's token for the same page never carries it.
+    pub picture: bool,
 }
 
 /// How to rebuild a torn-down worktree so an archived session can be resumed (§2).

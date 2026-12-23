@@ -652,12 +652,6 @@ queue: QueueCounts | null,
  */
 refine: RefineSummary | null, 
 /**
- * The page this session shows on its Preview tab, relative to its directory,
- * and how often it was opened — a new count is the tab's cue to reload. `None`
- * until `orch preview open`, and always while `refine_preview` is off.
- */
-preview: ShownPage | null, 
-/**
  * The conversation this one was cut from. A fork inherits its parent's
  * title, so without this two rows read the same and neither says why.
  */
@@ -733,15 +727,6 @@ can_rewind: boolean,
 background: Array<BackgroundTask>, };
 
 /**
- * The page a session shows, and how many times it was opened.
- *
- * `opened` is what makes the tab reload. An agent edits its page and runs `orch
- * preview open` again with the same path; without a counter the snapshot would not
- * change and the tab would keep showing the page before the edit.
- */
-export type ShownPage = { path: string, opened: number, };
-
-/**
  * What the SPA receives on every tick.
  *
  * `TS` is derived under `cfg(test)` only, so `ts-rs` is a dev-dependency and
@@ -762,15 +747,15 @@ export type Snapshot = {
  */
 tracker_server: string | null, 
 /**
- * Whether this checkout has Refine and Preview turned on (`refine_preview` in the
+ * Whether this checkout has Refine turned on (`refine_preview` in the
  * config). The page draws their tabs only when it is set.
  */
 refine_preview: boolean, 
 /**
- * The checkout's dev server address (`preview_url`), for `orch preview
+ * The checkout's dev server address (`capture_url`), for `orch refine
  * capture` to default to. `None` when unset or while `refine_preview` is off.
  */
-preview_url: string | null, 
+capture_url: string | null, 
 /**
  * The story ref prefix the page underlines, `sc-`, when a usable
  * `story_link` is set; `None` leaves story refs as plain text. The URL stays

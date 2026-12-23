@@ -14,7 +14,7 @@ pub const TELL_CAP: u32 = 3;
 /// telling an agent that is about to read types a turn for nothing.
 const UNREAD_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-const UNREAD: &str = "orchd: what was sent to you on the Refine or Preview tab is waiting. \
+const UNREAD: &str = "orchd: what was sent to you on the Refine tab is waiting. \
                       Run `orch wait` to read it.";
 
 impl AppState {

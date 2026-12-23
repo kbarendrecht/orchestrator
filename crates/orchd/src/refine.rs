@@ -5,7 +5,7 @@
 //! them to the agent's `orch wait`, and each answer settles its question here as it
 //! is delivered. So the board says what was asked and what was decided, and the
 //! queue says what is on its way — two stores, because one is the agent's and the
-//! other is yours (`docs/refine-preview.md`).
+//! other is yours (`docs/refine.md`).
 //!
 //! **One board per session.** A second `new` while questions are open is refused
 //! rather than stacked: two refinements at once is a UI that hides which one the agent
@@ -18,7 +18,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::model::SessionId;
 
@@ -442,9 +442,50 @@ fn check_chart(c: &Chart) -> Result<(), String> {
     Ok(())
 }
 
+/// Check a path an agent asked to show, against the directory its session runs in,
+/// and answer it relative to that directory.
+///
+/// Refused: anything that is not an `.html` file that exists, and anything that
+/// leaves the directory — the card is served from the worktree, and a path out of it
+/// would be a way to put any file on the machine in front of the page.
+fn page_in(cwd: &Path, asked: &str) -> Result<String, String> {
+    let asked = asked.trim();
+    if asked.is_empty() {
+        return Err("no file named".into());
+    }
+    let p = Path::new(asked);
+    let rel: PathBuf = if p.is_absolute() {
+        p.strip_prefix(cwd)
+            .map_err(|_| {
+                format!(
+                    "{asked} is outside this session's worktree ({})",
+                    cwd.display()
+                )
+            })?
+            .to_path_buf()
+    } else {
+        p.to_path_buf()
+    };
+    if rel
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(format!("{asked} leaves this session's worktree"));
+    }
+    if !rel
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+    {
+        return Err(format!("{asked} is not an .html file"));
+    }
+    if !cwd.join(&rel).is_file() {
+        return Err(format!("{asked} does not exist in this session's worktree"));
+    }
+    Ok(rel.to_string_lossy().into_owned())
+}
+
 /// Check every page the questions show, and write each as the path the Refine tab
-/// asks for: relative to the session's directory, on the terms of `orch preview
-/// open` ([`crate::shown::check`]). A stat per page, so off the worker.
+/// asks for: relative to the session's directory, on the terms of [`page_in`]. A stat per page, so off the worker.
 pub fn check_pages(cwd: &Path, questions: &mut [Question]) -> Result<(), String> {
     for q in questions {
         let shows = q
@@ -453,8 +494,7 @@ pub fn check_pages(cwd: &Path, questions: &mut [Question]) -> Result<(), String>
             .map(|c| &mut c.show)
             .chain(std::iter::once(&mut q.show));
         for show in shows.flatten() {
-            *show =
-                crate::shown::check(cwd, show).map_err(|e| format!("question {}: {e}", q.id))?;
+            *show = page_in(cwd, show).map_err(|e| format!("question {}: {e}", q.id))?;
         }
     }
     Ok(())
@@ -681,7 +721,7 @@ mod tests {
     }
 
     /// A picture for some answers and none for the rest would leave the card empty
-    /// on the others, and a page is held to what `orch preview open` allows.
+    /// on the others, and a page is held to what [`page_in`] allows.
     #[test]
     fn pictures_cover_every_answer_and_stay_in_the_worktree() {
         let mut q = question("q1");
@@ -897,6 +937,35 @@ mod tests {
             })
             .is_err());
         assert!(done.finish(None, 2).is_err());
+    }
+
+    #[test]
+    fn only_an_html_file_inside_the_worktree_is_shown() {
+        let cwd = std::env::temp_dir().join(format!("orchd-shown-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(cwd.join(".plan/refine/settings")).unwrap();
+        std::fs::write(cwd.join(".plan/refine/settings/index.html"), "<p>x</p>").unwrap();
+        std::fs::write(cwd.join("notes.txt"), "x").unwrap();
+
+        assert_eq!(
+            page_in(&cwd, ".plan/refine/settings/index.html").unwrap(),
+            ".plan/refine/settings/index.html"
+        );
+        let abs = cwd.join(".plan/refine/settings/index.html");
+        assert_eq!(
+            page_in(&cwd, &abs.to_string_lossy()).unwrap(),
+            ".plan/refine/settings/index.html"
+        );
+        for (asked, why) in [
+            ("notes.txt", "not an .html"),
+            ("gone.html", "does not exist"),
+            ("../elsewhere.html", "leaves"),
+            ("/etc/passwd.html", "outside"),
+            ("", "no file"),
+        ] {
+            let e = page_in(&cwd, asked).unwrap_err();
+            assert!(e.contains(why), "{asked}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(&cwd);
     }
 
     #[test]

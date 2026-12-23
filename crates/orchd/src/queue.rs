@@ -1,6 +1,6 @@
 //! What you have staged for a session's agent, and what one Send hands it.
 //!
-//! The channel Refine and Preview share (`docs/refine-preview.md`). The page stages
+//! Refine's channel (`docs/refine.md`). The page stages
 //! items — an answer, a comment — and **nothing reaches the agent until Send**:
 //! staging is free to change its mind, and an agent woken per keystroke would
 //! spend a turn on every one. Send turns everything staged into sent, and the
@@ -381,7 +381,7 @@ mod tests {
             .add(
                 "start",
                 "preview",
-                "/orchd:preview the settings page",
+                "/orchd:refine the settings page",
                 true,
                 2,
             )

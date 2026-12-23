@@ -528,9 +528,6 @@ pub struct Inner {
     /// in the agent's hands. Without it the tab had nothing to show for the minute
     /// the agent spends reading, and a second click started a second refine.
     pub refine_starts: HashMap<SessionId, String>,
-    /// The page each session shows on its Preview tab ([`crate::shown`]), relative
-    /// to its directory. Changed only through [`Inner::show_page`].
-    pub shown: Durable<HashMap<SessionId, crate::shown::Shown>>,
     /// Conversations in this checkout's directories that the daemon did not start.
     /// See [`crate::store::ExternalConversation`].
     ///
@@ -779,18 +776,6 @@ impl Inner {
             self.refinements.0.insert(id, b);
         }
         out
-    }
-
-    /// Set the page a session shows, and write it. A failed write is logged, as in
-    /// [`Self::with_queue`].
-    pub fn show_page(&mut self, id: SessionId, path: String) -> crate::shown::Shown {
-        let opened = self.shown.0.get(&id).map_or(0, |s| s.opened) + 1;
-        let page = crate::shown::Shown { path, opened };
-        if let Err(e) = crate::shown::save(id, &page) {
-            tracing::error!("could not persist the shown page of {id}: {e:#}");
-        }
-        self.shown.0.insert(id, page.clone());
-        page
     }
 
     /// The spare pool's ids, and the write that keeps `spare.json` agreeing with
@@ -1095,7 +1080,6 @@ impl AppState {
                 queues: Default::default(),
                 refinements: Default::default(),
                 refine_starts: HashMap::new(),
-                shown: Default::default(),
                 viewer: None,
                 pr_error: None,
                 agent_error: None,
@@ -1546,7 +1530,6 @@ impl AppState {
         let known: HashSet<SessionId> = inner.sessions.keys().copied().collect();
         inner.queues = Durable::new(crate::queue::load_all(&known));
         inner.refinements = Durable::new(crate::refine::load_all(&known));
-        inner.shown = Durable::new(crate::shown::load_all(&known));
         self.restored
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }

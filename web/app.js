@@ -191,7 +191,6 @@ function render() {
   renderStopped();
   renderContext();
   Refine.render();
-  Annotate.render();
   PrTab.render();
   Drawer.renderDrawer();
   Diff.renderFiles();
@@ -1065,7 +1064,6 @@ import * as Editor from './js/editor.js';
 import * as FileView from './js/fileview.js';
 import * as Split from './js/split.js';
 import * as Refine from './js/refine.js';
-import * as Annotate from './js/annotate.js';
 import * as PrTab from './js/prtab.js';
 import * as Notes from './js/notes.js';
 import * as Voice from './js/voice.js';
@@ -2083,10 +2081,6 @@ function keymap(/** @type {KeyboardEvent} */ e) {
      to the agent. Below the overlays, which cover it, and above the ask box's
      fold, so the pane you are reading is what Esc answers. */
   if (Refine.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Refine.key(e)) {
-    e.preventDefault();
-    return;
-  }
-  if (Annotate.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Annotate.key(e)) {
     e.preventDefault();
     return;
   }

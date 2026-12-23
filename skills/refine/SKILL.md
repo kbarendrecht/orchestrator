@@ -68,12 +68,19 @@ draw one per answer in the same positions, so only the difference moves.
 Capture the real screen once, copy the page per answer, and change in each copy
 only what that answer changes:
 
-    orch preview capture <url> --out .plan/preview/<topic>
-    cp .plan/preview/<topic>/index.html .plan/preview/<topic>/<answer>.html
+    orch refine capture <url> --out .plan/refine/<topic>
+    cp .plan/refine/<topic>/index.html .plan/refine/<topic>/<answer>.html
 
-Keep the copies beside `index.html`, so they find the styles it links. The
-`preview` skill has the rules for the capture and for editing it: never a page you
-styled yourself, and check a capture that failed before you use it.
+The URL is the human's running dev server; without one, the checkout's `capture_url`
+is used, and if that is unset, ask them for the address once. Keep the copies beside
+`index.html`, so they find the styles it links, and reuse the classes already on the
+page. Never write the page from nothing: it looks like your taste, not the project.
+
+The capture compares itself with the live page. When that check fails, look at the
+two screenshots in `.check/` before you use it. Differences all over mean something
+is missing, such as a stylesheet behind a login: fix it and capture again. One small
+box that is the dev server's own badge, or something that moves, is fine. Without
+Chrome there is no capture: ask in words.
 
 Point each option's `show` at its page, and the question's `show` at `index.html`
 for the answer that keeps things as they are. A whole screen is scaled to about

@@ -499,7 +499,6 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
         let known: std::collections::HashSet<_> = records.iter().map(|r| r.id).collect();
         orchd::queue::prune(&known);
         orchd::refine::prune(&known);
-        orchd::shown::prune(&known);
     }
     /* **"Start empty" is written down before `ready`, not left to the first
     persist.** It is an answer for this one start, and the host's one automatic
@@ -847,7 +846,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/ask", post(api::ask))
         .route("/api/session/:id/ask/:ask/wait", get(api::ask_wait))
         .route("/api/session/:id/answer", post(api::answer))
-        // Refine and Preview's queue (`crate::queue`). The page's four on the app
+        // Refine's queue (`crate::queue`). The page's four on the app
         // token; `inbox` is `orch wait`, on the session's ask token. All refuse
         // while `refine_preview` is off.
         .route("/api/session/:id/queue", get(api::queue_get))
@@ -864,7 +863,6 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/refine-new", post(api::refine_new))
         .route("/api/session/:id/refine-patch", post(api::refine_patch))
         .route("/api/session/:id/refine-finish", post(api::refine_finish))
-        .route("/api/session/:id/preview-open", post(api::preview_open))
         .route("/api/session/:id/delete", post(api::delete_session))
         .route("/api/worktree", post(api::new_worktree))
         .route("/api/spawn", post(api::spawn_for_another_project))

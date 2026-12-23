@@ -141,8 +141,8 @@ pub struct Config {
     /// not a thing to flick mid-session.
     #[serde(default)]
     pub allow_several_in_main: bool,
-    /// Turn on Refine and Preview, the two skills that stage answers and comments in
-    /// a session's queue for one Send (`docs/refine-preview.md`).
+    /// Turn on Refine, the skill whose questions you answer on a tab, through a
+    /// session's queue and one Send (`docs/refine.md`).
     ///
     /// Off, because the feature is being built in steps on `main` rather than on a
     /// long branch, and a half-built tab is worse than none. Off means the queue
@@ -156,13 +156,14 @@ pub struct Config {
     #[serde(default, alias = "grill_preview")]
     pub refine_preview: bool,
     /// Where the project's dev server runs, `http://localhost:5173`: the page
-    /// `orch preview capture` saves when it is given no address.
+    /// `orch refine capture` saves when it is given no address.
     ///
     /// No default, and that is the point. Which port, which path and whether a dev
     /// server exists at all is this repo's business, and a guess would capture
-    /// somebody else's page; unset, the preview skill asks the human once.
-    #[serde(default)]
-    pub preview_url: Option<String>,
+    /// somebody else's page; unset, the refine skill asks the human once.
+    /// `preview_url` is what the key was called before.
+    #[serde(default, alias = "preview_url")]
+    pub capture_url: Option<String>,
     /// Whether the push guard refuses a push to the base branch (the one
     /// `upstream_ref` names), in the agent's Bash hook and in the daemon's own push.
     ///

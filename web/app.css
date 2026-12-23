@@ -1387,15 +1387,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   color:var(--text);background:var(--bg);border:1px solid var(--faint-solid);border-radius:var(--r);padding:0 8px;
 }
 .pr-in:focus{outline:none;border-color:var(--text)}
-/* Shared with the Preview tab (annotate.js): its side list, note box and footer. */
-.rf-round{display:flex;align-items:center;gap:8px;padding:12px 15px 5px}
-.rf-round .eyebrow{font-size:var(--t-body)}
-.rf-round .ws-count{margin-left:auto}
-.rf-note{resize:vertical;width:100%;min-height:56px;font-family:var(--sans);font-size:var(--t-body);line-height:1.5;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:8px 12px}
-.rf-note:focus{outline:none;border-color:var(--focus)}
-.rf-foot{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:9px 16px;border-top:1px solid var(--line);background:var(--panel-ground,var(--surface))}
-.rf-count,.rf-keys{font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid)}
-.rf-keys{color:var(--ghost)}
+.rf-count{font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid)}
 .rf-sp{flex:1}
 .rf-empty{margin:auto;font-family:var(--sans);font-size:var(--t-body);color:var(--faint-solid)}
 /* The refinement thread: read from the bottom, like the terminal it covers, in one
@@ -1498,33 +1490,6 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rf-own{grid-column:2 / 4;resize:none;field-sizing:content;max-height:8em;padding:0;border:0;background:none;color:var(--text);font:inherit;line-height:1.5}
 .rf-own:focus{outline:none}
 .rf-opt.marked{border-color:var(--focus);background:var(--hover)}
-/* The Preview tab (annotate.js): the agent's page in its frame, the comment box
-   over it, and the comments beside it. The page keeps its own colours — it is the
-   project's, not ours — so only the frame's ground is set, for while it loads. */
-.pv-head{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--panel-ground,var(--surface))}
-.pv-path{font-family:var(--mono);font-size:var(--t-meta);color:var(--dim)}
-.pv-rev{display:inline-flex;align-items:center;gap:6px;font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid)}
-.pv-sw{width:8px;height:8px;border-radius:2px;background:var(--work)}
-.pv-show{color:var(--work);text-decoration:underline;text-underline-offset:3px}
-.pv-hint{font-family:var(--sans);font-size:var(--t-meta);color:var(--ghost)}
-.pv-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,300px)}
-.pv-wrap{position:relative;min-width:0;min-height:0;background:#fff}
-.pv-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
-.pv-popslot{position:absolute;inset:0;pointer-events:none}
-.pv-pop{position:absolute;pointer-events:auto;width:340px;max-width:calc(100% - 16px);background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 18px 44px -10px rgba(0,0,0,.8)}
-.pv-target{font-family:var(--mono);font-size:var(--t-meta);color:var(--faint-solid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pv-row{display:flex;align-items:center;gap:10px}
-.pv-row .head-btn{white-space:nowrap}
-.pv-side{border-left:1px solid var(--line);overflow-y:auto;background:var(--panel-ground,var(--surface))}
-.pv-empty{padding:12px 15px;font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid);line-height:1.7}
-.pv-cmt{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 8px;padding:9px 15px;border-bottom:1px solid var(--line-soft)}
-.pv-pin{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:9px;background:var(--work);color:#06171c;font-family:var(--sans);font-size:var(--t-label);font-weight:500}
-.pv-label{font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pv-words{grid-column:2 / 4;font-size:var(--t-body);color:var(--text);white-space:pre-wrap}
-.pv-x{color:var(--ghost);font-size:var(--t-body);padding:0 4px}
-.pv-x:hover{color:var(--bad)}
-.pv-sent{font-family:var(--sans);font-size:var(--t-label);color:var(--work)}
-
 /* ---------- process drawer ---------- */
 .drawer{background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;height:var(--drawer);flex:0 0 auto;position:relative}
 /* `empty` is the no-process bar; `collapsed` is the same shape chosen on purpose,

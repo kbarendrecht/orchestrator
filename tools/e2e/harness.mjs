@@ -228,8 +228,8 @@ export async function sandbox({
      poll, nothing to shell out to — and `page.mjs` points it at a path that is not
      there, because a *failed* preflight is the thing it needs to see drawn. */
   reviewsCommand = ['true'],
-  /* Refine and Preview are off by default (`refine_preview`), so the flow that drives
-     them turns them on and every other flow keeps the default a user has. */
+  /* Refine is off by default (`refine_preview`), so the flow that drives
+     it turns it on and every other flow keeps the default a user has. */
   refinePreview = false,
 } = {}) {
   /* **Resolved, not just made.** `$TMPDIR` on macOS is under `/var`, which is a

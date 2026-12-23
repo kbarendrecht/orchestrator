@@ -67,17 +67,14 @@ orch — talk to the orchestrator you are running inside
   orch refine new --title <text> --file <questions.json> [--replace]
   orch refine patch --file <round.json>
   orch refine finish [--plan <path>]
+  orch refine capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
       Ask the human questions in rounds, on the app's Refine tab. Answers come
-      back through `orch wait`. Refused unless the checkout turned it on.
-
-  orch preview capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
-  orch preview open <file>
-      Save a real screen of the project to edit, checked against the live page;
-      then show a page on the app's Preview tab. Needs Chrome for the capture.
+      back through `orch wait`. `capture` saves a real screen of the project to show on a
+      question; it needs Chrome. Refused unless the checkout turned it on.
 
   orch wait
       Block until the human sends what they staged for you, and print it.
-      Refine and Preview's channel; refused unless the checkout turned it on.
+      Refine's channel; refused unless the checkout turned it on.
 
   orch tell <id> --text <text>
       Message a session that changes files you changed. It reads it as its
@@ -278,6 +275,7 @@ Each poll blocks up to a minute and loops, so a human taking ten minutes is safe
 const HELP_REFINE: &str = r##"orch refine new --title <text> --file <questions.json> [--replace]
 orch refine patch --file <round.json>
 orch refine finish [--plan <path>]
+orch refine capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
 
 Put questions on the app's Refine tab, where the human answers them in a batch, then
 read the answers with `orch wait`. The method is in the `refine` skill; this is the
@@ -318,8 +316,8 @@ page of the answer the human has marked:
   "show": ".plan/preview/start/index.html",  for the options with no page of their own
   "focus": "#ctxtabs"                        optional: a CSS selector to zoom in on
 
-Pages are .html files in your worktree, as for `orch preview open`, laid out 1280
-wide. Make them with `orch preview capture`.
+Pages are .html files in your worktree, laid out 1280 wide. Make them with
+`orch refine capture`.
 
 `show` is also for a diagram: a flow, a timeline, states. Draw it as SVG on a page
 whose body says so, and it is laid out 640 wide, in the app's colours:
@@ -354,11 +352,6 @@ What `orch wait` returns for a refinement:
     In the daemon   options, or the human's own words
   refine-note · q2  the human asks you something back. Reply in the
     why not both?   next patch's "replies"; the question stays open.
-"##;
-
-const HELP_PREVIEW: &str = "\
-orch preview capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
-orch preview open <file>
 
 capture  Save the page at <url> as it renders: the DOM after its scripts ran,
          with the scripts removed and every stylesheet, font and image it links
@@ -368,27 +361,22 @@ capture  Save the page at <url> as it renders: the DOM after its scripts ran,
          the check passes: it is the project's own markup and classes, so an edit
          that reuses them is styled like the project.
 
-         <url> defaults to the checkout's `preview_url`. With neither, ask the human
+         <url> defaults to the checkout's `capture_url`. With neither, ask the human
          for the address of their running dev server.
 
-  --out <dir>      Where to write it. Default: .plan/preview/<page>/ in this
+  --out <dir>      Where to write it. Default: .plan/refine/<page>/ in this
                    worktree. The screenshots of the check go to <dir>/.check/.
   --width <px>     The window to render in. Default 1280.
   --height <px>    Default 900.
 
-open     Show <file> on the app's Preview tab, where the human comments on it.
-         The comments come back through `orch wait`. <file> is an .html file in
-         this worktree.
-
 Chrome: `ORCH_CHROME` names the binary when it is not on PATH as google-chrome or
 chromium; `ORCH_CHROME_FLAGS` adds flags, such as --no-sandbox in a container.
-Refused unless the checkout has `refine_preview` turned on.
-";
+"##;
 
 const HELP_WAIT: &str = "\
 orch wait
 
-Block until the human sends what they staged for you on the Refine or Preview tab,
+Block until the human sends what they staged for you on the Refine tab,
 then print each item: where it came from, what it is about, and the words.
 
 Nothing arrives before they press Send. If they sent something while you were not
@@ -499,7 +487,6 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "ask" => HELP_ASK,
         "wait" => HELP_WAIT,
         "refine" => HELP_REFINE,
-        "preview" => HELP_PREVIEW,
         "tell" => HELP_TELL,
         "run" => HELP_RUN,
         "outside" => HELP_OUTSIDE,
@@ -562,16 +549,14 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
         ],
         "tell" => &[("--text", Arity::Value)],
         "wait" => &[],
-        "preview" => &[
-            ("--out", Arity::Value),
-            ("--width", Arity::Value),
-            ("--height", Arity::Value),
-        ],
         "refine" => &[
             ("--title", Arity::Value),
             ("--file", Arity::Value),
             ("--replace", Arity::Flag),
             ("--plan", Arity::Value),
+            ("--out", Arity::Value),
+            ("--width", Arity::Value),
+            ("--height", Arity::Value),
         ],
         "run" => &[],
         "outside" => &[],
@@ -608,8 +593,7 @@ fn words_wanted(cmd: &str) -> (usize, &'static str) {
         // `guard push`: the sub-verb is a word, and `guard` checks which one.
         "guard" => (1, "the only guard is `orch guard push`"),
         "hook" => (1, "hook needs the route it posts to"),
-        "refine" => (1, "refine needs new, patch or finish"),
-        "preview" => (1, "preview needs capture or open"),
+        "refine" => (1, "refine needs new, patch, finish or capture"),
         _ => (0, ""),
     }
 }
@@ -698,11 +682,10 @@ fn parse(cmd: &str, args: &[String]) -> Result<Parsed, String> {
         return Err(missing.to_string());
     }
     // `orch pr` takes one optional word: no id is the calling session. `orch
-    // preview` takes a second after its verb: `capture`'s URL, which is optional,
-    // or `open`'s file.
+    // refine capture` takes one after its verb, the URL, which is optional.
     let wanted = match cmd {
         "pr" => 1,
-        "preview" => 2,
+        "refine" if out.words[0] == "capture" => 2,
         _ => wanted,
     };
     if out.words.len() > wanted {
@@ -931,19 +914,19 @@ fn approved_post(
     Ok(Some(reply(&http("POST", url, token, body)?)?))
 }
 
-/// `orch preview capture`: the page as it renders, saved and checked.
-fn preview_capture(a: &Parsed, base: &str, token: &str) -> Result<String, Failure> {
+/// `orch refine capture`: the page as it renders, saved and checked.
+fn refine_capture(a: &Parsed, base: &str, token: &str) -> Result<String, Failure> {
     let url = match a.words.get(1) {
         Some(u) => u.clone(),
         None => {
             let snap = reply(&http("GET", &format!("{base}/api/state"), token, None)?)?;
-            snap.get("preview_url")
+            snap.get("capture_url")
                 .and_then(Value::as_str)
                 .filter(|u| !u.is_empty())
                 .map(str::to_string)
                 .ok_or(
                     "no address to capture: pass the URL of the running dev server, or ask the \
-                     human for it (the checkout's `preview_url` is unset)",
+                     human for it (the checkout's `capture_url` is unset)",
                 )?
         }
     };
@@ -973,7 +956,7 @@ fn preview_capture(a: &Parsed, base: &str, token: &str) -> Result<String, Failur
         .replace('/', "-");
     let out = std::path::PathBuf::from(a.value("--out").map(str::to_string).unwrap_or_else(|| {
         format!(
-            ".plan/preview/{}",
+            ".plan/refine/{}",
             if page.is_empty() {
                 "home"
             } else {
@@ -1034,8 +1017,7 @@ fn preview_capture(a: &Parsed, base: &str, token: &str) -> Result<String, Failur
     }
     said.push_str(&format!(
         "\ncheck: {pct:.2}% of the pixels differ{place}, so the capture matches the live page. \
-         Edit {}, then `orch preview open {}`.",
-        index.display(),
+         Copy {} per answer and edit the copies.",
         index.display()
     ));
     Ok(said)
@@ -1771,6 +1753,7 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 "refused — keep git inside this worktree".into()
             })
         }
+        "refine" if a.words[0] == "capture" => refine_capture(a, &base, &token),
         "refine" => {
             // Read from a file rather than an argument: a round of questions is a few
             // kilobytes of JSON with quotes in it, which no shell quotes reliably.
@@ -1804,7 +1787,7 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 "patch" => ("refine-patch", read(a)?),
                 "finish" => ("refine-finish", json!({ "plan": a.value("--plan") })),
                 other => {
-                    return Err(format!("refine {other}: use new, patch or finish").into());
+                    return Err(format!("refine {other}: use new, patch, finish or capture").into());
                 }
             };
             let out = http(
@@ -1827,27 +1810,6 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 }
             ))
         }
-        "preview" => match a.words[0].as_str() {
-            "capture" => preview_capture(a, &base, &token),
-            "open" => {
-                let file = a
-                    .words
-                    .get(1)
-                    .ok_or("preview open needs the .html file to show")?;
-                let out = http(
-                    "POST",
-                    &format!("{base}/api/session/{me}/preview-open"),
-                    &token,
-                    Some(&json!({ "path": file }).to_string()),
-                )?;
-                let v = reply(&out)?;
-                Ok(format!(
-                    "the Preview tab shows {}. Comments come back through `orch wait`.",
-                    v.get("preview").and_then(Value::as_str).unwrap_or(file)
-                ))
-            }
-            other => Err(format!("preview {other}: use capture or open").into()),
-        },
         "wait" => loop {
             // Polls, each held by the daemon until something is sent or its own
             // deadline. Whether to poll again inside this call or hand it back is
@@ -1937,7 +1899,6 @@ mod tests {
         // `ask` sends a question nobody meant to ask.
         for cmd in [
             "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait", "refine",
-            "preview",
         ] {
             assert!(
                 parse(cmd, &argv(&["--nonsense"])).is_err(),
@@ -2030,24 +1991,24 @@ mod tests {
         );
     }
 
-    /// `preview` is a verb and one more word, which no other command shape had.
+    /// `refine capture` is a verb and one more word, which no other command shape had.
     #[test]
-    fn preview_takes_its_verb_and_one_word_more() {
-        assert!(parse("preview", &argv(&[])).is_err(), "no verb");
+    fn refine_capture_takes_one_word_more_and_its_other_verbs_none() {
+        assert!(parse("refine", &argv(&[])).is_err(), "no verb");
         assert_eq!(
-            parse("preview", &argv(&["capture"])).unwrap().words,
+            parse("refine", &argv(&["capture"])).unwrap().words,
             ["capture"]
         );
         let p = parse(
-            "preview",
+            "refine",
             &argv(&["capture", "http://x:1/a", "--width", "800"]),
         )
         .unwrap();
         assert_eq!(p.words, ["capture", "http://x:1/a"]);
         assert_eq!(p.value("--width"), Some("800"));
         assert!(
-            parse("preview", &argv(&["open", "a.html", "b.html"])).is_err(),
-            "one page at a time"
+            parse("refine", &argv(&["new", "a.json"])).is_err(),
+            "a file goes in --file"
         );
     }
 
@@ -2055,7 +2016,7 @@ mod tests {
     fn every_command_documents_its_own_flags() {
         for cmd in [
             "new", "kill", "rename", "teardown", "done", "ls", "ask", "run", "outside", "guard",
-            "wait", "refine", "preview",
+            "wait", "refine",
         ] {
             let h = help_for(cmd).unwrap_or_else(|| panic!("{cmd} has no help"));
             let flags = spec(cmd).unwrap_or_else(|| panic!("{cmd} has no flag spec"));
@@ -2132,14 +2093,14 @@ mod tests {
         let v: Value = serde_json::from_str(
             r##"{"released":true,"items":[
                 {"source":"refine","ref":"q1","text":"In the daemon"},
-                {"source":"preview","ref":"#save","text":"say what\nit saves"},
-                {"source":"start","ref":"","text":"/orchd:preview the settings page"}]}"##,
+                {"source":"refine-note","ref":"q2","text":"say what\nit saves"},
+                {"source":"start","ref":"","text":"/orchd:refine the settings page"}]}"##,
         )
         .unwrap();
         assert_eq!(
             released_items(&v),
-            "sent: 3\n\nrefine · q1\n  In the daemon\n\npreview · #save\n  say what\n  it saves\n\n\
-             start\n  /orchd:preview the settings page"
+            "sent: 3\n\nrefine · q1\n  In the daemon\n\nrefine-note · q2\n  say what\n  it saves\n\n\
+             start\n  /orchd:refine the settings page"
         );
     }
 

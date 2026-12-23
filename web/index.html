@@ -123,8 +123,8 @@
       <!-- Notes kept for Send: the diff's header holds their button, and it is gone
            once the diff closes. -->
       <button class="ctx-notes" id="ctxnotes" type="button" hidden></button>
-      <!-- The session's tabs, drawn by refine.js: Agent and PRs always, Refine and
-           Preview while the checkout has refine_preview on. The segmented control
+      <!-- The session's tabs, drawn by refine.js: Agent and PRs always, Refine
+           while the checkout has refine_preview on. The segmented control
            Changes | Files uses. -->
       <!-- The record button (voice.js): a mic, and while it records a red pill
            with the time and Stop. Here, beside the session's name, so it is plain
@@ -333,9 +333,6 @@
       <!-- The Refine tab (refine.js): over the terminal rather than in place of it,
            so xterm keeps its size and the agent's pty is never resized to nothing. -->
       <div class="refinepane" id="refinepane" tabindex="-1" hidden></div>
-      <!-- The Preview tab (annotate.js): the agent's page in a sandboxed frame, over
-           the terminal for the same reason. -->
-      <div class="refinepane previewpane" id="previewpane" tabindex="-1" hidden></div>
       <!-- The PRs tab (prtab.js): the session's linked PRs, over the terminal too. -->
       <div class="refinepane prtabpane" id="prtabpane" tabindex="-1" hidden></div>
       <!-- While a Stop is transcribing (voice.js): over the bottom of the agent
@@ -1142,11 +1139,11 @@
     <section class="settings-sec" data-tab="other">
       <div class="settings-group">Features</div>
       <label class="settings-field">
-        <span class="settings-k">Refine and Preview</span>
+        <span class="settings-k">Refine</span>
         <input class="settings-check settings-switch" id="setrefine" type="checkbox">
       </label>
-      <p class="settings-help">Built, not on by default: the session queue, the refinement
-        tab and the preview tab, in every project. Changing it restarts the app.</p>
+      <p class="settings-help">Built, not on by default: the Refine tab, in
+        every project. Changing it restarts the app.</p>
     </section>
     <!-- The record button. The install's, kept in host.json, applied the moment it
          is ticked: on starts the model download, off stops one and deletes nothing. -->

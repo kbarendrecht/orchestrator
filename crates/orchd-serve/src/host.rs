@@ -1212,7 +1212,7 @@ fn default_usage_ping() -> bool {
 /// as the daemon's `--feature` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Features {
-    /// Refine and Preview (`docs/refine-preview.md`).
+    /// Refine (`docs/refine.md`).
     /// `grill_preview` is what the key was called before.
     #[serde(default, alias = "grill_preview")]
     pub refine_preview: bool,
@@ -2115,7 +2115,6 @@ async fn module(UrlPath(file): UrlPath<String>) -> Response {
         "fileview.js" => include_str!("../../../web/js/fileview.js"),
         "split.js" => include_str!("../../../web/js/split.js"),
         "refine.js" => include_str!("../../../web/js/refine.js"),
-        "annotate.js" => include_str!("../../../web/js/annotate.js"),
         "prtab.js" => include_str!("../../../web/js/prtab.js"),
         "chart.js" => include_str!("../../../web/js/chart.js"),
         "picture.js" => include_str!("../../../web/js/picture.js"),

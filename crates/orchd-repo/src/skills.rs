@@ -75,10 +75,6 @@ pub const REVIEW: &str = include_str!("../../../skills/review/SKILL.md");
 /// has not would be handed a skill whose every command fails. See [`GATED`].
 pub const REFINE: &str = include_str!("../../../skills/refine/SKILL.md");
 
-/// A page on the Preview tab, captured from the project's own screen, for the human
-/// to comment on. Gated with [`REFINE`], for the same reason.
-pub const PREVIEW: &str = include_str!("../../../skills/preview/SKILL.md");
-
 /// The four values a fix run finds in its environment.
 ///
 /// Named here because **the two halves must agree**: `spawn::spawn_fix_pr_session`
@@ -117,7 +113,7 @@ pub const VENDORED: &[(&str, &str)] = &[
 /// that reads `VENDORED` — the pair test, the slash-command lookup — keeps meaning
 /// "always there". [`codex_instructions`] names a gated skill only when its file is
 /// in the plugin dir, which is what [`write_plugin`] decided.
-pub const GATED: &[(&str, &str)] = &[("refine", REFINE), ("preview", PREVIEW)];
+pub const GATED: &[(&str, &str)] = &[("refine", REFINE)];
 
 /// The file behind a slash command an agent printed, `/research` or
 /// `/orchd:review`, when the session it was printed in could run it.
@@ -301,7 +297,7 @@ fn write_plugin_at(dir: &Path, refine_preview: bool) -> Result<()> {
 /// **Named, not inferred from [`VENDORED`].** A folder in the plugin dir that is
 /// not vendored may be one this daemon wrote, or one somebody put there by hand,
 /// and only the first is the writer's to remove.
-const RETIRED: &[&str] = &["green", "grill", "story"];
+const RETIRED: &[&str] = &["green", "grill", "preview", "story"];
 
 /// Remove a skill an earlier build wrote and this one no longer ships.
 ///

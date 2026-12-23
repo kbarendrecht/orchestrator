@@ -3,9 +3,9 @@
 //
 // **Every answer's page is loaded at once and only one is shown**, so moving
 // between answers changes the picture without a load in between. The pages are the
-// agent's, served and sandboxed as the Preview tab's are (`annotate.js` says how),
-// and here they are only looked at: no pointing, and no clicks, which would take
-// the keyboard out of the pane.
+// agent's, so they run in a sandboxed frame, in an opaque origin that cannot read this
+// page or its token (`preview.rs`), and are only looked at: a click would take the
+// keyboard out of the pane.
 //
 // **The element must never leave the document while its question is asked.** An
 // iframe that is moved reloads, so `refine.js` repaints *around* it (`keepIn`).
@@ -24,7 +24,7 @@ import { activeCheckout, callOn, checkoutOf, el, reason } from './core.js';
 /** @typedef {import('../snapshot').SessionView} SessionView */
 /** @typedef {{ x: number, y: number, w: number, h: number }} Rect */
 
-/** The screen a page is laid out on: `orch preview capture`'s own width. */
+/** The screen a page is laid out on: `orch refine capture`'s own width. */
 const SCREEN = { x: 0, y: 0, w: 1280, h: 800 };
 /** The width a diagram is drawn at, and the colours it is handed. */
 const FIGURE = 640;
@@ -68,7 +68,7 @@ export function pictureFor(/** @type {SessionView} */ s, /** @type {RefineQuesti
 async function load(/** @type {SessionView} */ s, /** @type {string} */ path, /** @type {HTMLIFrameElement} */ frame, /** @type {HTMLElement} */ box) {
   const at = checkoutOf(s.id) ?? activeCheckout();
   try {
-    const { token } = await callOn(at, '/api/preview', { workspace: s.workspace, path, annotate: true });
+    const { token } = await callOn(at, '/api/preview', { workspace: s.workspace, path, picture: true });
     frame.src = `${at.base}/preview/${token}/${path.split('/').map(encodeURIComponent).join('/')}`;
   } catch (e) {
     // In the card rather than a toast: the question is still there to answer.
@@ -118,8 +118,8 @@ function around(/** @type {Rect} */ r) {
   return w > 0 && h > 0 ? { x, y, w, h } : SCREEN;
 }
 
-/* `event.source` is the whole check, for the reason `annotate.js` gives: the page
-   may only say where its own element is. */
+/* `event.source` is the whole check: any window can post here, and only the card's
+   own page may say where its element is (`web/frame/picture.js`). */
 window.addEventListener('message', (e) => {
   const page = [...(now?.pages.values() ?? [])].find((p) => p.frame.contentWindow === e.source);
   const m = e.data;
@@ -127,14 +127,12 @@ window.addEventListener('message', (e) => {
   if (m.type === 'ready' && m.figure === true) {
     const own = getComputedStyle(document.documentElement);
     const vars = Object.fromEntries(COLOURS.map((name) => [name, own.getPropertyValue(name).trim()]));
-    page.frame.contentWindow?.postMessage({ orch: true, type: 'mode', comment: false }, '*');
     page.frame.contentWindow?.postMessage({ orch: true, type: 'theme', vars }, '*');
   } else if (m.type === 'size' && Number.isFinite(m.height) && m.height > 0) {
     page.screen = { x: 0, y: 0, w: FIGURE, h: Math.min(m.height, 2000) };
     page.view = page.screen;
     fit();
   } else if (m.type === 'ready') {
-    page.frame.contentWindow?.postMessage({ orch: true, type: 'mode', comment: false }, '*');
     if (now.focus) page.frame.contentWindow?.postMessage({ orch: true, type: 'where', selector: now.focus }, '*');
   } else if (m.type === 'at' && m.rect) {
     const { x, y, w, h } = m.rect;

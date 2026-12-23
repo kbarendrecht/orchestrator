@@ -26,10 +26,9 @@
 // the agent something back and leave it open. Send is the app's `MOD Enter` form
 // binding, through `data-form` and `data-submit`, so it is no new chord.
 //
-// Behind `refine_preview` (`docs/refine-preview.md`): with it off the snapshot says
+// Behind `refine_preview` (`docs/refine.md`): with it off the snapshot says
 // so and none of this draws.
 
-import * as Annotate from './annotate.js';
 import * as PrTab from './prtab.js';
 import { chartEl } from './chart.js';
 import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, snap, toast } from './core.js';
@@ -44,7 +43,7 @@ import { startBar, startQuestion, topicIn } from './startbox.js';
 /** @typedef {import('../snapshot').QueueItem} QueueItem */
 /** @typedef {import('../snapshot').QueueCounts} QueueCounts */
 /** @typedef {import('../snapshot').SessionView} SessionView */
-/** @typedef {'agent' | 'refine' | 'preview' | 'prs'} Tab */
+/** @typedef {'agent' | 'refine' | 'prs'} Tab */
 
 /** The queue sources the daemon reads (`refine::ANSWER`, `refine::NOTE`). */
 const ANSWER = 'refine';
@@ -250,40 +249,25 @@ async function send() {
 /** A tab's click: its pane, which asks what to start with while its skill has not
  *  run. The panes are never up together; the tab pressed is the one on screen. */
 function choose(/** @type {SessionView} */ s, /** @type {Tab} */ tab) {
-  if (tab === 'agent') {
-    close();
-    Annotate.close();
-    PrTab.close();
-    return;
-  }
-  if (tab === 'prs') {
-    close();
-    Annotate.close();
-    PrTab.open(s.id);
-    renderTabs();
-    return;
-  }
-  PrTab.close();
   if (tab === 'refine') {
-    Annotate.close();
+    PrTab.close();
     open(s.id);
-  } else {
-    close();
-    Annotate.open(s.id);
-    renderTabs();
+    return;
   }
+  close();
+  if (tab === 'prs') PrTab.open(s.id);
+  else PrTab.close();
+  renderTabs();
 }
 
 /** Back on a session, the tab it was left on. */
 function restore(/** @type {SessionView} */ s) {
   const tab = left.get(s.id);
   if (tab === 'refine' && enabled()) open(s.id);
-  else if (tab === 'preview' && enabled()) Annotate.open(s.id);
   else if (tab === 'prs') PrTab.open(s.id);
 }
 
-// The preview and PR panes close themselves on Esc; the tabs then say so.
-Annotate.closed(() => renderTabs());
+// The PR pane closes itself on Esc; the tabs then say so.
 PrTab.closed(() => renderTabs());
 
 export function open(/** @type {string} */ id) {
@@ -308,7 +292,7 @@ export function close() {
   renderTabs();
 }
 
-/** The tabs in the context bar. Agent and PRs for every session; Refine and Preview
+/** The tabs in the context bar. Agent and PRs for every session; Refine
  *  only while the checkout has `refine_preview` on. */
 export function renderTabs() {
   const strip = $('ctxtabs');
@@ -317,29 +301,29 @@ export function renderTabs() {
   strip.hidden = !show;
   if (!show || !s) return;
   /** @type {Tab} */
-  const on = PrTab.isOpen() ? 'prs' : isOpen() ? 'refine' : Annotate.isOpen() ? 'preview' : 'agent';
+  const on = PrTab.isOpen() ? 'prs' : isOpen() ? 'refine' : 'agent';
   left.set(s.id, on);
   const open = s.refine && !s.refine.finished ? s.refine.open : 0;
   const starting = isStarting(s);
   const prs = PrTab.count(s);
-  const sig = JSON.stringify([s.id, on, enabled(), !!s.refine, open, starting, refineWaiting(s), !!s.preview, prs]);
+  const sig = JSON.stringify([s.id, on, enabled(), !!s.refine, open, starting, refineWaiting(s), prs]);
   if (strip.dataset.sig === sig) return;
   strip.dataset.sig = sig;
   strip.replaceChildren();
-  const label = { agent: 'Agent', refine: 'Refine', preview: 'Preview', prs: 'PRs' };
+  const label = { agent: 'Agent', refine: 'Refine', prs: 'PRs' };
   /** @type {Tab[]} */
-  const tabs = enabled() ? ['agent', 'refine', 'preview', 'prs'] : ['agent', 'prs'];
+  const tabs = enabled() ? ['agent', 'refine', 'prs'] : ['agent', 'prs'];
   for (const tab of tabs) {
-    const started = tab === 'agent' || tab === 'prs' || (tab === 'refine' ? !!s.refine : !!s.preview);
+    const started = tab !== 'refine' || !!s.refine;
     const b = el('button', started ? 'ctxtab' : 'ctxtab off', label[tab]);
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-pressed', String(on === tab));
-    b.title = !started ? `Start a ${tab} in this session`
+    b.title = !started ? 'Start a refinement in this session'
       : tab === 'agent' ? 'The agent\'s terminal'
       : tab === 'prs' ? 'The pull requests linked to this session · Esc goes back'
-      : tab === 'refine' && starting ? 'The agent prepares round 1 · Esc goes back'
-      : `The ${tab} · Esc goes back`;
+      : starting ? 'The agent prepares round 1 · Esc goes back'
+      : 'The refinement · Esc goes back';
     if (tab === 'refine' && starting) {
       const spin = b.appendChild(el('span', 'rvspin'));
       spin.setAttribute('aria-label', 'starting');
@@ -537,7 +521,7 @@ function thread(/** @type {SessionView} */ s, /** @type {RefineBoard | null} */ 
       col.appendChild(typing('Reading your answers'));
     }
   }
-  if (!board) col.appendChild(startQuestion('refine'));
+  if (!board) col.appendChild(startQuestion());
   if (isStarting(s)) {
     col.appendChild(mine(s.refine?.starting || 'the work in front of you', true, null)).querySelector('.rf-stat')?.remove();
     col.appendChild(typing('Preparing round 1'));
@@ -630,7 +614,7 @@ function bar(/** @type {SessionView} */ s, /** @type {RefineBoard | null} */ boa
   if (!q && !n) {
     if (isStarting(s) || (board && !board.finished)) return null;
     // No refine yet, or a finished one that keeps its thread: the bar starts one.
-    return startBar(s, 'refine', board ? { placeholder: 'what do you want to refine next?', ok: 'New refinement' } : {});
+    return startBar(s, board ? { placeholder: 'what do you want to refine next?', ok: 'New refinement' } : {});
   }
   const foot = el('div', 'rf-bar');
   if (q) {

@@ -38,10 +38,10 @@ pub struct OpenBody {
     /// ignored. See [`outside_file`].
     #[serde(default)]
     pub outside: bool,
-    /// For the Preview tab: serve the page with the comment script in it. Never
+    /// For a picture on a refinement's question: serve the page with the card's script in it. Never
     /// with `outside`, which is the file pane's.
     #[serde(default)]
-    pub annotate: bool,
+    pub picture: bool,
 }
 
 #[derive(Serialize)]
@@ -73,7 +73,7 @@ pub async fn open(State(app): State<Arc<AppState>>, Json(b): Json<OpenBody>) -> 
                     page: b.path,
                     page_ignored: false,
                     outside: Some(file),
-                    annotate: false,
+                    picture: false,
                 },
             ),
         }));
@@ -102,7 +102,7 @@ pub async fn open(State(app): State<Arc<AppState>>, Json(b): Json<OpenBody>) -> 
         page: b.path,
         page_ignored,
         outside: None,
-        annotate: b.annotate,
+        picture: b.picture,
     };
     Ok(Json(Opened {
         token: mint(&app, grant),
@@ -140,7 +140,7 @@ pub async fn serve(
         return StatusCode::NOT_FOUND.into_response();
     };
     // Taken before the grant moves into the read below.
-    let annotate_page = grant.annotate.then(|| grant.page.clone());
+    let picture_page = grant.picture.then(|| grant.page.clone());
     let read = if let Some(file) = grant.outside.clone() {
         // The page alone, by its own name: nothing beside it is served.
         let own = file.file_name().and_then(|n| n.to_str()) == Some(rel.as_str());
@@ -154,8 +154,8 @@ pub async fn serve(
     let Ok(Some(bytes)) = read else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let bytes = if annotate_page.as_deref() == Some(rel.as_str()) {
-        with_annotate(bytes)
+    let bytes = if picture_page.as_deref() == Some(rel.as_str()) {
+        with_picture(bytes)
     } else {
         bytes
     };
@@ -163,10 +163,10 @@ pub async fn serve(
 }
 
 /// The bytes at `at` when it is a regular file no larger than [`MAX_BYTES`].
-/// The Preview tab's comment script (`web/frame/annotate.js`).
-const ANNOTATE: &str = include_str!("../../../web/frame/annotate.js");
+/// What a refinement's picture runs inside its page (`web/frame/picture.js`).
+const PICTURE: &str = include_str!("../../../web/frame/picture.js");
 
-/// The page with the comment script added, for the Preview tab.
+/// The page with the card's script added, for a refinement's picture.
 ///
 /// **One inline `<script>`, at serve time, and nothing else.** The file on disk is
 /// the agent's and stays exactly as it wrote it — Lavish's rule, and the one that
@@ -174,8 +174,8 @@ const ANNOTATE: &str = include_str!("../../../web/frame/annotate.js");
 /// the frame is an opaque origin and a script it fetched would need the CORS answer
 /// this route already gives everything; inline needs nothing. Before `</body>` when
 /// there is one, so the page's own DOM exists when it runs; at the end otherwise.
-pub fn with_annotate(page: Vec<u8>) -> Vec<u8> {
-    let tag = format!("<script data-orch-ui>{ANNOTATE}</script>");
+pub fn with_picture(page: Vec<u8>) -> Vec<u8> {
+    let tag = format!("<script data-orch-picture>{PICTURE}</script>");
     let text = String::from_utf8_lossy(&page);
     let at = text.to_ascii_lowercase().rfind("</body>");
     let mut out = String::with_capacity(text.len() + tag.len());
@@ -796,25 +796,25 @@ mod tests {
             page: page.into(),
             page_ignored,
             outside: None,
-            annotate: false,
+            picture: false,
         }
     }
 
-    /// The tab's page carries the script once, before `</body>`; a page without a
+    /// A picture's page carries the script once, before `</body>`; a page without a
     /// body gets it at the end; nothing else of the page changes.
     #[test]
-    fn the_tab_page_gets_the_comment_script_and_nothing_else_changes() {
+    fn a_picture_gets_the_cards_script_and_nothing_else_changes() {
         let page = b"<html><body><p>kept</p></body></html>".to_vec();
-        let out = String::from_utf8(with_annotate(page)).unwrap();
+        let out = String::from_utf8(with_picture(page)).unwrap();
         assert!(
-            out.starts_with("<html><body><p>kept</p><script data-orch-ui>"),
+            out.starts_with("<html><body><p>kept</p><script data-orch-picture>"),
             "{}",
             &out[..60]
         );
         assert!(out.ends_with("</script></body></html>"));
         assert_eq!(out.matches("<script").count(), 1);
-        let bare = String::from_utf8(with_annotate(b"<p>no body</p>".to_vec())).unwrap();
-        assert!(bare.starts_with("<p>no body</p><script data-orch-ui>"));
+        let bare = String::from_utf8(with_picture(b"<p>no body</p>".to_vec())).unwrap();
+        assert!(bare.starts_with("<p>no body</p><script data-orch-picture>"));
     }
 
     /// A file no workspace holds opens when it is a regular file, by an absolute

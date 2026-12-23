@@ -1,11 +1,11 @@
-//! `orch preview capture`: a real screen of the project, saved so an agent can edit
-//! it and the human can comment on it (`docs/refine-preview.md`, phase 3).
+//! `orch refine capture`: a real screen of the project, saved so an agent can show it
+//! on a question, changed per answer (`docs/refine.md`).
 //!
-//! **A preview starts from the project's own page, never a blank one.** The DOM is
+//! **A picture starts from the project's own page, never a blank one.** The DOM is
 //! taken after the page's scripts ran, so it is what the framework rendered, in the
 //! project's own classes; the stylesheets, fonts and images it links are saved
 //! beside it. An agent that edits that copy is restyling nothing, which is the
-//! whole answer to "a preview should use the project's styles".
+//! whole answer to "a picture should use the project's styles".
 //!
 //! **The check is the point.** Before anything is edited, the unchanged capture is
 //! screenshotted beside the live page and the two are compared. A capture that lost
@@ -223,7 +223,7 @@ impl Fetch for Curl {
 
 /// Remove every `<script>…</script>`. The DOM is already what the scripts made; run
 /// again over it, a framework mounts a second copy or throws on markup it did not
-/// expect, and the preview is not a running app.
+/// expect, and the picture is not a running app.
 pub fn strip_scripts(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
