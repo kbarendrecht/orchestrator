@@ -20,10 +20,11 @@
 //
 // **Bare keys are the pane's while it is open**, the keyboard contract's first
 // line: ←→ move between the questions not sent yet, ↑↓ between the answers, Enter
-// takes the one marked (the recommendation, until you move), a digit picks, n
-// writes a note, Esc goes back to the agent. The last answer is always your own
-// words: it settles the question, where a note leaves it open. Send is the app's `MOD Enter` form binding, through `data-form` and
-// `data-submit`, so it is no new chord.
+// takes the one marked (the recommendation, until you move), a digit picks, Esc goes
+// back to the agent. The last answer is always your own words, and typing on it
+// types: they settle the question, unless they end in a question mark. Then they ask
+// the agent something back and leave it open. Send is the app's `MOD Enter` form
+// binding, through `data-form` and `data-submit`, so it is no new chord.
 //
 // Behind `refine_preview` (`docs/refine-preview.md`): with it off the snapshot says
 // so and none of this draws.
@@ -90,17 +91,14 @@ const isStarting = (/** @type {SessionView} */ s) => s.refine?.starting != null;
 /** Whether this checkout has the feature turned on at all. */
 const enabled = () => snap.refine_preview === true;
 
-/** The staged or sent answer for a question, and its note. */
-function itemsFor(/** @type {string} */ qid) {
-  return {
-    answer: state.items.find((i) => i.source === ANSWER && i.ref === qid) ?? null,
-    note: state.items.find((i) => i.source === NOTE && i.ref === qid) ?? null,
-  };
+/** What you said to a question, staged or sent: an answer, or a question back. */
+function saidTo(/** @type {string} */ qid) {
+  return state.items.find((i) => (i.source === ANSWER || i.source === NOTE) && i.ref === qid) ?? null;
 }
 
 /** Questions still to decide: no answer settled and none sent. */
 function openQuestions() {
-  return (state.board?.questions ?? []).filter((q) => !q.answer && itemsFor(q.id).answer?.state !== 'sent');
+  return (state.board?.questions ?? []).filter((q) => !q.answer && saidTo(q.id)?.state !== 'sent');
 }
 
 /** The question the bar asks next: the first one after `after` with nothing staged
@@ -108,7 +106,7 @@ function openQuestions() {
 function nextUnanswered(/** @type {string | null} */ after = null) {
   const open = openQuestions();
   const at = open.findIndex((x) => x.id === after);
-  return [...open.slice(at + 1), ...open.slice(0, Math.max(at, 0))].find((x) => !itemsFor(x.id).answer) ?? null;
+  return [...open.slice(at + 1), ...open.slice(0, Math.max(at, 0))].find((x) => !saidTo(x.id)) ?? null;
 }
 
 /** Put a question in the bar, marking the answer staged for it, else the
@@ -116,7 +114,7 @@ function nextUnanswered(/** @type {string | null} */ after = null) {
 function select(/** @type {RefineQuestion | null} */ q) {
   state.sel = q?.id ?? null;
   if (!q) return;
-  const staged = itemsFor(q.id).answer?.text;
+  const staged = saidTo(q.id)?.text;
   const at = q.options.findIndex((o) => o.label === staged);
   state.look = at >= 0 ? at : q.recommended ?? 0;
   // Words staged that no option has are your own, the row after the options.
@@ -180,13 +178,13 @@ function inLine(/** @type {(id: string) => Promise<unknown>} */ work) {
 const change = (/** @type {string} */ path, /** @type {any} */ body) =>
   inLine((id) => callOn(endpoint(id), `/api/session/${id}${path}`, body));
 
-/** Stage `text` as what `source` says about a question, in place of what it said
- *  before; empty takes it back. Shown at once, so the next key acts on it.
+/** Stage `text` as what you say to a question, in place of what you said before;
+ *  empty takes it back. Shown at once, so the next key acts on it.
  *
  *  What it replaces is asked of the daemon and not read here, because that may
  *  itself still be on its way. */
 function stage(/** @type {string} */ source, /** @type {string} */ ref, /** @type {string} */ text) {
-  const is = (/** @type {QueueItem} */ i) => i.source === source && i.ref === ref;
+  const is = (/** @type {QueueItem} */ i) => (i.source === ANSWER || i.source === NOTE) && i.ref === ref;
   const before = state.items.find(is);
   if (before?.state === 'sent' || (before?.text ?? '') === text) return;
   state.items = state.items.filter((i) => !is(i));
@@ -215,17 +213,16 @@ function pick(/** @type {RefineQuestion} */ q, /** @type {number} */ i) {
 /** Stage your own words as the answer. Emptied, they go, and an option you picked
  *  instead stays. */
 function saveOwn(/** @type {RefineQuestion} */ q, /** @type {string} */ words) {
-  const before = itemsFor(q.id).answer?.text;
-  if (words.trim() || !q.options.some((o) => o.label === before)) stage(ANSWER, q.id, words.trim());
+  const before = saidTo(q.id)?.text;
+  const text = words.trim();
+  if (text || !q.options.some((o) => o.label === before)) stage(text.endsWith('?') ? NOTE : ANSWER, q.id, text);
 }
-
-const saveNote = (/** @type {RefineQuestion} */ q, /** @type {string} */ text) => stage(NOTE, q.id, text.trim());
 
 /** Stage the recommendation for every open question that has none staged. */
 function useRecommended() {
   for (const q of openQuestions()) {
     const choice = q.recommended == null ? null : q.options[q.recommended];
-    if (choice && !itemsFor(q.id).answer) stage(ANSWER, q.id, choice.label);
+    if (choice && !saidTo(q.id)) stage(ANSWER, q.id, choice.label);
   }
   select(nextUnanswered());
   paint();
@@ -240,8 +237,7 @@ async function send() {
   const q = current();
   if (q && writing instanceof HTMLTextAreaElement && $('refinepane').contains(writing)) {
     writing.blur();
-    if (writing.classList.contains('rf-own')) saveOwn(q, writing.value);
-    else saveNote(q, writing.value);
+    saveOwn(q, writing.value);
   }
   if (!staged().length) return;
   const s = currentSession();
@@ -488,7 +484,7 @@ function showFor(/** @type {number} */ i) {
 /** One question's turn: the agent asks, your note and its replies, your answer. */
 function turn(/** @type {SessionView} */ s, /** @type {RefineQuestion} */ q, /** @type {number} */ n, /** @type {number} */ total, /** @type {boolean} */ asking) {
   const out = el('div', 'rf-turn');
-  const { answer, note } = itemsFor(q.id);
+  const answer = saidTo(q.id);
   const ask = out.appendChild(bubble(asking ? 'full' : ''));
   const qn = ask.appendChild(el('span', 'rf-qn', asking ? `Q${n} of ${total}` : `Q${n}`));
   if (q.from) qn.append(` · from ${q.from}`);
@@ -505,7 +501,6 @@ function turn(/** @type {SessionView} */ s, /** @type {RefineQuestion} */ q, /**
   } else {
     ask.appendChild(el('span', 'rf-qt', q.title));
   }
-  if (note) out.appendChild(mine(note.text, note.state === 'sent', null));
   for (const r of q.replies) out.appendChild(bubble()).appendChild(prose(r));
   if (!asking) {
     const said = q.answer ?? answer?.text;
@@ -522,7 +517,7 @@ function thread(/** @type {SessionView} */ s, /** @type {RefineBoard | null} */ 
   if (board) {
     const all = board.questions;
     for (let r = 1; r <= board.round; r++) {
-      const shown = all.filter((x) => x.round === r && (x.answer || itemsFor(x.id).answer || itemsFor(x.id).note || x.replies.length || x.id === q?.id));
+      const shown = all.filter((x) => x.round === r && (x.answer || saidTo(x.id) || x.replies.length || x.id === q?.id));
       if (!shown.length) continue;
       const head = col.appendChild(el('div', 'rf-roundhead'));
       head.appendChild(el('span', 'rf-roundn', `Round ${r}`));
@@ -570,12 +565,12 @@ function optionButton(/** @type {RefineQuestion} */ q, /** @type {number} */ i) 
 /** The last answer, in your own words. */
 function ownAnswer(/** @type {RefineQuestion} */ q) {
   const i = q.options.length;
-  const said = itemsFor(q.id).answer?.text ?? '';
+  const said = saidTo(q.id)?.text ?? '';
   const row = el('label', 'oqopt rf-opt rf-ownrow' + (i === state.opt ? ' marked' : ''));
   row.appendChild(el('span', 'rf-k', String(i + 1)));
   const area = /** @type {HTMLTextAreaElement} */ (row.appendChild(el('textarea', 'rf-own')));
   area.rows = 1;
-  area.placeholder = 'something else, in your own words';
+  area.placeholder = 'something else, or a question back';
   area.setAttribute('aria-label', `Your own answer to ${q.id}`);
   area.value = q.options.some((o) => o.label === said) ? '' : said;
   // Marked by hand: a repaint waits while you type.
@@ -587,6 +582,18 @@ function ownAnswer(/** @type {RefineQuestion} */ q) {
   };
   area.onchange = () => saveOwn(q, area.value);
   area.onkeydown = (e) => {
+    // The arrows still walk where they have nowhere to go in the words.
+    const { value, selectionStart, selectionEnd } = area;
+    const up = e.key === 'ArrowUp' && !value.slice(0, selectionStart).includes('\n');
+    const down = e.key === 'ArrowDown' && !value.slice(selectionEnd).includes('\n');
+    const side = !value && (e.key === 'ArrowLeft' || e.key === 'ArrowRight');
+    if ((up || down || side) && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+      e.preventDefault();
+      area.blur();
+      if (side) browse(e.key === 'ArrowLeft' ? -1 : 1);
+      else mark(q, up ? i - 1 : 0);
+      return;
+    }
     if (!plainEnter(e)) return;
     e.preventDefault();
     const words = area.value.trim();
@@ -603,22 +610,18 @@ function ownAnswer(/** @type {RefineQuestion} */ q) {
 const plainEnter = (/** @type {KeyboardEvent} */ e) =>
   e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.ctrlKey && !e.metaKey;
 
-function noteBox(/** @type {RefineQuestion} */ q) {
-  const { note } = itemsFor(q.id);
-  const area = /** @type {HTMLTextAreaElement} */ (el('textarea', 'rf-note'));
-  area.rows = 1;
-  area.placeholder = 'ask something back first, the question stays open';
-  area.value = note?.text ?? '';
-  area.disabled = note?.state === 'sent';
-  area.setAttribute('aria-label', `Note on ${q.id}`);
-  area.onchange = () => saveNote(q, area.value);
-  area.onkeydown = (e) => {
-    if (plainEnter(e)) {
-      e.preventDefault();
-      area.blur();
-    }
-  };
-  return area;
+/** Into the box for your own words, after what is there. */
+function writeOwn() {
+  const area = /** @type {HTMLTextAreaElement | null} */ ($('refinepane').querySelector('.rf-own'));
+  area?.focus();
+  area?.setSelectionRange(area.value.length, area.value.length);
+}
+
+/** Mark an answer; your own is marked by standing in its box. */
+function mark(/** @type {RefineQuestion} */ q, /** @type {number} */ i) {
+  state.opt = i;
+  paint();
+  if (i === q.options.length) writeOwn();
 }
 
 function bar(/** @type {SessionView} */ s, /** @type {RefineBoard | null} */ board) {
@@ -636,7 +639,6 @@ function bar(/** @type {SessionView} */ s, /** @type {RefineBoard | null} */ boa
     opts.setAttribute('aria-label', 'answers');
     q.options.forEach((_, i) => opts.appendChild(optionButton(q, i)));
     opts.appendChild(ownAnswer(q));
-    foot.appendChild(noteBox(q));
   } else {
     foot.appendChild(el('div', 'rf-ready', 'All answered. Send them to the agent.'));
   }
@@ -644,13 +646,13 @@ function bar(/** @type {SessionView} */ s, /** @type {RefineBoard | null} */ boa
   const round = (board?.questions ?? []).filter((x) => x.round === board?.round);
   const segs = row.appendChild(el('div', 'rf-segs'));
   for (const x of round) {
-    const it = itemsFor(x.id).answer;
+    const it = saidTo(x.id);
     segs.appendChild(el('span', x.id === q?.id ? 'now' : x.answer || it?.state === 'sent' ? 'sent' : it ? 'staged' : ''));
   }
-  const done = round.filter((x) => x.answer || itemsFor(x.id).answer).length;
-  row.appendChild(el('span', 'rf-count', `${done} of ${round.length} · ←→ question · ↑↓ ↩ answer · n note`));
+  const done = round.filter((x) => x.answer || saidTo(x.id)).length;
+  row.appendChild(el('span', 'rf-count', `${done} of ${round.length} · ←→ question · ↑↓ ↩ answer`));
   row.appendChild(el('span', 'rf-sp'));
-  const toDecide = openQuestions().filter((x) => !itemsFor(x.id).answer).length;
+  const toDecide = openQuestions().filter((x) => !saidTo(x.id)).length;
   if (toDecide) {
     const rest = row.appendChild(el('button', 'head-btn', `Use recommended (${toDecide})`));
     rest.title = 'Pick the recommended answer for every question you have not answered yet';
@@ -692,7 +694,7 @@ function paint() {
     return;
   }
   // The form is the whole pane, not the bar: `MOD Enter` looks up from the focus
-  // for `data-form`, and the focus is on the pane or a note inside it.
+  // for `data-form`, and the focus is on the pane or a box inside it.
   pane.dataset.form = '';
   const scroll = thread(s, board);
   const foot = bar(s, board);
@@ -718,9 +720,8 @@ export function key(/** @type {KeyboardEvent} */ e) {
   if (!isOpen()) return false;
   const typing = !!/** @type {HTMLElement} */ (e.target).closest?.('textarea, input');
   if (e.key === 'Escape') {
-    // An empty topic box has nothing to keep, so one Esc is enough to leave.
-    const topic = topicIn($('refinepane'));
-    if (typing && !(e.target === topic && !topic?.value)) /** @type {HTMLElement} */ (e.target).blur();
+    // An empty box has nothing to keep, so one Esc is enough to leave.
+    if (typing && /** @type {HTMLTextAreaElement} */ (e.target).value) /** @type {HTMLElement} */ (e.target).blur();
     else close();
     return true;
   }
@@ -732,20 +733,20 @@ export function key(/** @type {KeyboardEvent} */ e) {
   const n = q.options.length + 1;
   const take = (/** @type {number} */ i) => {
     if (i < q.options.length) pick(q, i);
-    else /** @type {HTMLTextAreaElement | null} */ ($('refinepane').querySelector('.rf-own'))?.focus();
+    else writeOwn();
   };
-  if (e.key === 'ArrowDown' || e.key === 'j') { state.opt = (state.opt + 1) % n; paint(); return true; }
-  if (e.key === 'ArrowUp' || e.key === 'k') { state.opt = (state.opt + n - 1) % n; paint(); return true; }
+  const own = state.opt === q.options.length;
+  if (e.key === 'ArrowDown' || (e.key === 'j' && !own)) { mark(q, (state.opt + 1) % n); return true; }
+  if (e.key === 'ArrowUp' || (e.key === 'k' && !own)) { mark(q, (state.opt + n - 1) % n); return true; }
   if (/^[1-7]$/.test(e.key) && Number(e.key) <= n) {
     take(Number(e.key) - 1);
     return true;
   }
+  // Marked without standing in it, on a question whose own words you came back to:
+  // any other key goes into the box, which has the focus by the time it is typed.
+  if (own && e.key.length === 1) { writeOwn(); return false; }
   if (e.key === 'Enter' && !/** @type {HTMLElement} */ (e.target).closest?.('button')) {
     take(state.opt);
-    return true;
-  }
-  if (e.key === 'n') {
-    /** @type {HTMLTextAreaElement | null} */ ($('refinepane').querySelector('.rf-note'))?.focus();
     return true;
   }
   return false;

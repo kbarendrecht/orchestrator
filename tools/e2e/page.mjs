@@ -4719,7 +4719,22 @@ try {
       .filter((i) => i.source === 'refine' && i.ref.startsWith('c')).map((i) => [i.ref, i.text]))
     const answered = (want) => until(`the answers to be ${JSON.stringify(want)}`,
       async () => JSON.stringify(await answers()) === JSON.stringify(want), { timeout: 5000 })
-    await page.keyboard.press('3')
+    // Moving onto it is enough to type in it, and the arrows still get you out.
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowUp')
+    check(await page.textContent('#refinepane .rf-opt.marked') .then((x) => x?.includes('Old')) === true, 'the arrows leave your own answer again')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.type('1 neither?')
+    await page.keyboard.press('Enter')
+    await asked('c2')
+    await until('a question back to be staged as one', async () =>
+      (await t.api('GET', `/api/session/${session}/queue`)).items.some((i) => i.source === 'refine-note' && i.ref === 'c1' && i.text === '1 neither?'), { timeout: 5000 })
+    await page.keyboard.press('ArrowLeft')
+    await asked('c1')
+    await page.keyboard.type(' yes')
+    check(await page.inputValue('#refinepane .rf-own') === '1 neither? yes', 'typing goes on after your own words')
+    await page.keyboard.press('ControlOrMeta+A')
     await page.keyboard.type('neither, drop it')
     await page.keyboard.press('Enter')
     await asked('c2')

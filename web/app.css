@@ -1478,7 +1478,6 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rf-no{flex:0 0 auto;width:44px;padding-right:14px;text-align:right;color:var(--ghost);user-select:none}
 /* The bar: the answers, a note, and the round's progress with Send. */
 .rf-bar{flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:12px max(28px,calc((100% - var(--refine-col)) / 2)) 14px;border-top:1px solid var(--line);background:var(--panel-ground,var(--surface))}
-.rf-bar .rf-note{min-height:0;padding:7px 12px}
 .rf-barrow{display:flex;align-items:center;gap:10px}
 .rf-ready{border:1px solid var(--line);border-radius:var(--r);padding:9px 12px;color:var(--dim)}
 .rf-topic{flex:1;min-width:0;font-family:var(--sans);font-size:var(--t-body);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:7px 12px}

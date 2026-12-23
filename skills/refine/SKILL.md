@@ -89,8 +89,9 @@ No dev server or no Chrome: ask in words.
 
 - `refine · <id>` is an answer. The question is settled on the tab. It is one of
   your options or their own words; their own words mean none of the options fit,
-  so rethink from them rather than pick the nearest one.
-- `refine-note · <id>` is a note with no answer: they are asking you something.
+  so rethink from them rather than pick the nearest one. If they ask you something
+  after all, answer it and put the question again in the next round.
+- `refine-note · <id>` is a question back: their own words, ending in a `?`.
   Reply in the next patch's `replies`, and the question stays open for them.
   The answer goes first, in one sentence, then only what they need to decide.
   The tab draws markdown: a blank line between points, a list for reasons or

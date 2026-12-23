@@ -352,7 +352,7 @@ a refused file changes nothing; the error says which question and why.
 What `orch wait` returns for a refinement:
   refine · q1       an answer; the question is settled on the tab. One of your
     In the daemon   options, or the human's own words
-  refine-note · q2  a note with no answer: a question back to you. Reply in the
+  refine-note · q2  the human asks you something back. Reply in the
     why not both?   next patch's "replies"; the question stays open.
 "##;
 
