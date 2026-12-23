@@ -19,9 +19,10 @@
 // The pane covers it and the terminal keeps its size underneath.
 //
 // **Bare keys are the pane's while it is open**, the keyboard contract's first
-// line: ↑↓ move between the answers, Enter takes the one marked (the
-// recommendation, until you move), 1–6 pick, n writes a note, Esc goes back to
-// the agent. Send is the app's `MOD Enter` form binding, through `data-form` and
+// line: ←→ move between the questions not sent yet, ↑↓ between the answers, Enter
+// takes the one marked (the recommendation, until you move), a digit picks, n
+// writes a note, Esc goes back to the agent. The last answer is always your own
+// words: it settles the question, where a note leaves it open. Send is the app's `MOD Enter` form binding, through `data-form` and
 // `data-submit`, so it is no new chord.
 //
 // Behind `grill_preview` (`docs/grill-preview.md`): with it off the snapshot says
@@ -29,6 +30,7 @@
 
 import * as Annotate from './annotate.js';
 import * as PrTab from './prtab.js';
+import { chartEl } from './chart.js';
 import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, grillWaiting, reason, snap, toast } from './core.js';
 import { detailEl, langFor, lineTokens, paintRanges } from './source.js';
 import { keepIn, pictureFor, showAnswer } from './picture.js';
@@ -55,11 +57,17 @@ const state = {
   sel: /** @type {string | null} */ (null),
   /** The answer marked in the bar: what Enter takes. */
   opt: 0,
+  /** The option whose picture or code is up: the marked one, or the last one looked
+   *  at while your own words are marked, which have none. */
+  look: 0,
   /** What the snapshot said when the board was last fetched; a change refetches. */
   fetched: '',
   /** What the pane last drew; the same again draws nothing. */
   drawn: '',
-  busy: false,
+  /** Changes on their way to the daemon. */
+  pending: 0,
+  /** A mouse button is down in the pane: see `paint`. */
+  pressed: false,
   /** The session the last render was for, so a switch is seen once. */
   seen: /** @type {string | null} */ (null),
 };
@@ -93,9 +101,13 @@ function openQuestions() {
   return (state.board?.questions ?? []).filter((q) => !q.answer && itemsFor(q.id).answer?.state !== 'sent');
 }
 
-/** The first question with nothing staged either: the one the bar asks next. */
-const nextUnanswered = (/** @type {string | null} */ after = null) =>
-  openQuestions().find((x) => x.id !== after && !itemsFor(x.id).answer) ?? null;
+/** The question the bar asks next: the first one after `after` with nothing staged
+ *  either, else the first one you skipped before it. */
+function nextUnanswered(/** @type {string | null} */ after = null) {
+  const open = openQuestions();
+  const at = open.findIndex((x) => x.id === after);
+  return [...open.slice(at + 1), ...open.slice(0, Math.max(at, 0))].find((x) => !itemsFor(x.id).answer) ?? null;
+}
 
 /** Put a question in the bar, marking the answer staged for it, else the
  *  recommendation. */
@@ -104,7 +116,18 @@ function select(/** @type {GrillQuestion | null} */ q) {
   if (!q) return;
   const staged = itemsFor(q.id).answer?.text;
   const at = q.options.findIndex((o) => o.label === staged);
-  state.opt = at >= 0 ? at : q.recommended ?? 0;
+  state.look = at >= 0 ? at : q.recommended ?? 0;
+  // Words staged that no option has are your own, the row after the options.
+  state.opt = staged && at < 0 ? q.options.length : state.look;
+}
+
+/** To the question before or after, among the ones not sent yet. */
+function browse(/** @type {number} */ by) {
+  const open = openQuestions();
+  const at = open.findIndex((q) => q.id === state.sel);
+  const to = at < 0 ? open.at(-1) : open[at + by];
+  if (to) select(to);
+  paint();
 }
 
 const current = () => openQuestions().find((q) => q.id === state.sel) ?? null;
@@ -112,7 +135,9 @@ const current = () => openQuestions().find((q) => q.id === state.sel) ?? null;
 async function fetchBoard(/** @type {string} */ id) {
   try {
     const r = await getOn(endpoint(id), `/api/session/${id}/grill`);
-    if (state.open !== id) return;
+    // With a change on its way this answer is already old, and the last change reads
+    // the board again.
+    if (state.open !== id || state.pending) return;
     state.board = r.board ?? null;
     state.items = r.items ?? [];
     state.counts = r.counts ?? null;
@@ -125,69 +150,96 @@ async function fetchBoard(/** @type {string} */ id) {
   }
 }
 
+let line = Promise.resolve();
+
 /** Ask the daemon, then read the board again: the queue is the truth, and a second
- *  copy of it here is what would drift. */
-async function change(/** @type {string} */ path, /** @type {any} */ body) {
+ *  copy of it here is what would drift.
+ *
+ *  **One after the other, and none dropped.** Answers come faster than a round trip:
+ *  a change made while another was on its way used to be ignored, so the second of
+ *  two quick answers was lost. */
+function inLine(/** @type {(id: string) => Promise<unknown>} */ work) {
   const id = state.open;
-  if (!id || state.busy) return;
-  state.busy = true;
-  try {
-    await callOn(endpoint(id), `/api/session/${id}${path}`, body);
-  } catch (e) {
-    toast(`grill: ${reason(e)}`, true);
-  } finally {
-    state.busy = false;
-  }
-  await fetchBoard(id);
+  if (!id) return Promise.resolve();
+  state.pending++;
+  line = line.then(async () => {
+    try {
+      await work(id);
+    } catch (e) {
+      toast(`grill: ${reason(e)}`, true);
+    } finally {
+      state.pending--;
+    }
+    if (!state.pending) await fetchBoard(id);
+  });
+  return line;
 }
 
-async function removeItem(/** @type {QueueItem | null} */ item) {
-  if (item && item.state === 'staged') await change(`/queue/item/${item.id}/remove`, {});
+const change = (/** @type {string} */ path, /** @type {any} */ body) =>
+  inLine((id) => callOn(endpoint(id), `/api/session/${id}${path}`, body));
+
+/** Stage `text` as what `source` says about a question, in place of what it said
+ *  before; empty takes it back. Shown at once, so the next key acts on it.
+ *
+ *  What it replaces is asked of the daemon and not read here, because that may
+ *  itself still be on its way. */
+function stage(/** @type {string} */ source, /** @type {string} */ ref, /** @type {string} */ text) {
+  const is = (/** @type {QueueItem} */ i) => i.source === source && i.ref === ref;
+  const before = state.items.find(is);
+  if (before?.state === 'sent' || (before?.text ?? '') === text) return;
+  state.items = state.items.filter((i) => !is(i));
+  if (text) state.items.push({ id: '', source, ref, text, state: 'staged', at_ms: Date.now() });
+  void inLine(async (id) => {
+    const at = endpoint(id);
+    if (before) {
+      const { items } = await getOn(at, `/api/session/${id}/queue`);
+      for (const old of items.filter((/** @type {QueueItem} */ i) => is(i) && i.state === 'staged')) {
+        await callOn(at, `/api/session/${id}/queue/item/${old.id}/remove`, {});
+      }
+    }
+    if (text) await callOn(at, `/api/session/${id}/queue/item`, { source, ref, text });
+  });
 }
 
 /** Stage an option as the answer, replacing an earlier pick, then move on. */
-async function pick(/** @type {GrillQuestion} */ q, /** @type {number} */ i) {
+function pick(/** @type {GrillQuestion} */ q, /** @type {number} */ i) {
   const choice = q.options[i];
-  const { answer } = itemsFor(q.id);
-  if (!choice || q.answer || answer?.state === 'sent') return;
-  // Moved on before the round trip, so a fast second key answers the next one.
+  if (!choice) return;
+  stage(ANSWER, q.id, choice.label);
   select(nextUnanswered(q.id));
   paint();
-  if (answer?.text !== choice.label) {
-    await removeItem(answer);
-    await change('/queue/item', { source: ANSWER, ref: q.id, text: choice.label });
-  }
 }
 
-async function saveNote(/** @type {GrillQuestion} */ q, /** @type {string} */ text) {
-  const { note } = itemsFor(q.id);
-  if ((note?.text ?? '') === text.trim()) return;
-  await removeItem(note);
-  if (text.trim()) await change('/queue/item', { source: NOTE, ref: q.id, text: text.trim() });
+/** Stage your own words as the answer. Emptied, they go, and an option you picked
+ *  instead stays. */
+function saveOwn(/** @type {GrillQuestion} */ q, /** @type {string} */ words) {
+  const before = itemsFor(q.id).answer?.text;
+  if (words.trim() || !q.options.some((o) => o.label === before)) stage(ANSWER, q.id, words.trim());
 }
+
+const saveNote = (/** @type {GrillQuestion} */ q, /** @type {string} */ text) => stage(NOTE, q.id, text.trim());
 
 /** Stage the recommendation for every open question that has none staged. */
-async function useRecommended() {
+function useRecommended() {
   for (const q of openQuestions()) {
-    if (!itemsFor(q.id).answer && q.recommended != null) {
-      const choice = q.options[q.recommended];
-      if (choice) await change('/queue/item', { source: ANSWER, ref: q.id, text: choice.label });
-    }
+    const choice = q.recommended == null ? null : q.options[q.recommended];
+    if (choice && !itemsFor(q.id).answer) stage(ANSWER, q.id, choice.label);
   }
-  select(null);
+  select(nextUnanswered());
   paint();
 }
 
 const staged = () => state.items.filter((i) => i.state === 'staged' && (i.source === ANSWER || i.source === NOTE));
 
 async function send() {
-  // A note still being typed has not fired its `change`, which waits for a blur;
-  // `MOD Enter` from inside it would otherwise send without it.
+  // Words still being typed have not fired their `change`, which waits for a blur;
+  // `MOD Enter` from inside them would otherwise send without them.
   const writing = document.activeElement;
-  if (writing instanceof HTMLTextAreaElement && writing.classList.contains('gr-note')) {
-    const q = current();
+  const q = current();
+  if (q && writing instanceof HTMLTextAreaElement && $('grillpane').contains(writing)) {
     writing.blur();
-    if (q) await saveNote(q, writing.value);
+    if (writing.classList.contains('gr-own')) saveOwn(q, writing.value);
+    else saveNote(q, writing.value);
   }
   if (!staged().length) return;
   const s = currentSession();
@@ -403,6 +455,29 @@ function evidence(/** @type {string} */ text) {
   return box;
 }
 
+/** The code of every answer in one spot, the marked one's shown. All of them take
+ *  the room of the tallest, so moving between answers does not move the card. */
+function answerCode(/** @type {GrillQuestion} */ q) {
+  if (!q.code && !q.options.some((o) => o.code)) return null;
+  const box = el('div', 'gr-codes');
+  q.options.forEach((o, i) => {
+    const one = box.appendChild(evidence(o.code ?? q.code ?? ''));
+    one.dataset.answer = String(i);
+  });
+  return box;
+}
+
+/** Show what belongs to an answer: its picture, its code, its bar. */
+function showFor(/** @type {number} */ i) {
+  const q = current();
+  if (!q) return;
+  if (i < q.options.length) state.look = i;
+  showAnswer(state.look);
+  for (const one of $('grillpane').querySelectorAll('[data-answer]')) {
+    one.classList.toggle('on', /** @type {HTMLElement} */ (one).dataset.answer === String(one.closest('.gr-codes') ? state.look : i));
+  }
+}
+
 /** One question's turn: the agent asks, your note and its replies, your answer. */
 function turn(/** @type {SessionView} */ s, /** @type {GrillQuestion} */ q, /** @type {number} */ n, /** @type {number} */ total, /** @type {boolean} */ asking) {
   const out = el('div', 'gr-turn');
@@ -416,6 +491,9 @@ function turn(/** @type {SessionView} */ s, /** @type {GrillQuestion} */ q, /** 
     const picture = pictureFor(s, q);
     // One already on screen stays there, and a stand-in marks its place.
     if (picture) ask.appendChild(picture.isConnected ? el('div', 'gr-picslot') : picture);
+    const code = answerCode(q);
+    if (code) ask.appendChild(code);
+    if (q.chart) ask.appendChild(chartEl(q, q.chart));
     if (q.evidence) ask.appendChild(evidence(q.evidence));
   } else {
     ask.appendChild(el('span', 'gr-qt', q.title));
@@ -475,25 +553,60 @@ function optionButton(/** @type {GrillQuestion} */ q, /** @type {number} */ i) {
   b.appendChild(el('span', 'ol', c?.label ?? ''));
   b.appendChild(el('span', 'gr-rectag', q.recommended === i ? 'recommended' : ''));
   if (c?.detail) b.appendChild(el('span', 'od', c.detail));
-  b.onclick = () => { void pick(q, i); };
-  // A click takes the answer, so the mouse needs another way to see its picture.
-  b.onmouseenter = () => showAnswer(i);
-  b.onmouseleave = () => showAnswer(state.opt);
+  b.onclick = () => pick(q, i);
+  // A click takes the answer, so the mouse needs another way to see what it looks like.
+  b.onmouseenter = () => showFor(i);
+  b.onmouseleave = () => showFor(state.opt);
   return b;
 }
+
+/** The last answer, in your own words. */
+function ownAnswer(/** @type {GrillQuestion} */ q) {
+  const i = q.options.length;
+  const said = itemsFor(q.id).answer?.text ?? '';
+  const row = el('label', 'oqopt gr-opt gr-ownrow' + (i === state.opt ? ' marked' : ''));
+  row.appendChild(el('span', 'gr-k', String(i + 1)));
+  const area = /** @type {HTMLTextAreaElement} */ (row.appendChild(el('textarea', 'gr-own')));
+  area.rows = 1;
+  area.placeholder = 'something else, in your own words';
+  area.setAttribute('aria-label', `Your own answer to ${q.id}`);
+  area.value = q.options.some((o) => o.label === said) ? '' : said;
+  // Marked by hand: a repaint waits while you type.
+  area.onfocus = () => {
+    state.opt = i;
+    row.parentElement?.querySelector('.marked')?.classList.remove('marked');
+    row.classList.add('marked');
+    showFor(i);
+  };
+  area.onchange = () => saveOwn(q, area.value);
+  area.onkeydown = (e) => {
+    if (!plainEnter(e)) return;
+    e.preventDefault();
+    const words = area.value.trim();
+    area.blur();
+    if (!words) return;
+    saveOwn(q, words);
+    select(nextUnanswered(q.id));
+    paint();
+  };
+  return row;
+}
+
+/** Enter to finish, as in a chat box; Shift-Enter writes a second line. */
+const plainEnter = (/** @type {KeyboardEvent} */ e) =>
+  e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.ctrlKey && !e.metaKey;
 
 function noteBox(/** @type {GrillQuestion} */ q) {
   const { note } = itemsFor(q.id);
   const area = /** @type {HTMLTextAreaElement} */ (el('textarea', 'gr-note'));
   area.rows = 1;
-  area.placeholder = 'a note for the agent: a question back, a condition, a reason';
+  area.placeholder = 'ask something back first, the question stays open';
   area.value = note?.text ?? '';
   area.disabled = note?.state === 'sent';
   area.setAttribute('aria-label', `Note on ${q.id}`);
-  area.onchange = () => { void saveNote(q, area.value); };
-  // Enter keeps the note and Shift-Enter writes a second line, as in a chat box.
+  area.onchange = () => saveNote(q, area.value);
   area.onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.ctrlKey && !e.metaKey) {
+    if (plainEnter(e)) {
       e.preventDefault();
       area.blur();
     }
@@ -515,6 +628,7 @@ function bar(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ boar
     opts.setAttribute('role', 'listbox');
     opts.setAttribute('aria-label', 'answers');
     q.options.forEach((_, i) => opts.appendChild(optionButton(q, i)));
+    opts.appendChild(ownAnswer(q));
     foot.appendChild(noteBox(q));
   } else {
     foot.appendChild(el('div', 'gr-ready', 'All answered. Send them to the agent.'));
@@ -527,18 +641,17 @@ function bar(/** @type {SessionView} */ s, /** @type {GrillBoard | null} */ boar
     segs.appendChild(el('span', x.id === q?.id ? 'now' : x.answer || it?.state === 'sent' ? 'sent' : it ? 'staged' : ''));
   }
   const done = round.filter((x) => x.answer || itemsFor(x.id).answer).length;
-  row.appendChild(el('span', 'gr-count', `${done} of ${round.length} · ↑↓ ↩ 1–6 · n note`));
+  row.appendChild(el('span', 'gr-count', `${done} of ${round.length} · ←→ question · ↑↓ ↩ answer · n note`));
   row.appendChild(el('span', 'gr-sp'));
   const toDecide = openQuestions().filter((x) => !itemsFor(x.id).answer).length;
   if (toDecide) {
     const rest = row.appendChild(el('button', 'head-btn', `Use recommended (${toDecide})`));
     rest.title = 'Pick the recommended answer for every question you have not answered yet';
-    rest.disabled = state.busy;
-    rest.onclick = () => { void useRecommended(); };
+    rest.onclick = () => useRecommended();
   }
   const go = /** @type {HTMLButtonElement} */ (row.appendChild(el('button', 'oqsend', n ? `Send ${n}` : 'Send')));
   go.dataset.submit = '';
-  go.disabled = !n || state.busy;
+  go.disabled = !n;
   go.onclick = () => { void send(); };
   return foot;
 }
@@ -554,11 +667,14 @@ function paint() {
   }
   // Something being typed keeps its box: a snapshot lands every few seconds, and a
   // rebuild would throw the half-written words away.
+  // Nor while a button is held: the press that takes the focus from a box saves its
+  // words, and a repaint between the press and the click would eat the click.
+  if (state.pressed) return;
   // The topic box does not need it: `startbox.js` keeps its words, and holding still
   // for it would hide the grill that its own Enter started.
   const typed = document.activeElement;
   if (pane.contains(typed) && typed?.tagName === 'TEXTAREA') return;
-  const sig = JSON.stringify([s.id, s.grill?.starting, !!s.grill, state.board, state.items, state.sel, state.opt, state.busy]);
+  const sig = JSON.stringify([s.id, s.grill?.starting, !!s.grill, state.board, state.items, state.sel, state.opt]);
   if (sig === state.drawn) return;
   state.drawn = sig;
 
@@ -582,7 +698,7 @@ function paint() {
   } else {
     pane.replaceChildren(scroll, ...(foot ? [foot] : []));
   }
-  showAnswer(state.opt);
+  showFor(state.opt);
   if (inTopic) (topicIn(pane) ?? pane).focus({ preventScroll: true });
   // Read from the bottom, like the terminal it covers.
   const shown = slot && was ? was : scroll;
@@ -602,17 +718,23 @@ export function key(/** @type {KeyboardEvent} */ e) {
     return true;
   }
   if (typing || e.ctrlKey || e.altKey || e.metaKey) return false;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { browse(e.key === 'ArrowLeft' ? -1 : 1); return true; }
   const q = current();
   if (!q) return false;
-  const n = q.options.length;
+  // The options, and your own words after them.
+  const n = q.options.length + 1;
+  const take = (/** @type {number} */ i) => {
+    if (i < q.options.length) pick(q, i);
+    else /** @type {HTMLTextAreaElement | null} */ ($('grillpane').querySelector('.gr-own'))?.focus();
+  };
   if (e.key === 'ArrowDown' || e.key === 'j') { state.opt = (state.opt + 1) % n; paint(); return true; }
   if (e.key === 'ArrowUp' || e.key === 'k') { state.opt = (state.opt + n - 1) % n; paint(); return true; }
-  if (/^[1-6]$/.test(e.key) && Number(e.key) <= n) {
-    void pick(q, Number(e.key) - 1);
+  if (/^[1-7]$/.test(e.key) && Number(e.key) <= n) {
+    take(Number(e.key) - 1);
     return true;
   }
   if (e.key === 'Enter' && !/** @type {HTMLElement} */ (e.target).closest?.('button')) {
-    void pick(q, state.opt);
+    take(state.opt);
     return true;
   }
   if (e.key === 'n') {
@@ -620,4 +742,14 @@ export function key(/** @type {KeyboardEvent} */ e) {
     return true;
   }
   return false;
+}
+
+$('grillpane').addEventListener('pointerdown', () => { state.pressed = true; });
+for (const up of ['pointerup', 'pointercancel']) {
+  // After the click this ends in, which comes before any timer.
+  window.addEventListener(up, () => setTimeout(() => {
+    if (!state.pressed) return;
+    state.pressed = false;
+    paint();
+  }));
 }

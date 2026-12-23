@@ -13,6 +13,10 @@
 // A page is laid out as wide as a screen and scaled to the card. With `focus`, a
 // selector, the card zooms in on that element instead: a whole screen in a card is
 // too small to judge a tab or a button by.
+//
+// A page whose body carries `data-orch-figure` is a diagram drawn for the card: laid
+// out as wide as one and as tall as it is, in the app's own colours, which it is
+// handed because its origin cannot read them.
 
 import { activeCheckout, callOn, checkoutOf, el, reason } from './core.js';
 
@@ -22,13 +26,16 @@ import { activeCheckout, callOn, checkoutOf, el, reason } from './core.js';
 
 /** The screen a page is laid out on: `orch preview capture`'s own width. */
 const SCREEN = { x: 0, y: 0, w: 1280, h: 800 };
+/** The width a diagram is drawn at, and the colours it is handed. */
+const FIGURE = 640;
+const COLOURS = ['--bg', '--surface', '--line', '--text', '--dim', '--work', '--ok', '--bad', '--sans'];
 /** The most of the pane's height a picture takes, so the question stays in view. */
 const TALLEST = 0.45;
 /** Room left around a focused element, and how far it may be blown up. */
 const MARGIN = 32;
 const MOST_ZOOM = 1.6;
 
-/** @type {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, view: Rect }>, focus: string | null, shown: string | null, q: GrillQuestion } | null} */
+/** @type {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: GrillQuestion } | null} */
 let now = null;
 
 /** The page an answer shows: its own, else the question's. */
@@ -49,7 +56,7 @@ export function pictureFor(/** @type {SessionView} */ s, /** @type {GrillQuestio
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.tabIndex = -1;
     frame.title = path;
-    now.pages.set(path, { frame, view: SCREEN });
+    now.pages.set(path, { frame, screen: SCREEN, view: SCREEN });
     box.appendChild(frame);
     void load(s, path, frame, box);
   }
@@ -84,17 +91,18 @@ function fit() {
   const width = now.box.clientWidth;
   const pane = now.box.closest('.grillpane');
   if (!page || !width || !pane) return;
+  const { screen } = page;
   const { y, h } = page.view;
   const zoom = Math.min(width / page.view.w, (pane.clientHeight * TALLEST) / h, MOST_ZOOM);
   // A part narrower than the card shows more of the page beside it, not an empty edge.
-  const w = Math.min(SCREEN.w, width / zoom);
-  const x = Math.min(SCREEN.w - w, Math.max(0, page.view.x - (w - page.view.w) / 2));
+  const w = Math.min(screen.w, width / zoom);
+  const x = Math.min(screen.w - w, Math.max(0, page.view.x - (w - page.view.w) / 2));
   now.box.style.height = `${Math.round(h * zoom)}px`;
   const { style } = page.frame;
-  style.width = `${SCREEN.w}px`;
-  style.height = `${SCREEN.h}px`;
+  style.width = `${screen.w}px`;
+  style.height = `${screen.h}px`;
   // Cut to the part shown, or a zoomed page would fill the card beside it.
-  style.clipPath = `inset(${y}px ${SCREEN.w - x - w}px ${SCREEN.h - y - h}px ${x}px)`;
+  style.clipPath = `inset(${y}px ${screen.w - x - w}px ${screen.h - y - h}px ${x}px)`;
   style.transform = `translate(${(width - w * zoom) / 2 - x * zoom}px, ${-y * zoom}px) scale(${zoom})`;
 }
 
@@ -116,7 +124,16 @@ window.addEventListener('message', (e) => {
   const page = [...(now?.pages.values() ?? [])].find((p) => p.frame.contentWindow === e.source);
   const m = e.data;
   if (!now || !page || !m || m.orch !== true) return;
-  if (m.type === 'ready') {
+  if (m.type === 'ready' && m.figure === true) {
+    const own = getComputedStyle(document.documentElement);
+    const vars = Object.fromEntries(COLOURS.map((name) => [name, own.getPropertyValue(name).trim()]));
+    page.frame.contentWindow?.postMessage({ orch: true, type: 'mode', comment: false }, '*');
+    page.frame.contentWindow?.postMessage({ orch: true, type: 'theme', vars }, '*');
+  } else if (m.type === 'size' && Number.isFinite(m.height) && m.height > 0) {
+    page.screen = { x: 0, y: 0, w: FIGURE, h: Math.min(m.height, 2000) };
+    page.view = page.screen;
+    fit();
+  } else if (m.type === 'ready') {
     page.frame.contentWindow?.postMessage({ orch: true, type: 'mode', comment: false }, '*');
     if (now.focus) page.frame.contentWindow?.postMessage({ orch: true, type: 'where', selector: now.focus }, '*');
   } else if (m.type === 'at' && m.rect) {

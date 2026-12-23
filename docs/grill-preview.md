@@ -194,7 +194,7 @@ Tests: a message from any window other than the frame is ignored; an e2e flow wi
 a comment and an answer in one Send. `mise run renderer-check` before a tag,
 because the frame and the selection run in WebKitGTK and WKWebView.
 
-### 5. Pictures on a question
+### 5. Visuals on a question
 
 A question about how something looks shows it. Each option names a page (`show`),
 made with `orch preview capture` and edited per answer, and the card draws the page
@@ -202,6 +202,15 @@ of the answer that is marked, in one spot, so a difference is seen as a change
 rather than looked for across two small pictures (`web/js/picture.js`). `focus`
 zooms in on one element, since a screen scaled to a card is too small to judge a
 detail by. The pages are checked, served and sandboxed as the Preview tab's are.
+
+A diagram is a page too, one whose body carries `data-orch-figure`: SVG the agent
+draws, in the app's colours and at the card's width. `code` is a fenced block per
+answer. A chart is numbers the app draws (`web/js/chart.js`), never a drawing,
+because a bar placed by hand can be the wrong length and look right. No chart
+library: a card holds a few bars or a line, and that is little code.
+
+The daemon holds a question to one visual, whole on every answer, and a chart to a
+named source.
 
 ## Later, each only with a reason
 

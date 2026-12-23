@@ -1405,8 +1405,37 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .gr-roundhead{display:flex;align-items:baseline;gap:10px;justify-content:center;font-size:var(--t-body);color:var(--faint-solid)}
 .gr-roundn{color:var(--text);font-weight:500}
 .gr-pic{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--bg);box-sizing:content-box}
-/* A card is as wide as its words; one with a picture takes the column. */
-.gr-agent.full:has(.gr-pic){width:100%}
+/* A card is as wide as its words; one with a visual takes the column. */
+.gr-agent.full:has(.gr-pic,.gr-codes,.gr-chart){width:100%}
+/* Every answer's code in one cell, so the card keeps its height between them. */
+.gr-codes{display:grid}
+.gr-codes>*{grid-area:1/1;visibility:hidden;min-width:0}
+.gr-codes>.on{visibility:visible}
+.gr-codes .gr-codebody{max-height:40vh;overflow:auto}
+/* The chart (chart.js). The marked answer's bar is the coloured one; amber stays
+   what it is everywhere else, something that waits on you. */
+.gr-chart{margin:4px 0 0;font-family:var(--sans);font-size:var(--t-body)}
+.gr-bars{display:grid;grid-template-columns:minmax(0,max-content) minmax(80px,1fr) max-content;gap:9px 12px;align-items:center}
+.gr-barline{display:contents}
+.gr-barname{color:var(--dim)}
+.gr-barvalue{color:var(--dim);text-align:right;font-variant-numeric:tabular-nums}
+.gr-track{display:flex;height:14px}
+.gr-fill{min-width:2px;border-radius:0 3px 3px 0;background:var(--faint-solid)}
+.gr-barline.on .gr-fill{background:var(--work)}
+.gr-barline.on .gr-barname,.gr-barline.on .gr-barvalue{color:var(--text)}
+.gr-source{margin-top:10px;font-size:var(--t-meta);color:var(--faint-solid)}
+.gr-lines{display:block;width:100%;height:auto;font-size:12px}
+.gr-lines text{fill:var(--faint-solid)}
+.gr-grid{stroke:var(--line-soft)}
+.gr-line{fill:none;stroke-width:2;stroke-linejoin:round}
+.gr-line.n0{stroke:var(--work)}
+.gr-line.n1{stroke:var(--ok)}
+.gr-line.n2{stroke:var(--merged)}
+.gr-line.n3{stroke:var(--bad)}
+.gr-lines .gr-linename.n0{fill:var(--work)}
+.gr-lines .gr-linename.n1{fill:var(--ok)}
+.gr-lines .gr-linename.n2{fill:var(--merged)}
+.gr-lines .gr-linename.n3{fill:var(--bad)}
 .gr-page{position:absolute;top:0;left:0;border:0;transform-origin:0 0;visibility:hidden;pointer-events:none;background:#fff}
 .gr-page.on{visibility:visible}
 .gr-picerr{padding:9px 12px;color:var(--faint-solid)}
@@ -1462,6 +1491,10 @@ button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .gr-opt .gr-k{font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid);grid-row:span 2}
 .gr-opt .od{grid-column:2 / 4}
 .gr-rectag{font-family:var(--sans);font-size:var(--t-label);color:var(--attn)}
+.gr-ownrow{align-items:center;cursor:text}
+.gr-ownrow .gr-k{grid-row:auto}
+.gr-own{grid-column:2 / 4;resize:none;field-sizing:content;max-height:8em;padding:0;border:0;background:none;color:var(--text);font:inherit;line-height:1.5}
+.gr-own:focus{outline:none}
 .gr-opt.marked{border-color:var(--focus);background:var(--hover)}
 /* The Preview tab (annotate.js): the agent's page in its frame, the comment box
    over it, and the comments beside it. The page keeps its own colours — it is the

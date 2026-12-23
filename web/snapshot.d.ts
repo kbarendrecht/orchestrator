@@ -166,6 +166,11 @@ may_be_live: boolean, agent: Agent, };
 export type Gate = { "gate": "dirty", files: Array<string>, } | { "gate": "rebasing" } | { "gate": "fix_pr_running" };
 
 /**
+ * One bar. Named after an option, it lights up while that option is marked.
+ */
+export type GrillBar = { label: string, value: number, };
+
+/**
  * A session's grill.
  */
 export type GrillBoard = { title: string, 
@@ -173,6 +178,22 @@ export type GrillBoard = { title: string,
  * The latest round. Starts at 1.
  */
 round: number, questions: Array<GrillQuestion>, finished: GrillFinished | null, };
+
+/**
+ * Numbers for the page to draw: bars that compare, or lines over something that
+ * runs. Numbers and never a drawing, because a bar placed by hand can be the wrong
+ * length and still look right.
+ */
+export type GrillChart = { 
+/**
+ * Where the numbers come from: the command, the file, the run. Required, so a
+ * chart cannot show a guess as a measurement.
+ */
+source: string, unit: string, 
+/**
+ * What the lines run along. Unused by bars.
+ */
+x_unit: string, bars: Array<GrillBar>, lines: Array<GrillLine>, };
 
 /**
  * One answer the human may pick.
@@ -187,7 +208,11 @@ detail: string,
  * about how something looks. The Grill tab draws it on the question's card
  * while the answer is marked.
  */
-show: string | null, };
+show: string | null, 
+/**
+ * What the code would be with this answer, in a fenced block.
+ */
+code: string | null, };
 
 /**
  * How a grill ended.
@@ -198,6 +223,11 @@ export type GrillFinished = {
  * it is the agent's memory, not a page for you.
  */
 plan: string | null, at_ms: number, };
+
+/**
+ * One line, as `[x, y]` points from left to right.
+ */
+export type GrillLine = { label: string, points: Array<[number, number]>, };
 
 /**
  * One question on the board.
@@ -228,6 +258,10 @@ show: string | null,
  * without one, or on a page that has no such element.
  */
 focus: string | null, 
+/**
+ * The code for an option that names none of its own: how it is now.
+ */
+code: string | null, chart: GrillChart | null, 
 /**
  * The option the agent recommends, by index. The page marks it, and Enter
  * takes it, so a reader who agrees answers in one key.

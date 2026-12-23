@@ -34,16 +34,37 @@ as its evidence.
   costs, so they can disagree on the merits.
 - **2 to 6 options**, mutually exclusive. If the honest answer is "it depends",
   the question is not ready.
-- **Show what is about looks.** When seeing it could change the answer (layout,
-  placement, density, a colour), give the question pictures; section 3. When it
-  could not, words are quicker for both of you.
+- **One visual, when it makes the decision quicker.** A picture, a diagram, code or
+  a chart; section 3 says which. The words still have to stand on their own, and a
+  question that is clear in a sentence gets none.
 - **Small rounds.** Three to six questions. Ask first what the later questions
   depend on; a round 2 built on round 1's answers beats one long list.
 
 `orch grill new --title "<topic>" --file <questions.json>`, then `orch wait`.
 
-## 3. Show the answers of a visual question
+## 3. Pick the visual
 
+| The question is about | Give it |
+|---|---|
+| how something looks | `show`: a captured page per answer |
+| what calls what, the order things happen in, states | `show`: a diagram |
+| how a piece of code should be written | `code` per answer |
+| an amount: time, size, how often | `chart`, only from numbers you measured |
+
+Code the question merely refers to goes in `evidence`, and that can sit beside any
+of these. The JSON and the diagram's classes are in `orch grill --help`.
+
+**A chart** needs a source: the command you ran or the file you counted. No
+measurement, no chart; say it is a guess, in words. Bars compare a few things, a
+line shows something over time.
+
+**A diagram** has at most about seven boxes. Name the real functions and files, and
+use `mark` for the one part the question is about. When the answers change the flow,
+draw one per answer in the same positions, so only the difference moves.
+
+**Code** is the few lines that differ, not the file: the same lines per answer.
+
+**A picture** of how something looks starts from the real screen.
 Capture the real screen once, copy the page per answer, and change in each copy
 only what that answer changes:
 
@@ -66,7 +87,9 @@ No dev server or no Chrome: ask in words.
 
 `orch wait` blocks until they press Send, then prints each item:
 
-- `grill · <id>` is an answer. The question is settled on the tab.
+- `grill · <id>` is an answer. The question is settled on the tab. It is one of
+  your options or their own words; their own words mean none of the options fit,
+  so rethink from them rather than pick the nearest one.
 - `grill-note · <id>` is a note with no answer: they are asking you something.
   Reply in the next patch's `replies`, and the question stays open for them.
 

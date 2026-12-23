@@ -33,6 +33,11 @@ pub const NOTE: &str = "grill-note";
 const MAX_QUESTIONS: usize = 60;
 const MAX_OPTIONS: usize = 6;
 const MAX_TEXT: usize = 4 * 1024;
+const MAX_BARS: usize = 12;
+const MAX_LINES: usize = 4;
+const MAX_POINTS: usize = 400;
+/// The most characters a bar or a line may be named with: it is drawn on one row.
+const MAX_NAME: usize = 40;
 
 /// One answer the human may pick.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,10 +56,62 @@ pub struct Choice {
     /// while the answer is marked.
     #[serde(default)]
     pub show: Option<String>,
+    /// What the code would be with this answer, in a fenced block.
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+/// Numbers for the page to draw: bars that compare, or lines over something that
+/// runs. Numbers and never a drawing, because a bar placed by hand can be the wrong
+/// length and still look right.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "GrillChart")
+)]
+pub struct Chart {
+    /// Where the numbers come from: the command, the file, the run. Required, so a
+    /// chart cannot show a guess as a measurement.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub unit: String,
+    /// What the lines run along. Unused by bars.
+    #[serde(default)]
+    pub x_unit: String,
+    #[serde(default)]
+    pub bars: Vec<Bar>,
+    #[serde(default)]
+    pub lines: Vec<Line>,
+}
+
+/// One bar. Named after an option, it lights up while that option is marked.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "GrillBar")
+)]
+pub struct Bar {
+    pub label: String,
+    pub value: f64,
+}
+
+/// One line, as `[x, y]` points from left to right.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "GrillLine")
+)]
+pub struct Line {
+    pub label: String,
+    pub points: Vec<(f64, f64)>,
 }
 
 /// One question on the board.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
@@ -81,6 +138,11 @@ pub struct Question {
     /// without one, or on a page that has no such element.
     #[serde(default)]
     pub focus: Option<String>,
+    /// The code for an option that names none of its own: how it is now.
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub chart: Option<Chart>,
     /// The option the agent recommends, by index. The page marks it, and Enter
     /// takes it, so a reader who agrees answers in one key.
     #[serde(default)]
@@ -113,7 +175,7 @@ pub struct Finished {
 }
 
 /// A session's grill.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
@@ -257,16 +319,9 @@ fn check_questions(existing: &[Question], new: &[Question]) -> Result<(), String
             short_text(&format!("an option of {id}"), &c.label)?;
             short_text(&format!("an option of {id}"), &c.detail)?;
         }
-        let pictured = q.options.iter().filter(|c| c.show.is_some()).count();
-        if q.show.is_none() && pictured > 0 && pictured < q.options.len() {
-            return Err(format!(
-                "question {id} shows {pictured} of its {} options; give each one a page, or the \
-                 question a `show` for the rest",
-                q.options.len()
-            ));
-        }
+        check_visual(q)?;
         if let Some(focus) = &q.focus {
-            if q.show.is_none() && pictured == 0 {
+            if q.show.is_none() && q.options.iter().all(|c| c.show.is_none()) {
                 return Err(format!(
                     "question {id} has a focus and no page to find it on"
                 ));
@@ -284,6 +339,100 @@ fn check_questions(existing: &[Question], new: &[Question]) -> Result<(), String
             return Err(format!(
                 "question {id} arrives answered; answers and replies come from the human and from patch"
             ));
+        }
+    }
+    Ok(())
+}
+
+/// One visual a question, and that one whole: a card with a picture, code and a
+/// chart is three things to read before the question, and one that is empty on some
+/// of the answers looks broken on them.
+fn check_visual(q: &Question) -> Result<(), String> {
+    let id = &q.id;
+    let mut has = Vec::new();
+    for (what, own, each) in [
+        (
+            "show",
+            &q.show,
+            q.options.iter().map(|c| &c.show).collect::<Vec<_>>(),
+        ),
+        ("code", &q.code, q.options.iter().map(|c| &c.code).collect()),
+    ] {
+        let given = each.iter().filter(|v| v.is_some()).count();
+        if own.is_none() && given > 0 && given < each.len() {
+            return Err(format!(
+                "question {id} has a `{what}` on {given} of its {} options; give each one its \
+                 own, or the question a `{what}` for the rest",
+                each.len()
+            ));
+        }
+        if own.is_some() || given > 0 {
+            has.push(what);
+        }
+    }
+    if q.chart.is_some() {
+        has.push("chart");
+    }
+    if has.len() > 1 {
+        return Err(format!(
+            "question {id} has {}; give it the one that decides it",
+            has.join(" and ")
+        ));
+    }
+    for code in q.options.iter().map(|c| &c.code).chain([&q.code]).flatten() {
+        short_text(&format!("question {id}'s code"), code)?;
+        if code.matches("```").count() < 2 {
+            return Err(format!(
+                "question {id}'s code is not in a fenced block (```rust src/a.rs:120)"
+            ));
+        }
+    }
+    q.chart.as_ref().map_or(Ok(()), |c| {
+        check_chart(c).map_err(|e| format!("question {id}'s chart {e}"))
+    })
+}
+
+fn check_chart(c: &Chart) -> Result<(), String> {
+    if c.source.trim().is_empty() {
+        return Err("names no source; say what measured the numbers".into());
+    }
+    short_text("source", &c.source)?;
+    if c.bars.is_empty() == c.lines.is_empty() {
+        return Err("needs `bars` or `lines`, one of the two".into());
+    }
+    let names = c
+        .bars
+        .iter()
+        .map(|b| &b.label)
+        .chain(c.lines.iter().map(|l| &l.label))
+        .chain([&c.unit, &c.x_unit]);
+    for name in names {
+        if name.chars().count() > MAX_NAME {
+            return Err(format!("has a name over {MAX_NAME} characters: {name:?}"));
+        }
+    }
+    if c.bars.len() == 1 || c.bars.len() > MAX_BARS {
+        return Err(format!("has {} bars; give 2 to {MAX_BARS}", c.bars.len()));
+    }
+    if c.bars.iter().any(|b| b.value < 0.0) {
+        return Err("has a bar below zero; use a line".into());
+    }
+    if c.lines.len() > MAX_LINES {
+        return Err(format!("has {} lines; at most {MAX_LINES}", c.lines.len()));
+    }
+    for l in &c.lines {
+        if l.points.len() < 2 || l.points.len() > MAX_POINTS {
+            return Err(format!(
+                "line {:?} has {} points; give 2 to {MAX_POINTS}",
+                l.label,
+                l.points.len()
+            ));
+        }
+        if l.points
+            .windows(2)
+            .any(|w| matches!(w, [a, b] if a.0 >= b.0))
+        {
+            return Err(format!("line {:?} does not run left to right", l.label));
         }
     }
     Ok(())
@@ -486,16 +635,20 @@ mod tests {
                 Choice {
                     label: "Here".into(),
                     detail: String::new(),
+                    code: None,
                     show: None,
                 },
                 Choice {
                     label: "There".into(),
                     detail: "costs a route".into(),
+                    code: None,
                     show: None,
                 },
             ],
             show: None,
             focus: None,
+            code: None,
+            chart: None,
             recommended: Some(0),
             from: None,
             answer: None,
@@ -531,6 +684,48 @@ mod tests {
         );
         q.show = Some("../now.html".into());
         assert!(check_pages(&dir, std::slice::from_mut(&mut q)).is_err());
+    }
+
+    /// One visual a question, whole on every answer, and a chart that says where
+    /// its numbers are from.
+    #[test]
+    fn a_question_has_one_visual_and_a_chart_names_its_source() {
+        let check = |q: &Question| check_questions(&[], std::slice::from_ref(q));
+        let fenced = Some("```rust\nlet a = 1;\n```".to_string());
+        let mut q = question("q1");
+        q.options[0].code = fenced.clone();
+        assert!(check(&q).is_err(), "one answer without code");
+        q.code = fenced;
+        check(&q).unwrap();
+        q.options[1].code = Some("let a = 1;".into());
+        assert!(check(&q).is_err(), "code without a fence");
+        q.options[1].code = None;
+
+        let chart = |json: serde_json::Value| serde_json::from_value::<Chart>(json).unwrap();
+        let bars = chart(serde_json::json!({
+            "source": "hyperfine, 20 runs", "unit": "ms",
+            "bars": [{"label": "Here", "value": 84}, {"label": "There", "value": 4700}]
+        }));
+        q.chart = Some(bars.clone());
+        assert!(check(&q).unwrap_err().contains("code and chart"));
+        q.code = None;
+        q.options[0].code = None;
+        check(&q).unwrap();
+
+        q.chart = Some(Chart {
+            source: " ".into(),
+            ..bars.clone()
+        });
+        assert!(check(&q).unwrap_err().contains("source"));
+        for bad in [
+            serde_json::json!({"source": "x"}),
+            serde_json::json!({"source": "x", "bars": [{"label": "a", "value": 1}]}),
+            serde_json::json!({"source": "x", "bars": [{"label": "a", "value": 1}, {"label": "b", "value": -1}]}),
+            serde_json::json!({"source": "x", "lines": [{"label": "a", "points": [[1, 1], [1, 2]]}]}),
+        ] {
+            q.chart = Some(chart(bad.clone()));
+            assert!(check(&q).is_err(), "{bad}");
+        }
     }
 
     fn new_body(ids: &[&str]) -> NewBody {

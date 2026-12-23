@@ -4692,6 +4692,64 @@ try {
     await until('the next question to zoom in on its focus', () => page.$eval('#grillpane .gr-page.on', (f, was) =>
       new DOMMatrix(getComputedStyle(f).transform).a > was * 1.5, wide), { timeout: 5000 })
     check((await page.textContent('#grillpane .gr-title')) === 'Which side for v2?', 'and it is the second question that zooms')
+    /* The other visuals: code per answer, a chart whose bars are as long as their
+       numbers, and a diagram that is dressed in the app's colours. */
+    fs.writeFileSync(path.join(shots, 'flow.html'), `<!doctype html><html><head></head><body data-orch-figure><svg viewBox="0 0 640 160">
+      <rect class="box" x="10" y="40" width="160" height="60"/><path class="link" d="M170 70H300" marker-end="url(#orch-arrow)"/></svg></body></html>`)
+    const plain = (id, more) => ({ id, title: `About ${id}?`, recommended: 0, options: [{ label: 'New' }, { label: 'Old' }], ...more })
+    await t.api('POST', `/api/session/${session}/grill-new`, { title: 'visuals', replace: true, questions: [
+      plain('c1', { code: '```js a.js:4\nold()\n```', options: [{ label: 'New', code: '```js a.js:4\nfresh()\n```' }, { label: 'Old' }] }),
+      plain('c2', { chart: { source: 'counted by hand', unit: 'ms', bars: [{ label: 'New', value: 50 }, { label: 'Old', value: 200 }] } }),
+      plain('c3', { chart: { source: 'counted by hand', unit: 'MB', x_unit: 'min', lines: [{ label: 'daemon', points: [[0, 0], [5, 40], [10, 80]] }] } }),
+      plain('c4', { show: '.plan/preview/grill/flow.html' }),
+    ] })
+    const asked = (id) => until(`${id} to be asked`, async () => (await page.textContent('#grillpane .gr-title').catch(() => '')) === `About ${id}?`, { timeout: 5000 })
+    await asked('c1')
+    /* Left and right walk the questions, and the last answer is your own words. */
+    await page.keyboard.press('ArrowRight')
+    await asked('c2')
+    await page.keyboard.press('ArrowLeft')
+    await asked('c1')
+    const answers = async () => Object.fromEntries((await t.api('GET', `/api/session/${session}/queue`)).items
+      .filter((i) => i.source === 'grill' && i.ref.startsWith('c')).map((i) => [i.ref, i.text]))
+    const answered = (want) => until(`the answers to be ${JSON.stringify(want)}`,
+      async () => JSON.stringify(await answers()) === JSON.stringify(want), { timeout: 5000 })
+    await page.keyboard.press('3')
+    await page.keyboard.type('neither, drop it')
+    await page.keyboard.press('Enter')
+    await asked('c2')
+    await answered({ c1: 'neither, drop it' })
+    await page.keyboard.press('ArrowLeft')
+    check(await page.inputValue('#grillpane .gr-own') === 'neither, drop it', 'your own answer is there to change')
+    // Three answers faster than one is saved: each used to be able to lose the next.
+    await page.keyboard.press('1')
+    await page.keyboard.press('1')
+    await page.keyboard.press('2')
+    await answered({ c1: 'New', c2: 'New', c3: 'Old' })
+    check(true, 'three quick answers all arrive, and an option replaces your own words')
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft')
+    await asked('c1')
+    const codeOn = () => page.$$eval('#grillpane .gr-codes > .on .gr-src', (ls) => ls.map((l) => l.textContent).join())
+    const first = await codeOn()
+    await page.keyboard.press('ArrowDown')
+    check(first === 'fresh()' && await codeOn() === 'old()', 'the code is the marked answer, or the question where it has none')
+    await page.keyboard.press('ArrowRight')
+    await asked('c2')
+    const bars = await page.$$eval('#grillpane .gr-barline', (rows) => rows.map((r) => ({
+      on: r.classList.contains('on'), long: r.querySelector('.gr-fill').getBoundingClientRect().width, of: r.querySelector('.gr-track').getBoundingClientRect().width })))
+    check(Math.abs(bars[0].long / bars[1].long - 0.25) < 0.01 && Math.abs(bars[1].long - bars[1].of) < 1, `a bar is as long as its number, got ${JSON.stringify(bars)}`)
+    check(bars[0].on && !bars[1].on, 'and the marked answer is the lit one')
+    await page.keyboard.press('ArrowRight')
+    await asked('c3')
+    const drawn = await page.$eval('#grillpane .gr-line', (l) => l.getAttribute('points').split(' ').map((p) => p.split(',').map(Number)))
+    check(Math.abs((drawn[0][1] + drawn[2][1]) / 2 - drawn[1][1]) < 0.01 && drawn[2][1] < drawn[0][1], 'a line runs through its numbers')
+    await page.keyboard.press('ArrowRight')
+    await asked('c4')
+    await until('the diagram to be sized', () => page.$eval('#grillpane .gr-page.on', (f) => f.style.width === '640px'), { timeout: 5000 })
+    const dressed = await inPage('flow').evaluate(() => getComputedStyle(document.body).backgroundColor)
+    check(dressed === await page.evaluate(() => { const p = document.body.appendChild(document.createElement('i')); p.style.background = 'var(--bg)'; const c = getComputedStyle(p).backgroundColor; p.remove(); return c }),
+      `a diagram has the app's ground, got ${dressed}`)
+    check(await inPage('flow').evaluate(() => !!document.querySelector('svg #orch-arrow')), 'and an arrowhead for its links')
     await page.keyboard.press('Escape')
     check(await page.isHidden('#grillpane'), 'Esc hands the pane back to the agent')
   }

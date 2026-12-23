@@ -308,8 +308,10 @@ A question, in `new`'s `questions` and `patch`'s `questions`:
 new's file:    {"questions": [ ... ]}       (a bare [ ... ] works too)
 patch's file:  {"questions": [ ... ], "replies": [{"id": "q2", "text": "..."}]}
 
-A question about how something looks can show it. Give each option a page, and the
-card draws the page of the answer the human has marked:
+A question can have one visual beside its words: `show`, `code` or `chart`.
+
+`show` is for how something looks. Give each option a page, and the card draws the
+page of the answer the human has marked:
 
   "options": [{"label": "On the tab", "show": ".plan/preview/start/tab.html"},
               {"label": "As it is"}],
@@ -319,12 +321,37 @@ card draws the page of the answer the human has marked:
 Pages are .html files in your worktree, as for `orch preview open`, laid out 1280
 wide. Make them with `orch preview capture`.
 
+`show` is also for a diagram: a flow, a timeline, states. Draw it as SVG on a page
+whose body says so, and it is laid out 640 wide, in the app's colours:
+
+  <body data-orch-figure><svg viewBox="0 0 640 200">
+    <rect class="box" x="0" y="60" width="180" height="60" rx="8"/>
+    <text x="90" y="95" text-anchor="middle">git fails</text>
+    <path class="link" d="M180 90H240" marker-end="url(#orch-arrow)"/>
+
+  Classes: box, mark (the part it is about), bad; link, link mark, link bad; dim.
+
+`code` is for what the code would be with each answer, in a fenced block:
+
+  "options": [{"label": "Retry", "code": "```rust src/git.rs:80\n...\n```"},
+              {"label": "Leave it"}],
+  "code": "```rust src/git.rs:80\n...\n```"   for the options with none of their own
+
+`chart` is for numbers you measured. The app draws it; send the numbers:
+
+  "chart": {"source": "hyperfine, 20 runs", "unit": "ms",
+            "bars": [{"label": "New", "value": 4700}, {"label": "Pre-cut", "value": 84}]}
+  "chart": {"source": "orchd.log, 21 Dec", "unit": "MB", "x_unit": "min",
+            "lines": [{"label": "daemon", "points": [[0, 41], [10, 44], [20, 90]]}]}
+
+  A bar named exactly like an option lights up while that option is marked.
+
 2 to 6 options per question. Every rule is checked before anything is written, so
 a refused file changes nothing; the error says which question and why.
 
 What `orch wait` returns for a grill:
-  grill · q1        an answer; the question is settled on the tab
-    In the daemon
+  grill · q1        an answer; the question is settled on the tab. One of your
+    In the daemon   options, or the human's own words
   grill-note · q2   a note with no answer: a question back to you. Reply in the
     why not both?   next patch's "replies"; the question stays open.
 "##;
