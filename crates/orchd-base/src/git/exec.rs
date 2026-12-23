@@ -76,10 +76,13 @@ fn run_waiting_for_index(cwd: &Path, args: &[&str]) -> Result<std::process::Outp
         }
         // The path, not git's sentence: that is translated, and so is the errno.
         // `stash create` on git 2.50 names neither, only "could not write index", so
-        // the lock file itself is asked as well.
-        let named = String::from_utf8_lossy(&out.stderr).contains("index.lock");
+        // the lock file itself is asked as well. That sentence counts too: a lock let
+        // go between git's refusal and the look is gone by then, and only the words
+        // are left. Translated, they miss that moment and nothing else.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let named = stderr.contains("index.lock");
         let lock = if named { None } else { index_lock(cwd) };
-        if !named && lock.is_none() {
+        if !named && lock.is_none() && !stderr.contains("could not write index") {
             return Ok(out);
         }
         if std::time::Instant::now() >= until {
