@@ -9,6 +9,14 @@ pub const DAEMON_NOTE: &str = "orchd: ";
 /// How many messages one session may send another through `orch tell`.
 pub const TELL_CAP: u32 = 3;
 
+/// How long a Send may lie unread before the agent is told. An `orch wait` takes it
+/// within milliseconds, but it polls: between two polls nobody is waiting, and
+/// telling an agent that is about to read types a turn for nothing.
+const UNREAD_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+const UNREAD: &str = "orchd: what was sent to you on the Refine or Preview tab is waiting. \
+                      Run `orch wait` to read it.";
+
 impl AppState {
     /// What this session's agent hears on its next prompt: only what orchd did to
     /// its branch (a restack, a stack rebase), because its commit ids changed.
@@ -197,6 +205,47 @@ impl AppState {
                 }
                 false
             }
+        }
+    }
+
+    /// [`Self::tell_unread`] after [`UNREAD_GRACE`], without holding the caller up.
+    ///
+    /// Called on Send, and wherever [`Self::deliver_inbox`] is called because a
+    /// session came to rest or started: a restart ends the agent's `orch wait`, and
+    /// nothing else starts it again.
+    pub fn tell_unread_soon(self: &Arc<Self>, id: SessionId) {
+        let app = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(UNREAD_GRACE).await;
+            app.tell_unread(id).await;
+        });
+    }
+
+    /// Tell `id`'s agent that something sent to it is unread, once per Send. One that
+    /// cannot take a turn now is told when it next comes to rest.
+    async fn tell_unread(&self, id: SessionId) {
+        if self.waiting_on_queue(id) {
+            return;
+        }
+        let last = self
+            .inner
+            .read()
+            .await
+            .queues
+            .get(&id)
+            .and_then(crate::queue::Queue::last_sent);
+        let Some(last) = last else { return };
+        let told = || {
+            self.queue_told
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        // Marked before the typing, so two calls at once cannot both type it.
+        if told().insert(id, last) == Some(last) {
+            return;
+        }
+        if self.type_user_turn(id, UNREAD).await.is_err() {
+            told().remove(&id);
         }
     }
 

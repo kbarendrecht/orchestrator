@@ -485,6 +485,7 @@ pub async fn session_start(
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
             app.deliver_inbox(id).await;
+            app.tell_unread_soon(id);
         });
     }
 
@@ -928,6 +929,7 @@ pub async fn notification(
     app.notify().await;
     // An idle prompt is a turn that is over, `Stop` or not.
     app.deliver_inbox(id).await;
+    app.tell_unread_soon(id);
     ok()
 }
 
@@ -1027,6 +1029,7 @@ async fn stop_observed(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
     .await;
     // A message another agent sent while this one was mid-turn.
     app.deliver_inbox(id).await;
+    app.tell_unread_soon(id);
 
     refresh_title(&app, id).await;
     let _ = app.reconcile(&workspace).await;

@@ -295,6 +295,10 @@ pub struct AppState {
     /// and a session read as waiting forever. A drop cannot await, so the counter
     /// it changes must not need to.
     pub queue_waiting: std::sync::Mutex<HashMap<SessionId, u32>>,
+    /// The last sent item each session was told about ([`AppState::tell_unread`]), so
+    /// one Send is told once: an agent that ends its turn without reading would
+    /// otherwise be told again at every `Stop`.
+    pub queue_told: std::sync::Mutex<HashMap<SessionId, uuid::Uuid>>,
     /// Pulsed by the refresh button to make the review poller fetch now rather
     /// than wait out the rest of its period.
     pub review_refresh: Arc<Notify>,
@@ -1130,6 +1134,7 @@ impl AppState {
             answered: Arc::new(Notify::new()),
             queue_sent: Arc::new(Notify::new()),
             queue_waiting: std::sync::Mutex::new(HashMap::new()),
+            queue_told: std::sync::Mutex::new(HashMap::new()),
             review_refresh: Arc::new(Notify::new()),
             pr_refresh: Arc::new(Notify::new()),
         })

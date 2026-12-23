@@ -198,6 +198,15 @@ impl Queue {
         sent
     }
 
+    /// The newest item the agent has been sent and has not taken.
+    pub fn last_sent(&self) -> Option<Uuid> {
+        self.items
+            .iter()
+            .rev()
+            .find(|i| i.state == ItemState::Sent)
+            .map(|i| i.id)
+    }
+
     pub fn counts(&self, waiting: bool) -> Counts {
         let sent = self
             .items

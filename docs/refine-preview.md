@@ -18,7 +18,7 @@ next revision changed. orchd's own transport replaces their servers.
 | Layout | Tabs in the context bar: Agent · Refine · Preview, drawn with the segmented control of Changes \| Files. |
 | Start | Both are bundled skills. A tab is dimmed until its skill runs. Until then it asks what to start with, and Start types `/orchd:refine <topic>` into the session. While the agent waits, the start goes through the queue instead, because `tell_session` refuses to type mid-turn. |
 | Queue | One store per session. An item is `{source, ref, text}`. Refine answers and preview comments are two sources, and one Send delivers everything that is staged. |
-| Wait | The agent calls `orch wait`. Nothing reaches the agent before Send. On Claude Code the call blocks until Send; on Codex it answers "not yet" within 25 seconds and the agent calls again (phase 0). |
+| Wait | The agent calls `orch wait`. Nothing reaches the agent before Send. On Claude Code the call blocks until Send; on Codex it answers "not yet" within 25 seconds and the agent calls again (phase 0). An agent that is not in it two seconds after a Send, for instance after a restart, is typed one line telling it to run `orch wait`; a busy one gets that line when it comes to rest. |
 | Flag | One checkout config field, `refine_preview`, off by default and read from the config file only; the settings panel does not carry it. The work lands on `main` in small steps behind it rather than on a long branch. |
 | Documents | Agent memory only: Markdown in the repo's plan directory, never opened for the user. Finish writes one plan. |
 | Phases | orchd knows nothing of research, plan or implement. Those are a repo's own convention; a repo's planning commands may send their decision tables through `orch refine`. |

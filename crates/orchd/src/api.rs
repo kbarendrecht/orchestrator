@@ -1308,7 +1308,7 @@ pub async fn queue_remove(
 }
 
 /// Send everything staged. An agent already in `orch wait` gets it now; one that
-/// is not gets it from its next call, so a Send is never lost to bad timing.
+/// is not is told to run one ([`AppState::tell_unread_soon`]), and gets it from that.
 pub async fn queue_send(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
@@ -1328,6 +1328,8 @@ pub async fn queue_send(
         refuse!("nothing is staged to send");
     }
     app.queue_sent.notify_waiters();
+    app.tell_unread_soon(id);
+    lifecycle::wake_for_a_message(&app, id).await;
     app.notify().await;
     Ok(Json(json!({ "sent": sent })))
 }

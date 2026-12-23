@@ -229,6 +229,7 @@ pub(crate) async fn note_interrupt(app: &Arc<AppState>, id: Uuid) {
     // An escaped turn sends no `Stop`, so this is the only moment it is known to
     // be over, and a message that waited for it goes in now.
     app.deliver_inbox(id).await;
+    app.tell_unread_soon(id);
 }
 
 async fn pty_loop(
