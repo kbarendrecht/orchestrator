@@ -1342,12 +1342,11 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 
 /* ---------- the Grill tab (grill.js) ---------- */
 /* The session's tabs, beside the branch: the segmented control Changes | Files
-   uses, so the bar learns no new shape. A tab whose skill has not started shows a
-   plus, and its first click starts it. The count is amber only while the agent
+   uses, so the bar learns no new shape. A tab whose skill has not started is
+   dimmed, and asks what to start with. The count is amber only while the agent
    waits on it, which is what amber means everywhere else here. */
 .ctxtab{display:inline-flex;align-items:center;gap:5px}
 .ctxtab.off{color:var(--ghost)}
-.ctxtab.off::before{content:'+';font-family:var(--sans)}
 .ctxn{font-family:var(--sans);font-size:var(--t-meta);color:var(--faint-solid)}
 .ctxn.attn{color:var(--attn)}
 /* Over the terminal, inside `#termwrap`, so xterm keeps its size underneath.
