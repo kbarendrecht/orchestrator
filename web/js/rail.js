@@ -5,6 +5,7 @@ import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf,
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
+import * as Voice from './voice.js';
 import { addCheckoutButton, closeCheckout, renameCheckout, reopenCheckout, reorderCheckouts } from './checkouts.js';
 
 /* The conversation search, per checkout, and the two halves of its answer.
@@ -116,7 +117,7 @@ function renderRail() {
      the palette and the answer coming back both change what it draws. */
   if (unchanged(drawn, [states, CHECKOUTS, activeCheckout().path, [...folded], [...closing], [...groupClosing],
     arcQuery, arcHits, showPrs, picked, selected, swapInFlight, creating(), creatingIn(),
-    sessionOrder, badgesShown()], NOT_DRAWN)) {
+    sessionOrder, badgesShown(), Voice.recording()], NOT_DRAWN)) {
     return;
   }
 
@@ -753,6 +754,8 @@ function groupHead(/** @type {string} */ path, /** @type {RailGroup} */ g, /** @
     const top = mostUrgent(members);
     const sub = el('div', 'sess-sub');
     sub.appendChild(el('span', sessionDot(top)));
+    // A fold must not hide that the microphone is on.
+    if (members.some((m) => isRecorded(m.id))) sub.appendChild(recordMark());
     const word = stateLabel(top);
     const st = sub.appendChild(el('span', `sess-state ${stateClass(top)}`, word));
     st.title = `${railName(top, { id: top.workspace })}: ${stateLabel(top, true)}`;
@@ -919,6 +922,8 @@ function checkoutHead(c) {
   }
   if (!c.live) head.appendChild(el('span', 'co-clash', 'down'));
   else head.appendChild(checkoutCount(c));
+  // A fold must not hide that the microphone is on.
+  if (shut && Voice.recording()?.checkout === c.path) head.appendChild(recordMark());
 
   head.oncontextmenu = (ev) => openMenu(ev, [
     [shut ? 'show' : 'fold away', null, () => setFolded(c.path, !shut)],
@@ -1596,7 +1601,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
   const rowSig = (/** @type {SessionView} */ s, /** @type {any} */ w, /** @type {boolean} */ fromMain) =>
     paintSig([s, w, s.id === selected, startingShown(), fromMain, order, c.path,
       stateLabel(s), stateClass(s), dotClass(s), hasPr(s), overlapMark(state, s.workspace),
-      runningOf(state, s)], NOT_DRAWN);
+      runningOf(state, s), isRecorded(s.id)], NOT_DRAWN);
   for (const s of mainRows) {
     items.push({
       key: `s:${s.id}`,
@@ -1628,7 +1633,8 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
     items.push({
       key: `g:${g.g}`,
       sig: paintSig([g, order, c.path, startingShown(), g.folded && members.some((m) => m.id === selected),
-        top && [top.id, stateLabel(top), stateClass(top), dotClass(top), hasPr(top)]], NOT_DRAWN),
+        top && [top.id, stateLabel(top), stateClass(top), dotClass(top), hasPr(top)],
+        g.folded && members.some((m) => isRecorded(m.id))], NOT_DRAWN),
       build: () => draggable(groupHead(c.path, g, members), { id: null, g: g.g, list: 'tree', member: null, open: !g.folded }),
     });
     const showRows = !g.folded || groupClosing.has(g.g);
@@ -2663,6 +2669,17 @@ function processArc() {
   return mark;
 }
 
+const isRecorded = (/** @type {string} */ id) => Voice.recording()?.session === id;
+
+/** The mark on the session being recorded, the mic the top bar draws. Beside the state word and never in
+ *  its place: an agent can ask you something while you record. */
+function recordMark() {
+  const m = icon('sess-rec', 1.6, 'M8 1.75a2.25 2.25 0 0 1 2.25 2.25v3.5a2.25 2.25 0 0 1-4.5 0V4A2.25 2.25 0 0 1 8 1.75z', 'M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25');
+  m.setAttribute('role', 'img');
+  m.setAttribute('aria-label', 'Recording');
+  return m;
+}
+
 function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @type {{ id: string | null } | undefined} */ w, /** @type {boolean} */ fromMain = false, /** @type {{ conflict: boolean, level: number } | null} */ overlap = null, /** @type {{ name: string, title: string }[]} */ running = []) {
   const btn = el('button', 'sess');
   /* **Current means "what the centre pane is showing", not "what is selected".**
@@ -2735,6 +2752,7 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
      is a line of text in a taller row, and a hover just above or beside it did
      nothing. `.sess-sub` stretches to the row's height for this. */
   sub.dataset.fact = s.id;
+  if (isRecorded(s.id)) sub.appendChild(recordMark());
   const word = sub.appendChild(el('span', 'sess-state ' + stateClass(s), stateLabel(s)));
   // A session that opened several PRs names the worst and counts the rest; the
   // pane header draws them all.
@@ -3570,7 +3588,7 @@ function fillRowCard(state, s, mine) {
   const files = new Set([...mine.overlaps.map((o) => o.path), ...mine.upstream_conflicts]).size;
   const since = sinceLine(s);
   const sig = paintSig(['row', railName(s, mine), stateLabel(s, true), stateClass(s), since, inMain, running,
-    !!s.forked_from, stack, lower, above.length, sides, files]);
+    !!s.forked_from, stack, lower, above.length, sides, files, isRecorded(s.id)]);
   if (sig === ovSig) return true;
   ovSig = sig;
   // The PR is said in full on its own line, so the title does not say it twice.
@@ -3585,6 +3603,7 @@ function fillRowCard(state, s, mine) {
     if (press && l instanceof HTMLButtonElement) { l.type = 'button'; l.onclick = press; }
     return l;
   };
+  if (isRecorded(s.id)) line(recordMark(), 'recording, stop it in the session\'s top bar', '', null);
   if (inMain) line(el('span', 'sess-main', 'M'), 'main checkout', '', null);
   const fork = forkBadge(s);
   if (fork) line(fork, 'a fork of another conversation', '', null);

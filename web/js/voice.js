@@ -17,6 +17,20 @@ let poll = 0;
 /** The pill's clock, while recording. */
 let clock = 0;
 
+/** The rail marks the row that records. It hears of a change here rather than being
+ *  imported: a recording is the host's, so no snapshot moves when one starts. */
+let onChange = () => {};
+let announced = '';
+export function changed(/** @type {() => void} */ fn) { onChange = fn; }
+
+/** Which session is being recorded, for the whole app, or `null`. */
+export function recording() {
+  const rec = state?.recording;
+  return rec?.state === 'recording'
+    ? { checkout: /** @type {string} */ (rec.checkout), session: /** @type {string} */ (rec.session) }
+    : null;
+}
+
 /** Ask the host again and redraw. */
 export async function refresh() {
   clearTimeout(poll);
@@ -58,10 +72,10 @@ export function render() {
   const rec = state?.recording;
   box.hidden = !usable() || !s;
   const mine = !!s && !!rec && rec.session === s.id && rec.checkout === activeCheckout().path;
-  const recording = rec?.state === 'recording';
-  $('ctxrec').hidden = !(recording && mine);
+  const isRecording = rec?.state === 'recording';
+  $('ctxrec').hidden = !(isRecording && mine);
   const mic = /** @type {HTMLButtonElement} */ ($('ctxmic'));
-  mic.hidden = recording && mine;
+  mic.hidden = isRecording && mine;
   /* One recording for the app: another session's mic says whose it is rather
      than starting a second one. */
   const elsewhere = !!rec && (rec.state === 'recording' || rec.state === 'transcribing') && !mine;
@@ -70,7 +84,7 @@ export function render() {
     ? 'Another session is recording or transcribing'
     : 'Record, then put the transcript in this session\'s prompt, unsent';
   clearInterval(clock);
-  if (recording && mine) {
+  if (isRecording && mine) {
     const tick = () => { $('ctxrectime').textContent = elapsed(Date.now() - rec.started_ms); };
     tick();
     clock = window.setInterval(tick, 1000);
@@ -78,6 +92,11 @@ export function render() {
   const busy = $('voicebusy');
   busy.hidden = !(rec?.state === 'transcribing' && mine);
   if (!busy.hidden) $('voicebusywhat').textContent = `Transcribing ${length(rec.seconds)}`;
+  const now = JSON.stringify(recording());
+  if (now !== announced) {
+    announced = now;
+    onChange();
+  }
 }
 
 async function start() {

@@ -3189,6 +3189,7 @@ import * as Settings from './js/settings.js';
 import * as Open from './js/open.js';
 
 Settings.setup();
+Voice.changed(() => Rail.render());
 Voice.setup();
 // Badges on or off redraws everything that wears one.
 onBadgesChange(() => render());

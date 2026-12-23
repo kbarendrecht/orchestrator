@@ -815,6 +815,10 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .sess-sub>*{flex:0 0 auto}
 .sess-sub>.sess-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .sess-state{color:var(--faint-solid)}
+/* The session being recorded. The one red mark on a row that is not a failure: red
+   is what the top bar's own record pill wears, and it says your microphone is on. */
+.sess-rec{display:inline-flex;align-items:center;flex:none;font-size:11px;color:var(--bad)}
+.sess-rec svg{display:block}
 /* A running process: a slow grey arc on a faint track, its name in the tooltip. Grey because
    it is not a state, and slow (one turn in 12s, `ARC_TURN_MS` in rail.js) so a rail
    of them reads as texture, not as something asking for you. A transform, so it

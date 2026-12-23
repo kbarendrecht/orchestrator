@@ -4757,6 +4757,31 @@ try {
     check(await page.isHidden('#refinepane'), 'Esc hands the pane back to the agent')
   }
 
+  /* **The row of the session being recorded wears the mic**, beside its state and not
+     in its place, and loses it at Stop. The host is played here, since a browser
+     tab cannot record; no snapshot moves, so this is also the rail hearing of it. */
+  {
+    await page.click('#ctxtabs button:nth-child(1)')
+    const marks = () => page.$$eval('#rail .sess-rec', (ms) => ms.map((m) => m.closest('.sess')?.getAttribute('data-id')))
+    const word = () => page.textContent(`#rail .sess[data-id="${session}"] .sess-state`)
+    const before = await word()
+    check((await marks()).length === 0, 'no row wears the mic while nothing records')
+    let recording = /** @type {any} */ ({ state: 'recording', checkout: await page.evaluate(async () => (await import('/js/core.js')).activeCheckout().path), session, started_ms: Date.now() })
+    await page.route('**/api/host/voice', (r) => r.fulfill({ json: { supported: true, on: true, window: true, model: { state: 'ready' }, recording } }))
+    const refresh = () => page.evaluate(async () => (await import('/js/voice.js')).refresh())
+    await refresh()
+    check((await marks()).join() === session, `only the recorded row wears the mic, got ${JSON.stringify(await marks())}`)
+    check(await word() === before, 'and its state word stays')
+    if (process.env.REC_SHOT) await page.screenshot({ path: process.env.REC_SHOT })
+    recording = { state: 'transcribing', checkout: recording.checkout, session, seconds: 5 }
+    await refresh()
+    check((await marks()).length === 0, 'the mic goes at Stop, while the transcript is still being made')
+    recording = { state: 'idle' }
+    await refresh()
+    await page.unroute('**/api/host/voice')
+    await refresh()
+  }
+
   /* **Restart from a row's menu selects that row.** You restart a session to
      watch it come back, and a menu opened on another row left the old one on
      screen. Last, because the restart respawns that session's agent. */
