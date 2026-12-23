@@ -13,7 +13,7 @@ import { repoRoot, until } from '../harness.mjs'
 const ORCH = path.join(repoRoot, 'target/debug/orch')
 
 export const name = 'an agent that is not waiting is told about a Send, once, also after a restart'
-export const options = { refinePreview: true, autoResume: true }
+export const options = { autoResume: true }
 
 export async function run(t) {
   const { session } = await t.api('POST', '/api/worktree', { name: 'unread' })

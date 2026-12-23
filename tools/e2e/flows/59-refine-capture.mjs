@@ -16,7 +16,6 @@ import { repoRoot } from '../harness.mjs'
 const ORCH = path.join(repoRoot, 'target/debug/orch')
 
 export const name = 'a captured page matches the live one, and a lost stylesheet fails the check'
-export const options = { refinePreview: true }
 
 /** A page whose content only exists once its script has run, styled from a
  *  stylesheet whose background is far from Chrome's default white — so a capture

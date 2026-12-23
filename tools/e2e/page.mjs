@@ -102,9 +102,6 @@ const t = await sandbox({
   turns: 1,
   reviewsCommand: ['/nonexistent-orchd-probe'],
   log: 'warn,orchd_serve::ws=info',
-  // On, so the Refine tab is checked below and every other check runs with the
-  // context bar carrying its tabs, which is the bar a user with the flag sees.
-  refinePreview: true,
 })
 let browser
 try {
@@ -735,19 +732,6 @@ try {
   check(!badgeBefore && badgeShown && badgeHidden,
     `always show badges draws the rail's project header with one project, got ${JSON.stringify({ badgeBefore, badgeShown, badgeHidden })}`)
 
-  /* **A feature is the app's, saved at once**, and each daemon reads it when it
-     next starts: the box writes `host.json`, and a second click turns it off. */
-  await page.click('.settings-tab[data-tab="other"]')
-  await page.waitForSelector('#setrefine:not([disabled])', { timeout: 5000 }).catch(() => {})
-  const feature = async () => (await t.api('GET', '/api/host/features'))?.refine_preview
-  await page.click('#setrefine')
-  await page.waitForSelector('#setrefine:not([disabled])', { timeout: 5000 }).catch(() => {})
-  const turnedOn = await feature()
-  await page.click('#setrefine')
-  await page.waitForSelector('#setrefine:not([disabled])', { timeout: 5000 }).catch(() => {})
-  check(turnedOn === true && await feature() === false,
-    `the Refine box saves the app's feature both ways, got ${JSON.stringify({ turnedOn })}`)
-
   /* **A project's colour, on its own page.** The project's heading opens it: eight
      swatches, a picker and auto. A pick goes to the host and comes back as the new
      project list, which redraws the row with that swatch pressed. Put back to auto
@@ -1278,7 +1262,7 @@ try {
          ended PR, the one source this forge-less sandbox can carry. */
       asleepWithPr: core.stateLabel(/** @type {any} */ ({
         id: 'asleep-with-pr', workspace: 'nowhere', asleep: true, killed: false, pass: null,
-        state: { state: 'exited' }, prs: [{ number: 7, outcome: 'merged' }], prs_unlinked: [],
+        state: { state: 'exited' }, prs: [{ number: 7, outcome: 'merged' }], prs_unlinked: [], queue: { waiting: false },
       })),
     }
   })

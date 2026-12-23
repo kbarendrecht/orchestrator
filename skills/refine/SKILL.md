@@ -116,9 +116,3 @@ Stop when nothing open blocks the work. Write the outcome where the repo keeps i
 plans — one Markdown file, for you and for the next session to read, with every
 decision and the reason it was made — then `orch refine finish --plan <that path>`.
 Tell the human in a line what was decided and what happens next.
-
-## If the tab is off
-
-`orch refine` refuses unless the checkout has `refine_preview` turned on. Then refine
-in the terminal instead: one question at a time, each with your recommendation, and
-wait for the answer before the next.

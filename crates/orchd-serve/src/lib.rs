@@ -71,24 +71,6 @@ pub struct StartOptions {
     /// The host stays out of the store: it says what the person chose, and the
     /// daemon is the only thing that knows what a session is.
     pub no_resume: bool,
-    /// The features the host turned on for the whole app, by name (`--feature`).
-    /// Each one turns on what the checkout's own config could; neither turns the
-    /// other off.
-    pub features: Vec<String>,
-}
-
-/// Every name after a `--feature` on a command line, in order.
-pub fn features(args: impl Iterator<Item = String>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut args = args;
-    while let Some(a) = args.next() {
-        if a == "--feature" {
-            if let Some(name) = args.next() {
-                out.push(name);
-            }
-        }
-    }
-    out
 }
 
 impl Default for StartOptions {
@@ -99,7 +81,6 @@ impl Default for StartOptions {
             chrome: window::Chrome::None,
             host_origin: None,
             no_resume: false,
-            features: Vec::new(),
         }
     }
 }
@@ -304,7 +285,6 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     let mut cfg = Config::load_or_init(opts.main_checkout)?;
     // From the argv of whoever spawned us, never from the file this just read.
     cfg.host_origin = opts.host_origin.clone();
-    cfg.refine_preview |= opts.features.iter().any(|f| f == "refine_preview");
     let cfg_host_origin = cfg.host_origin.clone();
     check_config(&cfg)?;
     // Read before `cfg` is moved into the state, and used by the phase line at the
@@ -395,7 +375,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     // Non-fatal on purpose: a session without the `orch` skill still works, and
     // Claude Code ignores a `--plugin-dir` that is not there — so the flag every
     // spawn pushes costs nothing when this failed.
-    match skills::write_plugin(cfg.refine_preview) {
+    match skills::write_plugin() {
         Ok(at) => tracing::info!("session skills at {}", at.display()),
         Err(e) => tracing::warn!("could not write the session skills: {e:#}"),
     }
@@ -847,8 +827,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/ask/:ask/wait", get(api::ask_wait))
         .route("/api/session/:id/answer", post(api::answer))
         // Refine's queue (`crate::queue`). The page's four on the app
-        // token; `inbox` is `orch wait`, on the session's ask token. All refuse
-        // while `refine_preview` is off.
+        // token; `inbox` is `orch wait`, on the session's ask token.
         .route("/api/session/:id/queue", get(api::queue_get))
         .route("/api/session/:id/queue/item", post(api::queue_add))
         .route(
@@ -2216,25 +2195,6 @@ fn start_restart_watcher(app: Arc<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Each `--feature` names one, wherever it sits among the other flags, and a
-    /// trailing one with no name is dropped rather than eating nothing.
-    #[test]
-    fn every_feature_on_the_command_line_is_read() {
-        let argv = |s: &str| {
-            s.split(' ')
-                .map(String::from)
-                .collect::<Vec<_>>()
-                .into_iter()
-        };
-        assert_eq!(
-            features(argv(
-                "orchd --main /x --feature refine_preview --announce --feature other"
-            )),
-            ["refine_preview", "other"]
-        );
-        assert!(features(argv("orchd --main /x --feature")).is_empty());
-    }
 
     /// The order the boot sweep walks, which is now the perceived start time.
     ///

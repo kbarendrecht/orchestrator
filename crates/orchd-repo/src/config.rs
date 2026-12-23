@@ -141,20 +141,6 @@ pub struct Config {
     /// not a thing to flick mid-session.
     #[serde(default)]
     pub allow_several_in_main: bool,
-    /// Turn on Refine, the skill whose questions you answer on a tab, through a
-    /// session's queue and one Send (`docs/refine.md`).
-    ///
-    /// Off, because the feature is being built in steps on `main` rather than on a
-    /// long branch, and a half-built tab is worse than none. Off means the queue
-    /// routes refuse and name this field, and the snapshot says so, so the page
-    /// draws nothing for it.
-    ///
-    /// Not in `Settings`, so a save from the settings page merges around it and
-    /// never turns it off. The app-wide switch is the host's (`host.json`), handed
-    /// to the daemon as `--feature refine_preview`, and either one turns it on.
-    /// `grill_preview` is what the key was called before.
-    #[serde(default, alias = "grill_preview")]
-    pub refine_preview: bool,
     /// Where the project's dev server runs, `http://localhost:5173`: the page
     /// `orch refine capture` saves when it is given no address.
     ///

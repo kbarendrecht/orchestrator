@@ -228,9 +228,6 @@ export async function sandbox({
      poll, nothing to shell out to — and `page.mjs` points it at a path that is not
      there, because a *failed* preflight is the thing it needs to see drawn. */
   reviewsCommand = ['true'],
-  /* Refine is off by default (`refine_preview`), so the flow that drives
-     it turns it on and every other flow keeps the default a user has. */
-  refinePreview = false,
 } = {}) {
   /* **Resolved, not just made.** `$TMPDIR` on macOS is under `/var`, which is a
      symlink into `/private`, so a sandbox path handed to the daemon comes back
@@ -325,7 +322,6 @@ export async function sandbox({
     // that never starts. Nothing here tests env_source, and a suite that depends on
     // the developer's own mise state is not isolated.
     env_source: 'none',
-    ...(refinePreview ? { refine_preview: true } : {}),
   }, null, 2))
 
   const env = {

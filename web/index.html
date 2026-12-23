@@ -123,9 +123,8 @@
       <!-- Notes kept for Send: the diff's header holds their button, and it is gone
            once the diff closes. -->
       <button class="ctx-notes" id="ctxnotes" type="button" hidden></button>
-      <!-- The session's tabs, drawn by refine.js: Agent and PRs always, Refine
-           while the checkout has refine_preview on. The segmented control
-           Changes | Files uses. -->
+      <!-- The session's tabs, drawn by refine.js: Agent, Refine and PRs. The
+           segmented control Changes | Files uses. -->
       <!-- The record button (voice.js): a mic, and while it records a red pill
            with the time and Stop. Here, beside the session's name, so it is plain
            which session gets the transcript. Hidden unless voice is on, its model
@@ -1135,15 +1134,6 @@
       </label>
       <p class="settings-help">Once a day: a random install id, the version and the
         platform. Nothing else.</p>
-    </section>
-    <section class="settings-sec" data-tab="other">
-      <div class="settings-group">Features</div>
-      <label class="settings-field">
-        <span class="settings-k">Refine</span>
-        <input class="settings-check settings-switch" id="setrefine" type="checkbox">
-      </label>
-      <p class="settings-help">Built, not on by default: the Refine tab, in
-        every project. Changing it restarts the app.</p>
     </section>
     <!-- The record button. The install's, kept in host.json, applied the moment it
          is ticked: on starts the model download, off stops one and deletes nothing. -->

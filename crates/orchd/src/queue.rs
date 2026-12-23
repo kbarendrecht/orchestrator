@@ -12,9 +12,6 @@
 //! What you staged is work you typed, so it lives in its own file under the
 //! config dir, written on every change, and keyed by the session id a resume keeps.
 //! The in-memory copy is `Inner::queues`, changed only through `Inner::with_queue`.
-//!
-//! Gated by `refine_preview` in the config; with it off the routes refuse and
-//! nothing here is ever created.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};

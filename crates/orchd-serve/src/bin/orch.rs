@@ -70,11 +70,11 @@ orch — talk to the orchestrator you are running inside
   orch refine capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
       Ask the human questions in rounds, on the app's Refine tab. Answers come
       back through `orch wait`. `capture` saves a real screen of the project to show on a
-      question; it needs Chrome. Refused unless the checkout turned it on.
+      question; it needs Chrome.
 
   orch wait
       Block until the human sends what they staged for you, and print it.
-      Refine's channel; refused unless the checkout turned it on.
+      Refine's channel.
 
   orch tell <id> --text <text>
       Message a session that changes files you changed. It reads it as its
@@ -279,7 +279,7 @@ orch refine capture [<url>] [--out <dir>] [--width <px>] [--height <px>]
 
 Put questions on the app's Refine tab, where the human answers them in a batch, then
 read the answers with `orch wait`. The method is in the `refine` skill; this is the
-mechanics. Refused unless the checkout has `refine_preview` turned on.
+mechanics.
 
   new      Start a refinement: round 1. Refused while another refinement here has open
            questions, unless --replace.
@@ -386,8 +386,6 @@ When it prints `not yet`, nothing has been sent: run `orch wait` again, with
 nothing in between. On Claude Code it does not print that; it keeps waiting in one
 call, and the call moves to the background after two minutes and wakes you when
 it returns.
-
-Refused unless the checkout has `refine_preview` turned on in its config.json.
 ";
 
 const HELP_TELL: &str = "\

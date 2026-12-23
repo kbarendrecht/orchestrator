@@ -642,13 +642,12 @@ has_transcript: boolean,
 interaction: Interaction | null, 
 /**
  * What is staged and sent for this session's agent, and whether it is waiting
- * in `orch wait`. `None` while `refine_preview` is off, so the page draws
- * nothing for a feature this checkout has not turned on.
+ * in `orch wait`.
  */
-queue: QueueCounts | null, 
+queue: QueueCounts, 
 /**
  * The session's refinement, in summary: its title, round and how many questions are
- * open. `None` without one, and always while `refine_preview` is off.
+ * open. `None` without one.
  */
 refine: RefineSummary | null, 
 /**
@@ -747,13 +746,8 @@ export type Snapshot = {
  */
 tracker_server: string | null, 
 /**
- * Whether this checkout has Refine turned on (`refine_preview` in the
- * config). The page draws their tabs only when it is set.
- */
-refine_preview: boolean, 
-/**
  * The checkout's dev server address (`capture_url`), for `orch refine
- * capture` to default to. `None` when unset or while `refine_preview` is off.
+ * capture` to default to. `None` when unset.
  */
 capture_url: string | null, 
 /**

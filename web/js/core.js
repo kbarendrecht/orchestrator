@@ -1437,7 +1437,7 @@ export function wordsPr(/** @type {import('../snapshot').SessionView} */ s) {
  *  the background, so without this the rail read "idle" for an agent that
  *  is blocked on you — and "working" before the wait moved to the background. */
 export function refineWaiting(/** @type {import('../snapshot').SessionView} */ s) {
-  return !!(s.queue?.waiting && s.refine && !s.refine.finished && s.refine.open > 0);
+  return !!(s.queue.waiting && s.refine && !s.refine.finished && s.refine.open > 0);
 }
 
 /** What a session is doing, in the rail's words.

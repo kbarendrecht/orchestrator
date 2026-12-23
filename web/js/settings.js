@@ -344,7 +344,6 @@ function openSettings() {
   // The panel edits the daemon's config, not the snapshot, so read it fresh.
   void loadConfigInto();
   void loadUsagePing();
-  void loadFeatures();
   void loadVoice();
 }
 
@@ -394,56 +393,6 @@ function saveUsagePing() {
     }
   })();
   return pingSaving;
-}
-
-/** The features' last write and whether a read is in flight: the usage ping's
- *  two guards, for the same two races. */
-let featuresSaving = Promise.resolve();
-let featuresLoading = false;
-
-/** Read the app's features into their checkboxes, disabled until the host
- *  answers, as the usage ping's box is. */
-async function loadFeatures() {
-  const box = ctl('setrefine');
-  box.disabled = true;
-  featuresLoading = true;
-  try {
-    await featuresSaving;
-    box.checked = !!(await getHost('/api/host/features')).refine_preview;
-    box.disabled = false;
-  } catch (e) {
-    $('setnote').textContent = `could not read the features: ${reason(e)}`;
-  } finally {
-    featuresLoading = false;
-  }
-}
-
-/** Write the features to `host.json` and restart the app: each daemon reads
- *  them only as its `--feature` at start, so a save alone changes nothing. */
-function saveFeatures() {
-  const box = ctl('setrefine');
-  const on = !!box.checked;
-  box.disabled = true;
-  featuresSaving = (async () => {
-    try {
-      await callHost('/api/host/features', { refine_preview: on });
-    } catch (e) {
-      box.checked = !on;
-      $('setnote').textContent = `could not save the features: ${reason(e)}`;
-      return;
-    } finally {
-      if (!featuresLoading) box.disabled = false;
-    }
-    // The same restart the config save does, and the same answer in a browser
-    // tab, which has no window to restart.
-    $('setnote').textContent = 'saved, restarting\u2026';
-    try {
-      await callHost('/api/window/restart');
-    } catch (e) {
-      $('setnote').textContent = `saved, restart orchd to apply (${reason(e)})`;
-    }
-  })();
-  return featuresSaving;
 }
 
 /** The voice switch's last write, the usage ping's guard for the same race. */
@@ -1185,7 +1134,6 @@ function setupSettings() {
   $('wsup').onclick = () => saveWheel(setWheel(stepped(wheelSpeed + WHEEL.step)));
   $('wsreset').onclick = () => saveWheel(setWheel(WHEEL.def));
   ctl('setping').onchange = () => void saveUsagePing();
-  ctl('setrefine').onchange = () => void saveFeatures();
   ctl('setvoice').onchange = () => void saveVoice();
   $('setvoiceremove').onclick = () => void removeVoiceModel();
   ctl('thcompact').checked = railCompact();

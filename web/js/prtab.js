@@ -4,9 +4,6 @@
 // **A pane over the terminal, inside `#termwrap`**, for the reason the Refine pane
 // is one: hiding the terminal would give xterm no size, and a refit at zero
 // columns resizes the agent's pty.
-//
-// **Not behind `refine_preview`.** The header's PR chips were the only place a
-// session's PRs showed, and this replaced them, so the tab is there for everyone.
 
 import { $, activeCheckout, checkoutOf, copyText, currentSession, el, getOn, icon, openMenu, prSeverity, prState, prsOf, safeHref, snapshotFor, toast } from './core.js';
 import * as Rail from './rail.js';

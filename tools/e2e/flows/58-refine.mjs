@@ -16,10 +16,9 @@ import { repoRoot, until } from '../harness.mjs'
 const ORCH = path.join(repoRoot, 'target/debug/orch')
 
 export const name = 'a refine round trips through orch and the queue, and its tab starts one'
-export const options = { refinePreview: true }
 
 export async function run(t) {
-  // Only with the flag on: the skill that teaches `orch refine` is written then.
+  // The skill that teaches `orch refine`, on disk before any agent could ask for it.
   assert.ok(fs.existsSync(path.join(t.cfg, 'plugin/skills/refine/SKILL.md')), 'the refine skill was not written')
 
   const { session } = await t.api('POST', '/api/worktree', { name: 'refine' })
@@ -47,7 +46,6 @@ export async function run(t) {
   const started = orch(['refine', 'new', '--title', 'placement', '--file', file('r1.json', { questions: [question('q1'), question('q2')] })])
   assert.match(started, /round 1, 2 open/)
   const mine = async () => (await t.state()).sessions.find((s) => s.id === session)
-  assert.equal((await t.state()).refine_preview, true)
   assert.equal((await mine()).refine.open, 2, 'the snapshot carries the summary')
 
   // The agent waits; the rail can see it.

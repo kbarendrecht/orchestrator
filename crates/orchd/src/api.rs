@@ -1203,17 +1203,6 @@ fn inbox_wait(agent: crate::agent::Agent) -> (u64, bool) {
     }
 }
 
-/// The refusal every queue route gives while the checkout has not turned it on.
-fn queue_on(app: &AppState) -> Result<(), ApiError> {
-    if !app.cfg.refine_preview {
-        refuse!(
-            "refine is off in this checkout: set \"refine_preview\": true in its \
-             config.json and restart the app"
-        );
-    }
-    Ok(())
-}
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1226,7 +1215,6 @@ pub async fn queue_get(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<serde_json::Value> {
-    queue_on(&app)?;
     let inner = app.inner.read().await;
     if !inner.sessions.contains_key(&id) {
         return Err(crate::state::no_such_session(id).into());
@@ -1257,7 +1245,6 @@ pub async fn queue_add(
     Path(id): Path<Uuid>,
     Json(body): Json<QueueItemBody>,
 ) -> ApiResult<serde_json::Value> {
-    queue_on(&app)?;
     let added = {
         let mut inner = app.inner.write().await;
         if !inner.sessions.contains_key(&id) {
@@ -1288,7 +1275,6 @@ pub async fn queue_remove(
     State(app): State<Arc<AppState>>,
     Path((id, item)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<serde_json::Value> {
-    queue_on(&app)?;
     let removed = {
         let mut inner = app.inner.write().await;
         if !inner.sessions.contains_key(&id) {
@@ -1311,7 +1297,6 @@ pub async fn queue_send(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<serde_json::Value> {
-    queue_on(&app)?;
     let sent = {
         let mut inner = app.inner.write().await;
         if !inner.sessions.contains_key(&id) {
@@ -1401,7 +1386,6 @@ pub async fn queue_inbox(
     headers: axum::http::HeaderMap,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
-    queue_on(&app)?;
     let agent = {
         let inner = app.inner.read().await;
         inner
@@ -1462,7 +1446,6 @@ pub async fn refine_get(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<serde_json::Value> {
-    queue_on(&app)?;
     let inner = app.inner.read().await;
     if !inner.sessions.contains_key(&id) {
         return Err(crate::state::no_such_session(id).into());
@@ -1507,7 +1490,6 @@ pub async fn refine_new(
     Json(mut body): Json<crate::refine::NewBody>,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
-    queue_on(&app)?;
     body.questions = checked_pages(&app, id, body.questions).await?;
     let started = {
         let mut inner = app.inner.write().await;
@@ -1545,7 +1527,6 @@ pub async fn refine_patch(
     Json(mut body): Json<crate::refine::PatchBody>,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
-    queue_on(&app)?;
     body.questions = checked_pages(&app, id, body.questions).await?;
     let patched = {
         let mut inner = app.inner.write().await;
@@ -1582,7 +1563,6 @@ pub async fn refine_finish(
     Json(body): Json<RefineFinishBody>,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
-    queue_on(&app)?;
     let finished = {
         let mut inner = app.inner.write().await;
         if !inner.sessions.contains_key(&id) {
@@ -1620,7 +1600,6 @@ pub async fn refine_start(
     Path(id): Path<Uuid>,
     Json(body): Json<RefineStartBody>,
 ) -> ApiResult<serde_json::Value> {
-    queue_on(&app)?;
     let topic = body.topic.trim();
     if topic.len() > 400 {
         refuse!("a topic is a line, not a page: keep it under 400 characters");
@@ -4895,46 +4874,12 @@ mod tests {
         format!("{:#}", e.0)
     }
 
-    /// Off by default, and off means every route refuses and says how to turn it
-    /// on, rather than a silent empty queue the page would then draw.
-    #[tokio::test]
-    async fn the_queue_is_refused_while_the_flag_is_off() {
-        let (app, dir) = crate::testutil::app("queue-off");
-        let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
-        let e = queue_add(
-            State(app.clone()),
-            Path(id),
-            item("refine", "q1", "yes", false),
-        )
-        .await
-        .map(|_| ())
-        .map_err(err)
-        .expect_err("staged with the flag off");
-        assert!(
-            e.contains("refine_preview"),
-            "the refusal does not name the flag: {e}"
-        );
-        assert!(queue_get(State(app.clone()), Path(id)).await.is_err());
-        assert!(queue_send(State(app.clone()), Path(id)).await.is_err());
-        assert!(queue_inbox(State(app.clone()), Path(id), agent)
-            .await
-            .is_err());
-        assert!(app
-            .snapshot()
-            .await
-            .sessions
-            .iter()
-            .all(|s| s.queue.is_none()));
-        assert!(!app.snapshot().await.refine_preview);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// The whole loop: staged items wait for Send, a poll that started first is
     /// woken by it, the agent gets every item oldest first, and the queue and its
     /// file are empty after.
     #[tokio::test]
     async fn a_send_releases_the_wait_the_agent_is_sitting_in() {
-        let (app, dir) = crate::testutil::app_with("queue-send", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("queue-send");
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
 
         let mut wrong = axum::http::HeaderMap::new();
@@ -4975,13 +4920,7 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(!waiter.is_finished(), "the wait returned before Send");
         let seen = app.snapshot().await;
-        let counts = seen
-            .sessions
-            .iter()
-            .find(|s| s.id == id)
-            .unwrap()
-            .queue
-            .unwrap();
+        let counts = seen.sessions.iter().find(|s| s.id == id).unwrap().queue;
         assert_eq!((counts.staged, counts.sent, counts.waiting), (2, 0, true));
 
         let sent = queue_send(State(app.clone()), Path(id))
@@ -5011,7 +4950,7 @@ mod tests {
     /// A Send while the agent is busy is not lost: the next wait returns it at once.
     #[tokio::test]
     async fn a_send_before_the_wait_is_returned_by_the_next_one() {
-        let (app, dir) = crate::testutil::app_with("queue-early", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("queue-early");
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Codex).await;
         let _ = queue_add(
             State(app.clone()),
@@ -5041,7 +4980,7 @@ mod tests {
     /// goes through the queue at once — and must not take staged answers with it.
     #[tokio::test]
     async fn an_item_sent_now_needs_no_send_and_leaves_the_staged_ones() {
-        let (app, dir) = crate::testutil::app_with("queue-now", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("queue-now");
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let _ = queue_add(
             State(app.clone()),
@@ -5086,7 +5025,7 @@ mod tests {
     /// Send with nothing staged is a mistake to say, and a sent item is the agent's.
     #[tokio::test]
     async fn a_sent_item_stays_sent_and_an_empty_send_is_refused() {
-        let (app, dir) = crate::testutil::app_with("queue-rules", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("queue-rules");
         let (id, _) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         assert!(queue_send(State(app.clone()), Path(id)).await.is_err());
         let added = queue_add(
@@ -5118,7 +5057,7 @@ mod tests {
     /// which is how a closed connection ends a handler — no line after it runs.
     #[tokio::test]
     async fn a_dropped_wait_stops_counting_as_waiting() {
-        let (app, dir) = crate::testutil::app_with("queue-drop", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("queue-drop");
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let waiter = tokio::spawn({
             let (app, agent) = (app.clone(), agent.clone());
@@ -5179,7 +5118,7 @@ mod tests {
     /// the queue on disk and puts it back under the same session.
     #[tokio::test]
     async fn a_staged_item_survives_a_restart() {
-        let (app, dir) = crate::testutil::app_with("queue-restart", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("queue-restart");
         let (id, _) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let _ = queue_add(
             State(app.clone()),
@@ -5191,7 +5130,7 @@ mod tests {
         .unwrap();
         let record = crate::store::SessionRecord::of(&app.inner.read().await.sessions[&id]);
 
-        let again = crate::testutil::app_at(&dir, r#""refine_preview":true"#);
+        let again = crate::testutil::app_at(&dir, "");
         again.restore_sessions(vec![record]).await;
         let back = queue_get(State(again.clone()), Path(id))
             .await
@@ -5217,7 +5156,7 @@ mod tests {
     /// follow.
     #[tokio::test]
     async fn a_refine_round_trips_and_settles_what_was_answered() {
-        let (app, dir) = crate::testutil::app_with("refine-loop", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("refine-loop");
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
 
         let started = refine_new(
@@ -5332,12 +5271,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The agent's refine routes take only this session's own token, and refuse
-    /// with the flag off; a refused round leaves the board as it was.
+    /// The agent's refine routes take only this session's own token, and a refused round leaves the board as it was.
     #[tokio::test]
     async fn the_refine_routes_refuse_what_they_should() {
-        let (off, dir_off) = crate::testutil::app("refine-off");
-        let (id, agent) = queue_session(&off, &dir_off, crate::agent::Agent::Claude).await;
         let body = || {
             Json(crate::refine::NewBody {
                 title: "t".into(),
@@ -5345,14 +5281,7 @@ mod tests {
                 replace: false,
             })
         };
-        let e = refine_new(State(off.clone()), Path(id), agent, body())
-            .await
-            .map_err(err)
-            .unwrap_err();
-        assert!(e.contains("refine_preview"), "{e}");
-        let _ = std::fs::remove_dir_all(&dir_off);
-
-        let (app, dir) = crate::testutil::app_with("refine-refuse", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("refine-refuse");
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Claude).await;
         let mut wrong = axum::http::HeaderMap::new();
         wrong.insert("x-orch-ask", "not-the-token".parse().unwrap());
@@ -5400,7 +5329,7 @@ mod tests {
     /// start then shows in the snapshot, refuses a second, and clears on round 1.
     #[tokio::test]
     async fn a_start_while_the_agent_waits_travels_through_the_queue_and_shows_until_round_one() {
-        let (app, dir) = crate::testutil::app_with("refine-start", r#""refine_preview":true"#);
+        let (app, dir) = crate::testutil::app("refine-start");
         let (id, agent) = queue_session(&app, &dir, crate::agent::Agent::Codex).await;
         let start = || {
             Json(RefineStartBody {

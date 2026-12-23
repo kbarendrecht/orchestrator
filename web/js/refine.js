@@ -26,12 +26,11 @@
 // the agent something back and leave it open. Send is the app's `MOD Enter` form
 // binding, through `data-form` and `data-submit`, so it is no new chord.
 //
-// Behind `refine_preview` (`docs/refine.md`): with it off the snapshot says
-// so and none of this draws.
+// The design is in `docs/refine.md`.
 
 import * as PrTab from './prtab.js';
 import { chartEl } from './chart.js';
-import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, snap, toast } from './core.js';
+import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, toast } from './core.js';
 import { detailEl, langFor, lineTokens, paintRanges } from './source.js';
 import { parse } from './markdown.js';
 import { paintMarkdown } from './viewer.js';
@@ -86,9 +85,6 @@ export const isOpen = () => state.open !== null && state.open === currentSession
 /** A refinement started from the page whose round 1 is not there yet. Its topic is empty
  *  when you typed none, so this asks for null and not for a truthy string. */
 const isStarting = (/** @type {SessionView} */ s) => s.refine?.starting != null;
-
-/** Whether this checkout has the feature turned on at all. */
-const enabled = () => snap.refine_preview === true;
 
 /** What you said to a question, staged or sent: an answer, or a question back. */
 function saidTo(/** @type {string} */ qid) {
@@ -263,7 +259,7 @@ function choose(/** @type {SessionView} */ s, /** @type {Tab} */ tab) {
 /** Back on a session, the tab it was left on. */
 function restore(/** @type {SessionView} */ s) {
   const tab = left.get(s.id);
-  if (tab === 'refine' && enabled()) open(s.id);
+  if (tab === 'refine') open(s.id);
   else if (tab === 'prs') PrTab.open(s.id);
 }
 
@@ -292,8 +288,7 @@ export function close() {
   renderTabs();
 }
 
-/** The tabs in the context bar. Agent and PRs for every session; Refine
- *  only while the checkout has `refine_preview` on. */
+/** The tabs in the context bar, the same three for every session. */
 export function renderTabs() {
   const strip = $('ctxtabs');
   const s = currentSession();
@@ -306,14 +301,13 @@ export function renderTabs() {
   const open = s.refine && !s.refine.finished ? s.refine.open : 0;
   const starting = isStarting(s);
   const prs = PrTab.count(s);
-  const sig = JSON.stringify([s.id, on, enabled(), !!s.refine, open, starting, refineWaiting(s), prs]);
+  const sig = JSON.stringify([s.id, on, !!s.refine, open, starting, refineWaiting(s), prs]);
   if (strip.dataset.sig === sig) return;
   strip.dataset.sig = sig;
   strip.replaceChildren();
   const label = { agent: 'Agent', refine: 'Refine', prs: 'PRs' };
   /** @type {Tab[]} */
-  const tabs = enabled() ? ['agent', 'refine', 'prs'] : ['agent', 'prs'];
-  for (const tab of tabs) {
+  for (const tab of /** @type {Tab[]} */ (['agent', 'refine', 'prs'])) {
     const started = tab !== 'refine' || !!s.refine;
     const b = el('button', started ? 'ctxtab' : 'ctxtab off', label[tab]);
     b.type = 'button';
@@ -342,7 +336,7 @@ export function render() {
     state.seen = s.id;
     restore(s);
   }
-  if (state.open !== null && (!s || s.id !== state.open || !enabled())) {
+  if (state.open !== null && (!s || s.id !== state.open)) {
     state.open = null;
   }
   renderTabs();

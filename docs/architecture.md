@@ -131,7 +131,7 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   locate.rs       where a PR's branch is: someone else's, a worktree, main, nowhere
   push.rs         what an agent is told when it pushes: restack, order, upstream, base
   queue.rs        what the page stages for a session's agent and one Send hands it
-                  (Refine, behind refine_preview); a file per session
+                  (Refine); a file per session
   restack.rs      the upper branch of a stack follows the one under it, and leaves it on a merge
   restart.rs      respawn sessions in place on the installed agent, each when idle
   lifecycle.rs    resume and wake a session, and whether a tree is free to start one in
@@ -150,7 +150,7 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   triage.rs       the handle-review spawn, and the gates a worktree must pass
   fix_pr.rs       automation state, the fix-pr guard table, a run's verdict
   refine.rs       a session's refinement: rounds of questions the agent writes and the
-                  page answers through the queue (behind refine_preview)
+                  page answers through the queue
   update.rs       both upgrade bars and the launch offer: is the agent behind,
                   and what this install's own upgrade command is, so the app can run it
   health.rs       a managed process's output → health

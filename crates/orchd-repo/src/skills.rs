@@ -69,10 +69,6 @@ pub const HANDLE_REVIEW: &str = include_str!("../../../skills/handle-review/SKIL
 pub const REVIEW: &str = include_str!("../../../skills/review/SKILL.md");
 
 /// Questions in rounds on the Refine tab, answered through the session's queue.
-///
-/// Gated, not vendored: it teaches `orch refine` and `orch wait`, which refuse
-/// unless the checkout turned on `refine_preview`, so a session in a checkout that
-/// has not would be handed a skill whose every command fails. See [`GATED`].
 pub const REFINE: &str = include_str!("../../../skills/refine/SKILL.md");
 
 /// The four values a fix run finds in its environment.
@@ -103,17 +99,9 @@ pub const VENDORED: &[(&str, &str)] = &[
     ("orch", ORCH),
     ("fix-pr", FIX_PR),
     ("handle-review", HANDLE_REVIEW),
+    ("refine", REFINE),
     ("review", REVIEW),
 ];
-
-/// Skills written only while the checkout has `refine_preview` turned on, and
-/// removed while it does not.
-///
-/// A list apart from [`VENDORED`] rather than a flag on its entries, so everything
-/// that reads `VENDORED` — the pair test, the slash-command lookup — keeps meaning
-/// "always there". [`codex_instructions`] names a gated skill only when its file is
-/// in the plugin dir, which is what [`write_plugin`] decided.
-pub const GATED: &[(&str, &str)] = &[("refine", REFINE)];
 
 /// The file behind a slash command an agent printed, `/research` or
 /// `/orchd:review`, when the session it was printed in could run it.
@@ -234,12 +222,7 @@ pub fn codex_instructions() -> Option<String> {
          followed by arguments, or a task matches one of the descriptions below, read \
          that skill's file and follow it, taking the arguments as its input.\n",
     );
-    // A gated skill only when [`write_plugin`] put it there: naming a file that is
-    // not on disk would send Codex to read nothing.
-    let gated = GATED
-        .iter()
-        .filter(|(name, _)| dir.join(name).join("SKILL.md").is_file());
-    for (name, body) in VENDORED.iter().chain(gated) {
+    for (name, body) in VENDORED {
         let description = body
             .split("---")
             .nth(1)
@@ -259,34 +242,26 @@ pub fn codex_instructions() -> Option<String> {
 /// Every start and always overwriting, because this is the daemon's file the way
 /// `hooks.json` is: the shipped copy is the only correct one, and an edit to it
 /// would be a skill describing a daemon that is no longer running.
-pub fn write_plugin(refine_preview: bool) -> Result<PathBuf> {
+pub fn write_plugin() -> Result<PathBuf> {
     let dir = plugin_dir()?;
-    write_plugin_at(&dir, refine_preview)?;
+    write_plugin_at(&dir)?;
     Ok(dir)
 }
 
 /// The half that takes a directory, so a test can exercise the layout without
 /// setting `ORCHD_CONFIG_DIR` — one process-wide variable would race the tests
 /// beside it (the same reasoning as `firstrun`'s `tmp`).
-fn write_plugin_at(dir: &Path, refine_preview: bool) -> Result<()> {
+fn write_plugin_at(dir: &Path) -> Result<()> {
     let meta = dir.join(".claude-plugin");
     std::fs::create_dir_all(&meta).with_context(|| format!("creating {}", meta.display()))?;
     std::fs::write(meta.join("plugin.json"), MANIFEST)
         .with_context(|| format!("writing {}", meta.join("plugin.json").display()))?;
 
-    let gated = GATED.iter().filter(|_| refine_preview);
-    for (name, body) in VENDORED.iter().chain(gated) {
+    for (name, body) in VENDORED {
         let at = dir.join("skills").join(name);
         std::fs::create_dir_all(&at).with_context(|| format!("creating {}", at.display()))?;
         std::fs::write(at.join("SKILL.md"), body)
             .with_context(|| format!("writing {}", at.join("SKILL.md").display()))?;
-    }
-    if !refine_preview {
-        // Turned off after a start that wrote them: the directory outlives the
-        // process, and Claude Code loads whatever it finds there.
-        for (name, _) in GATED {
-            remove_written(&dir.join("skills"), name);
-        }
     }
     prune(&dir.join("skills"));
     Ok(())
@@ -356,7 +331,7 @@ mod tests {
         std::fs::write(leftover.join("SKILL.md"), "---\nname: story\n---\n").unwrap();
         std::fs::write(leftover.join("notes.txt"), "not the daemon's").unwrap();
 
-        write_plugin_at(&dir, false).unwrap();
+        write_plugin_at(&dir).unwrap();
 
         assert!(!old.exists(), "a dropped skill must not stay callable");
         assert!(
@@ -582,41 +557,9 @@ mod tests {
     fn writing_lays_out_what_claude_code_looks_for() {
         let dir = std::env::temp_dir().join(format!("orchd-skills-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        write_plugin_at(&dir, false).expect("write the plugin");
+        write_plugin_at(&dir).expect("write the plugin");
         assert!(dir.join(".claude-plugin/plugin.json").is_file());
         assert!(dir.join("skills/orch/SKILL.md").is_file());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The refine skill exists only where `orch refine` works: written with the flag
-    /// on, removed when it is turned off again, and never mistaken for a file
-    /// somebody else put beside it.
-    #[test]
-    fn a_gated_skill_follows_the_flag_both_ways() {
-        let dir = std::env::temp_dir().join(format!("orchd-gated-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let refine = dir.join("skills/refine");
-
-        write_plugin_at(&dir, true).unwrap();
-        assert!(
-            refine.join("SKILL.md").is_file(),
-            "the flag on wrote no refine skill"
-        );
-
-        std::fs::write(refine.join("notes.txt"), "mine").unwrap();
-        write_plugin_at(&dir, false).unwrap();
-        assert!(
-            !refine.join("SKILL.md").exists(),
-            "turning the flag off left the skill callable"
-        );
-        assert!(
-            refine.join("notes.txt").exists(),
-            "a file that is not the writer's went"
-        );
-        assert!(
-            dir.join("skills/orch/SKILL.md").is_file(),
-            "the always-on skills went too"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
