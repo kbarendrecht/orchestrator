@@ -1449,7 +1449,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .gr-body{color:var(--dim);line-height:1.55;max-width:65ch}
 .gr-agent .oqd{max-height:none}
 .gr-mine-wrap{align-self:flex-end;display:flex;flex-direction:column;align-items:flex-end;gap:3px;max-width:75%}
-.gr-mine{text-align:left;background:var(--raised);border:1px solid var(--line);border-radius:14px 14px 4px 14px;padding:7px 14px;color:var(--text)}
+.gr-mine{text-align:left;background:var(--raised);border:1px solid var(--line);border-radius:14px 14px 4px 14px;padding:7px 14px;color:var(--text);white-space:pre-wrap}
 .gr-mine.staged{background:none;border:1px dashed var(--ghost);color:var(--dim)}
 button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .gr-stat{font-family:var(--sans);font-size:var(--t-meta);color:var(--ghost);padding-right:2px}
@@ -1464,8 +1464,11 @@ button.gr-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .gr-done{flex:0 0 auto;align-self:center;width:15px;height:15px;border-radius:50%;background:var(--ok);color:var(--bg);font-size:10px;font-weight:700;line-height:15px;text-align:center}
 .gr-path{font-family:var(--mono);font-size:var(--t-body)}
 /* A fenced block in the evidence, coloured by `source.js` as the file viewer is. */
-.gr-ev{display:flex;flex-direction:column;gap:8px}
-.gr-evtext{color:var(--dim);white-space:pre-wrap}
+.gr-prose{min-width:0;max-width:65ch;color:var(--dim)}
+.gr-prose:has(.gr-code,.md-table){max-width:none}
+.gr-prose>*{margin:0 0 .7em}
+.gr-prose>:last-child{margin-bottom:0}
+.gr-prose strong{color:var(--text);font-weight:600}
 .gr-code{border:1px solid var(--line);border-radius:8px;background:var(--bg);overflow:hidden}
 .gr-codehead{display:flex;gap:8px;padding:5px 12px;border-bottom:1px solid var(--line-soft);font-family:var(--mono);font-size:var(--t-meta);color:var(--ghost)}
 .gr-codepath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}

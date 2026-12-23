@@ -4705,6 +4705,11 @@ try {
     ] })
     const asked = (id) => until(`${id} to be asked`, async () => (await page.textContent('#grillpane .gr-title').catch(() => '')) === `About ${id}?`, { timeout: 5000 })
     await asked('c1')
+    /* What the agent answers keeps its paragraphs and lists, and stays text. */
+    await t.api('POST', `/api/session/${session}/grill-patch`, { replies: [{ id: 'c1', text: 'Keep it.\n\nChange it if:\n\n- one <b>\n- two' }] })
+    await page.waitForSelector('#grillpane .gr-prose .md-li', { timeout: 5000 })
+    check(await page.$$eval('#grillpane .gr-prose .md-p, #grillpane .gr-prose .md-li', (n) => n.map((x) => x.textContent).join('|')) === 'Keep it.|Change it if:|one <b>|two',
+      'a reply keeps its paragraphs and its list')
     /* Left and right walk the questions, and the last answer is your own words. */
     await page.keyboard.press('ArrowRight')
     await asked('c2')

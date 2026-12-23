@@ -203,6 +203,9 @@ pub struct Summary {
     pub round: u32,
     /// Questions with no answer yet.
     pub open: usize,
+    /// How many replies the agent has written. The page rereads the board when this
+    /// summary changes, and a reply changes nothing else in it.
+    pub replies: usize,
     pub finished: bool,
     /// The topic of a grill the page started whose round 1 the agent has not
     /// written yet. The rest describes the board before it: a finished one, or none
@@ -222,6 +225,7 @@ impl Summary {
                 title: topic.clone(),
                 round: 0,
                 open: 0,
+                replies: 0,
                 finished: false,
                 starting: Some(topic.clone()),
             }),
@@ -548,6 +552,7 @@ impl Board {
             title: self.title.clone(),
             round: self.round,
             open: self.questions.iter().filter(|q| q.answer.is_none()).count(),
+            replies: self.questions.iter().map(|q| q.replies.len()).sum(),
             finished: self.finished.is_some(),
             starting: None,
         }

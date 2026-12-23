@@ -33,6 +33,8 @@ import * as PrTab from './prtab.js';
 import { chartEl } from './chart.js';
 import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, grillWaiting, reason, snap, toast } from './core.js';
 import { detailEl, langFor, lineTokens, paintRanges } from './source.js';
+import { parse } from './markdown.js';
+import { paintMarkdown } from './viewer.js';
 import { keepIn, pictureFor, showAnswer } from './picture.js';
 import { startBar, startQuestion, topicIn } from './startbox.js';
 
@@ -436,23 +438,28 @@ function codeBlock(/** @type {string} */ info, /** @type {string} */ code) {
   return box;
 }
 
-/** The evidence: prose and fenced code blocks. Without a fence it is drawn as it
- *  always was, a diff-aware block, because most evidence is a line or a diff. */
-function evidence(/** @type {string} */ text) {
-  const fence = /```([^\n]*)\n([\s\S]*?)```/g;
-  if (!fence.test(text)) return detailEl(text);
-  fence.lastIndex = 0;
-  const box = el('div', 'gr-ev');
+/** What the agent wrote, as markdown: its paragraphs and lists are what make a long
+ *  answer readable. Fenced code is drawn as the rest of the tab draws it. */
+function prose(/** @type {string} */ text) {
+  const box = el('div', 'gr-prose');
   let at = 0;
-  for (const m of text.matchAll(fence)) {
-    const prose = text.slice(at, m.index).trim();
-    if (prose) box.appendChild(el('div', 'gr-evtext', prose));
+  const words = (/** @type {string} */ md) => { if (md.trim()) box.appendChild(paintMarkdown(parse(md.trim()))); };
+  for (const m of text.matchAll(/```([^\n]*)\n([\s\S]*?)```/g)) {
+    words(text.slice(at, m.index));
     box.appendChild(codeBlock(m[1] ?? '', m[2] ?? ''));
-    at = (m.index ?? 0) + m[0].length;
+    at = m.index + m[0].length;
   }
-  const tail = text.slice(at).trim();
-  if (tail) box.appendChild(el('div', 'gr-evtext', tail));
+  words(text.slice(at));
+  // Nothing here opens a file, so a link to one is its name and not a dead link.
+  for (const a of box.querySelectorAll('.md-file')) a.replaceWith(el('code', 'md-tick', a.textContent ?? ''));
   return box;
+}
+
+/** The evidence. Sentences and fenced code are prose; anything else, a `file:line`
+ *  or a bare diff, keeps its own lines in a diff-aware block. */
+function evidence(/** @type {string} */ text) {
+  const lines = text.split('\n').filter((l) => l.trim());
+  return text.includes('```') || lines.every((l) => /[.?!:]$/.test(l.trim())) ? prose(text) : detailEl(text);
 }
 
 /** The code of every answer in one spot, the marked one's shown. All of them take
@@ -487,7 +494,7 @@ function turn(/** @type {SessionView} */ s, /** @type {GrillQuestion} */ q, /** 
   if (q.from) qn.append(` · from ${q.from}`);
   if (asking) {
     ask.appendChild(el('div', 'gr-title', q.title));
-    if (q.body) ask.appendChild(el('div', 'gr-body', q.body));
+    if (q.body) ask.appendChild(el('div', 'gr-body')).appendChild(prose(q.body));
     const picture = pictureFor(s, q);
     // One already on screen stays there, and a stand-in marks its place.
     if (picture) ask.appendChild(picture.isConnected ? el('div', 'gr-picslot') : picture);
@@ -499,7 +506,7 @@ function turn(/** @type {SessionView} */ s, /** @type {GrillQuestion} */ q, /** 
     ask.appendChild(el('span', 'gr-qt', q.title));
   }
   if (note) out.appendChild(mine(note.text, note.state === 'sent', null));
-  for (const r of q.replies) out.appendChild(bubble()).textContent = r;
+  for (const r of q.replies) out.appendChild(bubble()).appendChild(prose(r));
   if (!asking) {
     const said = q.answer ?? answer?.text;
     const sent = !!q.answer || answer?.state === 'sent';
@@ -744,6 +751,11 @@ export function key(/** @type {KeyboardEvent} */ e) {
   return false;
 }
 
+// A PR or story the agent names, which `paintMarkdown` draws as a link.
+$('grillpane').addEventListener('click', (e) => {
+  const ref = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest('a.md-ref'))?.dataset.ref;
+  if (ref && state.open) callOn(endpoint(state.open), '/api/open/ref', { ref }).catch((err) => toast(reason(err), true));
+});
 $('grillpane').addEventListener('pointerdown', () => { state.pressed = true; });
 for (const up of ['pointerup', 'pointercancel']) {
   // After the click this ends in, which comes before any timer.

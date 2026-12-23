@@ -92,6 +92,9 @@ No dev server or no Chrome: ask in words.
   so rethink from them rather than pick the nearest one.
 - `grill-note · <id>` is a note with no answer: they are asking you something.
   Reply in the next patch's `replies`, and the question stays open for them.
+  The answer goes first, in one sentence, then only what they need to decide.
+  The tab draws markdown: a blank line between points, a list for reasons or
+  conditions, never `(1) ... (2) ...` inside a sentence.
 
 When it prints `not yet`, run `orch wait` again, with nothing in between.
 

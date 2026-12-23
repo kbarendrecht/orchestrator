@@ -288,7 +288,12 @@ export type GrillSummary = { title: string, round: number,
 /**
  * Questions with no answer yet.
  */
-open: number, finished: boolean, 
+open: number, 
+/**
+ * How many replies the agent has written. The page rereads the board when this
+ * summary changes, and a reply changes nothing else in it.
+ */
+replies: number, finished: boolean, 
 /**
  * The topic of a grill the page started whose round 1 the agent has not
  * written yet. The rest describes the board before it: a finished one, or none
