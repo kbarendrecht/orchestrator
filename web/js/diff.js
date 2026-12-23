@@ -1605,13 +1605,14 @@ async function openDiff(/** @type {string} */ path) {
 }
 
 /** The pane up and empty over `ws`, with its changes list loaded: what a diff
- *  and a compare both start from. */
-async function showPane(/** @type {string} */ ws) {
+ *  and a compare both start from. `pinned` is set here rather than after, because
+ *  a snapshot landing while the list loads closes a pane that is not. */
+async function showPane(/** @type {string} */ ws, pinned = false) {
   diffState.open = true;
   diffState.ws = ws;
   diffState.context = 3;
   diffState.compare = null;
-  diffState.pinned = false;
+  diffState.pinned = pinned;
   borrowFocus('diff');
   /* **Emptied before it is shown.** The overlay keeps its last diff in the DOM
      when it closes, and nothing renders until the list and the file have both
@@ -1646,9 +1647,10 @@ async function compare(/** @type {CompareSide} */ left, /** @type {CompareSide} 
   if (Editor.isOpen() && !await Editor.close()) return;
   // The file pane is drawn over the diff, so the file it was asked from goes.
   if (FileView.isOpen() && !await FileView.close()) return;
-  if (!diffState.open || diffState.ws !== right.ws) await showPane(right.ws);
+  const pinned = right.ws !== activeWorkspaceId();
+  if (!diffState.open || diffState.ws !== right.ws) await showPane(right.ws, pinned);
   diffState.compare = { left, right };
-  diffState.pinned = right.ws !== activeWorkspaceId();
+  diffState.pinned = pinned;
   // The arrows are drawn in the split view only.
   diffState.split = true;
   diffState.cursor = 0;

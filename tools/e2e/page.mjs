@@ -4413,13 +4413,23 @@ try {
       return items.includes('.env.template') ? items : null
     }, null, { timeout: 3000 }).then((h) => h.jsonValue()).catch(() => null)
     check(!!pairs && pairs.includes('another file…'), `compare with… offers the template and any other file, got ${JSON.stringify(pairs)}`)
+    // A snapshot lands while the changes list still loads: it closed the pane when
+    // the compare was pinned only afterwards, on whichever machine was slow enough.
+    const slowList = async (route) => {
+      await new Promise((r) => setTimeout(r, 700))
+      await route.continue()
+    }
+    await page.route('**/api/diff?*', slowList)
     await page.click('#ctxmenu .ctxmenu-item:has-text(".env.template")').catch(() => {})
+    await page.waitForTimeout(150)
+    await t.api('POST', '/hooks/stop', { session_id: session, hook_event_name: 'Stop' })
     const shown = await page.waitForFunction(() => {
       const head = document.getElementById('ovpath')?.textContent ?? ''
       const arrows = document.querySelectorAll('#diffbody .revert').length
       return document.querySelector('#overlay.on') && !document.querySelector('#fvoverlay.on') && head.includes('⇄') && arrows === 2
         ? { head, arrows } : null
     }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
+    await page.unroute('**/api/diff?*', slowList)
     const elsewhere = await page.evaluate(async () => (await import('/js/core.js')).activeWorkspaceId() !== 'archive-me')
     check(elsewhere, 'the selection is in another workspace, which is what this case is about')
     check(shown?.head === '.env.template ⇄.env ', `the pair opens split, the template left, with an arrow per block, got ${JSON.stringify(shown)}`)
