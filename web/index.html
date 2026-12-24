@@ -173,7 +173,9 @@
     <!-- One search field for every open project, out of the scroller so it never
          scrolls away; `searchField` in rail.js. -->
     <div class="railsearch" id="railsearch"></div>
-    <div class="railnudge" id="railnudge" role="status" hidden></div>
+    <div class="nudgebox shut">
+      <div class="nudgebox-in"><div class="railnudge" id="railnudge" role="status" hidden></div></div>
+    </div>
     <div class="rail-scroll" id="rail"></div>
     <!-- `+ open project` lives here rather than inside the scroller. It is the
          app's verb and there is one of it however many projects are open, so

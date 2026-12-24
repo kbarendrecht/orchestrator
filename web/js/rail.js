@@ -3294,6 +3294,28 @@ let nudgeDismissed = /** @type {Set<string>} */ (new Set());
 /** Per checkout path, the ids the restart cut off mid-turn; see `renderNudge`. */
 const restartCut = new Map();
 
+/** The pending `hidden` of a card that is folding away. */
+let nudgeHiding = 0;
+
+/** Fold the restart card in or out. It keeps its content while it leaves, so it
+ *  is `inert` for that long: a second press on Continue would type it twice. */
+function foldNudge(/** @type {boolean} */ open) {
+  const bar = $('railnudge');
+  const box = /** @type {HTMLElement} */ (bar.closest('.nudgebox'));
+  if (open === !box.classList.contains('shut')) return;
+  clearTimeout(nudgeHiding);
+  bar.inert = !open;
+  if (open) {
+    bar.hidden = false;
+    void box.offsetHeight; // the card lands shut first, so the opening has a start
+  } else if (stillMotion()) {
+    bar.hidden = true;
+  } else {
+    nudgeHiding = window.setTimeout(() => { bar.hidden = true; }, FOLD_MS + 40);
+  }
+  box.classList.toggle('shut', !open);
+}
+
 /** The strip above the sessions after a restart: how many it cut off mid-turn,
  *  and one press to send them all on.
  *
@@ -3317,7 +3339,7 @@ function renderNudge() {
     return !s || s.resuming || s.sessions.some((x) => x.state.state === 'starting');
   });
   if (settling) {
-    bar.hidden = true;
+    foldNudge(false);
     delete bar.dataset.ids;
     return;
   }
@@ -3336,10 +3358,13 @@ function renderNudge() {
     .filter((x) => x.ids.length);
   const ids = by.flatMap((x) => x.ids).sort().join(',');
   const want = by.some((x) => x.ids.some((id) => !nudgeDismissed.has(id)));
-  if (bar.hidden === !want && bar.dataset.ids === ids) return;
+  if (!want) {
+    foldNudge(false);
+    delete bar.dataset.ids;
+    return;
+  }
+  if (bar.dataset.ids === ids) return;
   bar.dataset.ids = ids;
-  bar.hidden = !want;
-  if (!want) return;
   const n = ids.split(',').length;
   /* **A card that says what happened and why, with two answers.** It was one amber
      line, `2 cut off by the restart · Continue · ✕`, and the why lived in a
@@ -3365,6 +3390,7 @@ function renderNudge() {
   close.onclick = () => { nudgeDismissed = new Set(ids.split(',')); renderNudge(); };
   acts.append(go, close);
   bar.replaceChildren(mark, say, why, acts);
+  foldNudge(true);
 }
 
 /** Send on every session a restart left parked mid-turn, in one checkout. The

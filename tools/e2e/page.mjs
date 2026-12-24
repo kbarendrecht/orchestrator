@@ -1554,12 +1554,15 @@ try {
     const shown = !bar.hidden && (bar.textContent ?? '').includes('1 session stopped by the restart')
     const x = /** @type {HTMLElement} */ (bar.querySelector('.railnudge-x'))
     x.click()
+    // It folds away: dead to a second press at once, gone when the fold ends.
+    const dead = bar.inert
+    for (let i = 0; i < 40 && !bar.hidden; i++) await new Promise((r) => setTimeout(r, 50))
     const closed = bar.hidden
     core.receive(c, real)
     Rail.render()
-    return JSON.stringify({ woke, shown, closed })
+    return JSON.stringify({ woke, shown, dead, closed })
   })
-  check(nudge === '{"woke":false,"shown":true,"closed":true}',
+  check(nudge === '{"woke":false,"shown":true,"dead":true,"closed":true}',
     `a session a restart cut off gets the Continue card, a woken one does not, and Dismiss hides it, got ${nudge}`)
 
   /* **A snapshot that changes nothing the add row draws keeps its button.** It

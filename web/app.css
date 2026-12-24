@@ -1040,11 +1040,17 @@ body.cpal-sizing{user-select:none}
    carry it. It had a solid amber Continue on a raised card, the loudest thing on
    the rail, for something that waits patiently until you get to it. */
 .railnudge{
-  flex:0 0 auto;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:start;
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:start;
   margin:8px;padding:10px 10px 10px 12px;background:var(--surface);
   border-radius:var(--r-lg);font-size:var(--t-body);
 }
 .railnudge[hidden]{display:none}
+/* The card folds in and out like `.co-body` (`foldNudge` in rail.js). Its margin
+   is inside the clip, so the list below has no last few pixels to jump. */
+.nudgebox{flex:0 0 auto;display:grid;grid-template-rows:1fr;transition:grid-template-rows .18s ease-out,opacity .18s ease-out}
+.nudgebox.shut{grid-template-rows:0fr;opacity:0}
+.nudgebox-in{min-width:0;min-height:0;overflow:hidden}
+@media (prefers-reduced-motion:reduce){.nudgebox{transition:none}}
 .railnudge-ic{display:inline-flex;grid-row:1 / 3;margin-top:2px;color:var(--attn);font-size:var(--t-title)}
 .railnudge-say{font-weight:500;color:var(--text)}
 .railnudge-why{grid-column:2;color:var(--faint-solid);font-size:var(--t-body)}
