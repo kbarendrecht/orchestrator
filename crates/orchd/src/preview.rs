@@ -16,7 +16,7 @@
 //! pass [`servable`].
 
 use axum::extract::{Json, Path as AxPath, Query, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -28,6 +28,9 @@ use crate::state::AppState;
 
 /// Largest file the route serves. A page's assets, not a video archive.
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Largest audio file the pane plays: ten minutes of CD-quality wav.
+const AUDIO_MAX: u64 = 100 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct OpenBody {
@@ -255,59 +258,177 @@ fn preview_response(rel: &str, bytes: Vec<u8>) -> Response {
 }
 
 #[derive(Deserialize)]
-pub struct ImageQuery {
+pub struct MediaQuery {
     pub workspace: String,
     pub path: String,
 }
 
-/// One image, for the file pane's `<img>`.
+/// The type of a file the pane shows through an element of its own, an `<img>` or
+/// an `<audio>`, or `None` for one it reads as text.
+fn media_type(rel: &str) -> Option<&'static str> {
+    let kind = content_type(rel);
+    (kind.starts_with("image/") || kind.starts_with("audio/")).then_some(kind)
+}
+
+/// The largest file at `at` a pane is handed.
+fn largest(at: &Path) -> u64 {
+    if content_type(&at.to_string_lossy()).starts_with("audio/") {
+        AUDIO_MAX
+    } else {
+        MAX_BYTES
+    }
+}
+
+/// One image or audio file, for the file pane's `<img>` or `<audio>`.
 ///
 /// **Here rather than in `/api/file`**, which answers JSON with text in it and
-/// refuses a binary file on purpose. An `<img>` cannot send the app token, and it
-/// needs none: this is a GET, which the guard serves without one, the same as the
-/// text the pane already reads.
+/// refuses a binary file on purpose. Neither element can send the app token, and
+/// neither needs one: this is a GET, which the guard serves without one, the same
+/// as the text the pane already reads.
 ///
-/// **Images only, and sandboxed.** The page is trusted, so this has none of
+/// **Those two only, and sandboxed.** The page is trusted, so this has none of
 /// [`servable`]'s rules; what it must not be is a way to serve a workspace's HTML
 /// from this daemon's origin. An SVG opened in a tab of its own runs its scripts,
 /// so every answer carries a CSP that forbids them, and any other type is a 404.
-pub async fn image(State(app): State<Arc<AppState>>, Query(q): Query<ImageQuery>) -> Response {
-    let kind = content_type(&q.path);
-    if !kind.starts_with("image/") {
+pub async fn media(
+    State(app): State<Arc<AppState>>,
+    method: Method,
+    asked: HeaderMap,
+    Query(q): Query<MediaQuery>,
+) -> Response {
+    let Some(kind) = media_type(&q.path) else {
         return StatusCode::NOT_FOUND.into_response();
-    }
+    };
     let Some(root) = app.workspace_path(&q.workspace).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
     // The bound the file pane reads text under, so an image a shared folder
-    // links in opens like the notes beside it. An `<img>` runs nothing.
+    // links in opens like the notes beside it. Neither element runs anything.
     let shared = app.cfg.main_checkout.clone();
-    let read = crate::proc::run_blocking("reading an image", move || {
+    let found = crate::proc::run_blocking("finding a media file", move || {
         let (at, _) = crate::edit::resolve_to_read(&root, &q.path, &shared).ok()?;
-        let md = std::fs::metadata(&at).ok()?;
-        if !md.is_file() || md.len() > MAX_BYTES {
-            return None;
-        }
-        std::fs::read(&at).ok()
+        Some(at)
     })
     .await;
-    let Ok(Some(bytes)) = read else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let mut response = image_response(kind, bytes);
-    let headers = response.headers_mut();
-    // A screenshot an agent just rewrote is the one you are opening it to see.
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    media_answer(kind, found.ok().flatten(), &method, &asked).await
 }
 
-/// An image answer, sandboxed: a CSP that forbids scripts (an SVG opened in a tab
-/// of its own runs them) and no type sniffing. Shared by both image routes, so
-/// the two cannot drift apart on the one thing that makes serving them safe.
-fn image_response(kind: &'static str, bytes: Vec<u8>) -> Response {
-    let mut response = bytes.into_response();
+/// What a `Range` header asks of a file `total` bytes long.
+#[derive(Debug, PartialEq)]
+enum Asked {
+    /// No range, or one this does not read, which the RFC answers with the file.
+    Whole,
+    /// `from..to`, `to` past the last byte.
+    Part(u64, u64),
+    /// A range that starts past the end.
+    Nothing,
+}
+
+/// Read a `Range` header: one range of bytes, which is all a media element sends.
+fn range_of(header: Option<&str>, total: u64) -> Asked {
+    let Some((from, to)) = header
+        .and_then(|h| h.strip_prefix("bytes="))
+        .and_then(|r| r.split_once('-'))
+    else {
+        return Asked::Whole;
+    };
+    if from.is_empty() {
+        // `-500` is the last 500 bytes.
+        return match to.parse::<u64>() {
+            Ok(0) => Asked::Nothing,
+            Ok(_) if total == 0 => Asked::Nothing,
+            Ok(n) => Asked::Part(total.saturating_sub(n), total),
+            Err(_) => Asked::Whole,
+        };
+    }
+    let Ok(from) = from.parse::<u64>() else {
+        return Asked::Whole;
+    };
+    let to = match to {
+        "" => total,
+        // The header's end is the last byte itself, not one past it.
+        n => match n.parse::<u64>() {
+            Ok(n) if n >= from => n.saturating_add(1).min(total),
+            _ => return Asked::Whole,
+        },
+    };
+    if from >= total {
+        Asked::Nothing
+    } else {
+        Asked::Part(from, to)
+    }
+}
+
+/// The answer for a resolved image or audio file, or a 404 without one. Shared by
+/// every media route, so they cannot drift apart on what makes serving them safe.
+///
+/// **It answers byte ranges**, which Apple asks of a server that feeds a media
+/// element in WebKit, and which is how a seek reads only the part it lands on.
+///
+/// A HEAD reads nothing: the page's underline check is one per printed path.
+async fn media_answer(
+    kind: &'static str,
+    at: Option<std::path::PathBuf>,
+    method: &Method,
+    asked: &HeaderMap,
+) -> Response {
+    let head = *method == Method::HEAD;
+    let range = asked
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let read = crate::proc::run_blocking("reading a media file", move || {
+        use std::io::{Read, Seek, SeekFrom};
+        let at = at?;
+        let md = std::fs::metadata(&at).ok()?;
+        if !md.is_file() || md.len() > largest(&at) {
+            return None;
+        }
+        let total = md.len();
+        let part = range_of(range.as_deref(), total);
+        let (from, to) = match part {
+            Asked::Whole => (0, total),
+            Asked::Part(from, to) => (from, to),
+            Asked::Nothing => (0, 0),
+        };
+        let mut bytes = Vec::new();
+        if !head {
+            let mut file = std::fs::File::open(&at).ok()?;
+            file.seek(SeekFrom::Start(from)).ok()?;
+            file.take(to - from).read_to_end(&mut bytes).ok()?;
+        }
+        Some((part, total, bytes))
+    })
+    .await;
+    let Ok(Some((part, total, bytes))) = read else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if head {
+        return StatusCode::OK.into_response();
+    }
+    let (status, says) = match part {
+        Asked::Whole => (StatusCode::OK, None),
+        // From the bytes read, so a file cut short underneath still adds up.
+        Asked::Part(from, _) if !bytes.is_empty() => (
+            StatusCode::PARTIAL_CONTENT,
+            Some(format!(
+                "bytes {from}-{}/{total}",
+                from + bytes.len() as u64 - 1
+            )),
+        ),
+        Asked::Part(..) | Asked::Nothing => (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            Some(format!("bytes */{total}")),
+        ),
+    };
+    let mut response = (status, bytes).into_response();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Some(v) = says.and_then(|s| HeaderValue::from_str(&s).ok()) {
+        headers.insert(header::CONTENT_RANGE, v);
+    }
+    // An SVG opened in a tab of its own runs its scripts, so none may.
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
@@ -316,6 +437,8 @@ fn image_response(kind: &'static str, bytes: Vec<u8>) -> Response {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    // A screenshot an agent just rewrote is the one you are opening it to see.
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
@@ -326,7 +449,7 @@ pub struct ScratchpadQuery {
     pub path: String,
 }
 
-/// One image out of a session's Claude Code scratchpad, for the file pane.
+/// One image or audio file out of a session's Claude Code scratchpad, for the file pane.
 ///
 /// **Outside every workspace, so the workspace bound cannot answer for it.** An
 /// agent writes its screenshots to `<tmp>/claude-<uid>/<slug>/<session>/scratchpad`,
@@ -336,23 +459,17 @@ pub struct ScratchpadQuery {
 /// [`in_scratchpad`], so a link inside the scratchpad pointing out of it is a 404.
 ///
 /// The layout is Claude Code's, not a contract. If it moves, these links stop
-/// working; they cannot start reading anything else. Images only, with the CSP
-/// [`image`] sends, for the reasons given there.
-pub async fn scratchpad_image(
+/// working; they cannot start reading anything else. Answered as [`media`] is.
+pub async fn scratchpad_media(
     State(app): State<Arc<AppState>>,
+    method: Method,
+    asked: HeaderMap,
     Query(q): Query<ScratchpadQuery>,
 ) -> Response {
-    let kind = content_type(&q.path);
-    if !kind.starts_with("image/") {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let Some(bytes) = scratchpad_read(&app, q, true).await else {
+    let Some(kind) = media_type(&q.path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mut response = image_response(kind, bytes);
-    let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    media_answer(kind, scratchpad_at(&app, q).await, &method, &asked).await
 }
 
 /// A text file out of a session's scratchpad, as `/api/file` answers one: the
@@ -360,25 +477,27 @@ pub async fn scratchpad_image(
 /// Refused when it is not UTF-8, the way `/api/file` refuses a binary file.
 pub async fn scratchpad_file(
     State(app): State<Arc<AppState>>,
-    method: axum::http::Method,
+    method: Method,
     Query(q): Query<ScratchpadQuery>,
 ) -> Response {
-    if content_type(&q.path).starts_with("image/") {
+    if media_type(&q.path).is_some() {
         return StatusCode::NOT_FOUND.into_response();
     }
     // The page's underline check is a HEAD, one per path an agent prints. axum
     // answers HEAD through this handler, so without this each check read the
     // whole file and encoded it to throw the body away.
-    if method == axum::http::Method::HEAD {
-        return match scratchpad_read(&app, q, false).await {
+    if method == Method::HEAD {
+        return match scratchpad_at(&app, q).await {
             Some(_) => StatusCode::OK.into_response(),
             None => StatusCode::NOT_FOUND.into_response(),
         };
     }
-    let Some(content) = scratchpad_read(&app, q, true)
-        .await
-        .and_then(|b| String::from_utf8(b).ok())
-    else {
+    let at = scratchpad_at(&app, q).await;
+    let read = crate::proc::run_blocking("reading a scratchpad file", move || {
+        String::from_utf8(std::fs::read(at?).ok()?).ok()
+    })
+    .await;
+    let Ok(Some(content)) = read else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mut response = Json(serde_json::json!({ "content": content })).into_response();
@@ -396,7 +515,7 @@ pub struct OutsideQuery {
 
 /// `raw` as a file no workspace holds that the file pane may show: absolute or
 /// `~/`, resolved through links, a regular file, and no larger than
-/// [`MAX_BYTES`]. `None` for anything else.
+/// [`largest`] allows. `None` for anything else.
 ///
 /// **Read-only, and only ever shown.** An agent leaves a plan or a report outside
 /// every workspace (`~/development/claude-plans/...`) and prints the path; the
@@ -408,17 +527,17 @@ pub(crate) fn outside_file(raw: &str) -> Option<std::path::PathBuf> {
     let path = crate::api::absolute_or_home(raw.trim()).ok()?;
     let at = std::fs::canonicalize(path).ok()?;
     let md = std::fs::metadata(&at).ok()?;
-    (md.is_file() && md.len() <= MAX_BYTES).then_some(at)
+    (md.is_file() && md.len() <= largest(&at)).then_some(at)
 }
 
 /// A text file no workspace holds, as `/api/file` answers one. See
 /// [`outside_file`] for the bound. Refused when it is not UTF-8.
-pub async fn outside_text(method: axum::http::Method, Query(q): Query<OutsideQuery>) -> Response {
-    if content_type(&q.path).starts_with("image/") {
+pub async fn outside_text(method: Method, Query(q): Query<OutsideQuery>) -> Response {
+    if media_type(&q.path).is_some() {
         return StatusCode::NOT_FOUND.into_response();
     }
     // The underline check is a HEAD, one per printed path: answered without a read.
-    let head = method == axum::http::Method::HEAD;
+    let head = method == Method::HEAD;
     let read = crate::proc::run_blocking("reading a file outside the workspaces", move || {
         let at = outside_file(&q.path)?;
         if head {
@@ -440,25 +559,22 @@ pub async fn outside_text(method: axum::http::Method, Query(q): Query<OutsideQue
     response
 }
 
-/// An image no workspace holds, for the pane's `<img>`, under [`outside_file`]'s
-/// bound and with the CSP every image answer carries.
-pub async fn outside_image(Query(q): Query<OutsideQuery>) -> Response {
-    let kind = content_type(&q.path);
-    if !kind.starts_with("image/") {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let read = crate::proc::run_blocking("reading an image outside the workspaces", move || {
-        std::fs::read(outside_file(&q.path)?).ok()
-    })
-    .await;
-    let Ok(Some(bytes)) = read else {
+/// An image or audio file no workspace holds, under [`outside_file`]'s bound and
+/// answered as [`media`] is.
+pub async fn outside_media(
+    method: Method,
+    asked: HeaderMap,
+    Query(q): Query<OutsideQuery>,
+) -> Response {
+    let Some(kind) = media_type(&q.path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mut response = image_response(kind, bytes);
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    let found =
+        crate::proc::run_blocking("finding a media file outside the workspaces", move || {
+            outside_file(&q.path)
+        })
+        .await;
+    media_answer(kind, found.ok().flatten(), &method, &asked).await
 }
 
 /// The uid a scratchpad folder is named for. Claude Code names its folder for
@@ -469,21 +585,19 @@ fn scratchpad_uid() -> std::io::Result<u32> {
     Ok(std::fs::metadata(&home)?.uid())
 }
 
-/// The bytes of the scratchpad file `q` names, or `None` for anything else.
+/// Where the scratchpad file `q` names is, or `None` for anything else.
 ///
 /// The file is resolved first, links and all, and only then checked against
 /// [`in_scratchpad`]. **`scratchpad/<file>` is taken too**: an agent names its
 /// own scratchpad that way in prose, so it is resolved against this session's
 /// folder rather than the workspace, and then held to the same check.
-///
-/// `body: false` makes every check and reads nothing, for a HEAD.
-async fn scratchpad_read(app: &AppState, q: ScratchpadQuery, body: bool) -> Option<Vec<u8>> {
+async fn scratchpad_at(app: &AppState, q: ScratchpadQuery) -> Option<std::path::PathBuf> {
     let cwd = {
         let inner = app.inner.read().await;
         inner.sessions.get(&q.session).map(|s| s.cwd.clone())
     }?;
     let session = q.session;
-    crate::proc::run_blocking("reading a scratchpad file", move || {
+    crate::proc::run_blocking("finding a scratchpad file", move || {
         let named = match q.path.strip_prefix("scratchpad/") {
             // The same folder `drop_file` writes to.
             Some(rest) => drop_path(
@@ -509,13 +623,7 @@ async fn scratchpad_read(app: &AppState, q: ScratchpadQuery, body: bool) -> Opti
             return None;
         }
         let md = std::fs::metadata(&at).ok()?;
-        if !md.is_file() || md.len() > MAX_BYTES {
-            return None;
-        }
-        if !body {
-            return Some(Vec::new());
-        }
-        std::fs::read(&at).ok()
+        (md.is_file() && md.len() <= largest(&at)).then_some(at)
     })
     .await
     .ok()
@@ -621,6 +729,11 @@ fn content_type(rel: &str) -> &'static str {
         "mp4" => "video/mp4",
         "webm" => "video/webm",
         "mp3" => "audio/mpeg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
         "txt" | "md" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
@@ -815,6 +928,72 @@ mod tests {
         assert_eq!(out.matches("<script").count(), 1);
         let bare = String::from_utf8(with_picture(b"<p>no body</p>".to_vec())).unwrap();
         assert!(bare.starts_with("<p>no body</p><script data-orch-picture>"));
+    }
+
+    /// The ranges a media element sends, and what a wrong one falls back to.
+    #[test]
+    fn a_range_is_read_as_the_bytes_it_names() {
+        for (header, want) in [
+            (None, Asked::Whole),
+            (Some("bytes=0-1"), Asked::Part(0, 2)),
+            (Some("bytes=0-"), Asked::Part(0, 10)),
+            (Some("bytes=4-"), Asked::Part(4, 10)),
+            (Some("bytes=4-99"), Asked::Part(4, 10)),
+            (Some("bytes=-3"), Asked::Part(7, 10)),
+            (Some("bytes=-99"), Asked::Part(0, 10)),
+            (Some("bytes=10-"), Asked::Nothing),
+            (Some("bytes=-0"), Asked::Nothing),
+            // Two ranges, a backwards one and nonsense are all answered whole.
+            (Some("bytes=0-1,4-5"), Asked::Whole),
+            (Some("bytes=5-2"), Asked::Whole),
+            (Some("lines=1-2"), Asked::Whole),
+        ] {
+            assert_eq!(range_of(header, 10), want, "{header:?}");
+        }
+        assert_eq!(range_of(Some("bytes=0-"), 0), Asked::Nothing);
+    }
+
+    /// A part is a 206 naming itself, a range past the end a 416, and a HEAD has no
+    /// body.
+    #[tokio::test]
+    async fn a_media_file_is_answered_in_parts() {
+        let root = std::env::temp_dir().join(format!("orchd-media-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("clip.ogg");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let ask = |method: Method, range: Option<&'static str>| {
+            let mut asked = HeaderMap::new();
+            if let Some(r) = range {
+                asked.insert(header::RANGE, HeaderValue::from_static(r));
+            }
+            let at = Some(file.clone());
+            async move {
+                let kind = media_type("clip.ogg").unwrap();
+                let answer = media_answer(kind, at, &method, &asked).await;
+                let (parts, body) = answer.into_parts();
+                let said = parts
+                    .headers
+                    .get(header::CONTENT_RANGE)
+                    .map(|v| v.to_str().unwrap().to_owned());
+                let bytes = axum::body::to_bytes(body, 1024).await.unwrap();
+                (parts.status.as_u16(), said, bytes.to_vec())
+            }
+        };
+        assert_eq!(
+            ask(Method::GET, None).await,
+            (200, None, b"0123456789".to_vec())
+        );
+        assert_eq!(
+            ask(Method::GET, Some("bytes=2-4")).await,
+            (206, Some("bytes 2-4/10".into()), b"234".to_vec())
+        );
+        assert_eq!(
+            ask(Method::GET, Some("bytes=10-")).await,
+            (416, Some("bytes */10".into()), Vec::new())
+        );
+        assert_eq!(ask(Method::HEAD, None).await, (200, None, Vec::new()));
+        assert_eq!(media_type("page.html"), None, "never a workspace's HTML");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A file no workspace holds opens when it is a regular file, by an absolute

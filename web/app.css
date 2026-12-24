@@ -3306,7 +3306,7 @@ select.opfield,input.opfield{appearance:none}
 .keyupdate-say{color:var(--dim)}
 /* The update block takes the push, so the close sits right after it. */
 #keyhelp .settings-x{margin-left:0}
-.fvimagebox{
+.fvmediabox{
   min-height:100%;box-sizing:border-box;padding:20px;
   display:flex;align-items:center;justify-content:center;
 }
@@ -3314,6 +3314,7 @@ select.opfield,input.opfield{appearance:none}
   max-width:100%;max-height:calc(100vh - 160px);object-fit:contain;
   background:repeating-conic-gradient(var(--line) 0% 25%, transparent 0% 50%) 0 0 / 16px 16px;
 }
+.fvaudio{width:100%;max-width:560px}
 .fnsrc.editing .editarea{flex:1}
 .fnfoot{
   flex:0 0 auto;padding:5px 16px;border-top:1px solid var(--line);

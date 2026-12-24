@@ -1,7 +1,7 @@
 // An image an agent saved in its own Claude Code scratchpad opens in the pane.
 //
 // The scratchpad is outside every workspace, so the workspace bound refused the
-// path and it was never even underlined. `preview::scratchpad_image` serves that
+// path and it was never even underlined. `preview::scratchpad_media` serves that
 // one folder for the session it belongs to, resolved first and checked after;
 // this holds the route, and `preview::in_scratchpad`'s own test holds the shape.
 // A text file there is served by `preview::scratchpad_file`, also by the
@@ -34,14 +34,14 @@ export async function run(t) {
   const outside = path.join(os.tmpdir(), `orchd-e2e-not-a-scratchpad-${process.pid}.png`)
   fs.writeFileSync(outside, PNG)
   try {
-    const get = (session, p) => fetch(`http://127.0.0.1:${t.port}/api/scratchpad/image?`
+    const get = (session, p) => fetch(`http://127.0.0.1:${t.port}/api/scratchpad/media?`
       + new URLSearchParams({ session, path: p }))
     const ok = await get(a, shot)
     assert.equal(ok.status, 200, 'its own scratchpad image is served')
     assert.equal(ok.headers.get('content-type'), 'image/png')
     assert.deepEqual(Buffer.from(await ok.arrayBuffer()), PNG)
     // The underline asks with HEAD before it draws a link, so HEAD has to answer.
-    const head = await fetch(`http://127.0.0.1:${t.port}/api/scratchpad/image?`
+    const head = await fetch(`http://127.0.0.1:${t.port}/api/scratchpad/media?`
       + new URLSearchParams({ session: a, path: shot }), { method: 'HEAD' })
     assert.equal(head.status, 200, 'HEAD answers for the underline')
     assert.equal((await get(b, shot)).status, 404, "another session's scratchpad is not")

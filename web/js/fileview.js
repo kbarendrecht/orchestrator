@@ -174,20 +174,20 @@ export async function openToEdit(/** @type {string} */ ws, /** @type {string} */
 }
 
 /** Where a session's scratchpad file is served, on the daemon at `base`: an
- *  image for the `<img>` itself, anything else as text.
+ *  image or audio for the element itself, anything else as text.
  *  @param {string} base @param {string} session @param {string} abs */
 export const scratchUrl = (base, session, abs) =>
-  `${base}/api/scratchpad/${Viewer.IMAGE.test(abs) ? 'image' : 'file'}`
+  `${base}/api/scratchpad/${Viewer.isMedia(abs) ? 'media' : 'file'}`
   + `?session=${encodeURIComponent(session)}&path=${encodeURIComponent(abs)}`;
 
 /** Where a file no workspace holds is served (`preview::outside_text` and
- *  `preview::outside_image`), on the daemon at `base`.
+ *  `preview::outside_media`), on the daemon at `base`.
  *  @param {string} base @param {string} path absolute or `~/` */
 export const outsideUrl = (base, path) =>
-  `${base}/api/outside/${Viewer.IMAGE.test(path) ? 'image' : 'file'}?path=${encodeURIComponent(path)}`;
+  `${base}/api/outside/${Viewer.isMedia(path) ? 'media' : 'file'}?path=${encodeURIComponent(path)}`;
 
 /** Open a file from a session's Claude Code scratchpad, which is outside every
- *  workspace and so has routes of its own (`preview::scratchpad_image` and
+ *  workspace and so has routes of its own (`preview::scratchpad_media` and
  *  `preview::scratchpad_file`). Shown in the same pane, held to the session's own
  *  workspace so switching away closes it the way it closes any file. Read-only:
  *  the editor writes to a workspace.
@@ -216,7 +216,7 @@ async function openReadOnly(ws, abs, url, at) {
   if (state.open && state.ws !== ws && !await close()) return;
   /** @type {string | null} */
   let content = null;
-  if (!Viewer.IMAGE.test(abs)) {
+  if (!Viewer.isMedia(abs)) {
     try {
       content = String((await getOn(at, url(''))).content ?? '');
     } catch {
@@ -233,7 +233,7 @@ async function openReadOnly(ws, abs, url, at) {
   $('fvoverlay').classList.add('on');
   Split.start('file');
   notes();
-  if (content == null) viewer().image(abs, url(at.base));
+  if (content == null) viewer().media(abs, url(at.base));
   else viewer().showText(abs, content);
   // The same two steps `show` takes, or a handoff `.md` opened as source under a
   // button that said it was rendered, and the first press seemed to do nothing.
@@ -336,8 +336,8 @@ function renderHead(/** @type {boolean} */ drawn) {
   $('fvback').title = prev ? `Back to ${prev.path}  (Esc)` : '';
   const can = drawn && viewer().renderable();
   $('fvmode').hidden = !can;
-  // A picture has no source to edit, and the editor's refusal would say so late.
-  $('fvedit').hidden = (drawn && viewer().isImage()) || state.scratch || viewer().readOnly();
+  // A picture or a sound has no source to edit, and the editor's refusal would say so late.
+  $('fvedit').hidden = (drawn && viewer().isMedia()) || state.scratch || viewer().readOnly();
   const html = viewer().kind() === 'html';
   $('fvmode').textContent = state.rendered ? 'Source' : html ? 'Preview' : 'Rendered';
   $('fvmode').title = state.rendered
@@ -351,6 +351,7 @@ export async function close() {
   // without asking, which is the one thing the editor exists to refuse.
   if (Editor.isOpen() && !await Editor.close()) return false;
   closeSeek();
+  viewer().hush();
   state.open = false;
   state.pinned = false;
   state.trail = [];
@@ -634,7 +635,7 @@ const bar = { on: false, hits: [], at: -1 };
  *  is what pressing the chord again means everywhere else. */
 export function seek() {
   if (!state.open) return;
-  if (viewer().isImage() && !Editor.isOpen()) return toast('a picture has nothing to search', true);
+  if (viewer().isMedia() && !Editor.isOpen()) return toast('nothing to search in this file', true);
   bar.on = true;
   $('fvseek').hidden = false;
   seekChrome();

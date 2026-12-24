@@ -4180,6 +4180,39 @@ try {
   check(await page.$eval('#fvedit', (b) => /** @type {HTMLElement} */ (b).hidden), 'and it offers no edit')
   await page.keyboard.press('Escape')
 
+  /* --- an audio file plays ---------------------------------------------------- */
+
+  /* Three seconds of silence, written here. Asserted on it playing and seeking rather
+     than on the element, for the reason the image gives; and a closed pane is
+     hidden, not emptied, so it has to be told to stop. */
+  const wav = Buffer.alloc(44 + 16000 * 3)
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34)
+  wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40)
+  fs.writeFileSync(path.join(t.worktreePath('page'), 'clip.wav'), wav)
+  await t.api('POST', '/api/host/open', {
+    url: `orchestrator://open?file=${encodeURIComponent(path.join(t.worktreePath('page'), 'clip.wav'))}`,
+  })
+  const says3 = await page.waitForFunction(() => document.getElementById('fvwhere')?.textContent === '0:03',
+    null, { timeout: 5000 }).then(() => true, () => false)
+  check(says3, 'an audio file opens in a player, and the header says its length')
+  check(await page.$eval('#fvedit', (b) => /** @type {HTMLElement} */ (b).hidden), 'and it offers no edit')
+  const played = await page.evaluate(async () => {
+    const a = /** @type {HTMLAudioElement | null} */ (document.querySelector('#fvsrc audio.fvaudio'))
+    if (!a) return 'no player'
+    a.muted = true
+    a.currentTime = 1
+    await a.play()
+    await new Promise((r) => setTimeout(r, 400))
+    return !a.paused && a.currentTime > 1 && a.currentTime < 3
+  }).catch((e) => String(e))
+  check(played === true, `and it plays from where you seek, got ${played}`)
+  await page.keyboard.press('Escape')
+  const hushed = await page.waitForFunction(() => !document.querySelector('#fvoverlay.on')
+    && document.querySelector('audio.fvaudio')?.paused !== false, null, { timeout: 5000 }).then(() => true, () => false)
+  check(hushed, 'and closing the pane stops it')
+
   /* --- a link in a rendered page opens above it --------------------------------- */
 
   /* **The page you followed a link from is kept, not replaced.** Relative links

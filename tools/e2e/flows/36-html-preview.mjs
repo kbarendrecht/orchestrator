@@ -60,7 +60,7 @@ export async function run(t) {
      preview's file rules are not these; what this must never do is serve a
      workspace's HTML from the daemon's origin, where it would run as the app. */
   fs.writeFileSync(path.join(t.repo, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'))
-  const image = (rel) => fetch(`${base}/api/file/image?workspace=main&path=${encodeURIComponent(rel)}`)
+  const image = (rel) => fetch(`${base}/api/file/media?workspace=main&path=${encodeURIComponent(rel)}`)
   const png = await image('shot.png')
   assert.equal(png.status, 200)
   assert.equal(png.headers.get('content-type'), 'image/png')

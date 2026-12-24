@@ -910,14 +910,14 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         // A review of someone else's PR, from the review queue's menu.
         .route("/api/pr/:number/review", post(review_api::pr_review))
         .route("/api/preview", post(orchd::preview::open))
-        .route("/api/file/image", get(orchd::preview::image))
+        .route("/api/file/media", get(orchd::preview::media))
         .route(
-            "/api/scratchpad/image",
-            get(orchd::preview::scratchpad_image),
+            "/api/scratchpad/media",
+            get(orchd::preview::scratchpad_media),
         )
         .route("/api/scratchpad/file", get(orchd::preview::scratchpad_file))
         .route("/api/outside/file", get(orchd::preview::outside_text))
-        .route("/api/outside/image", get(orchd::preview::outside_image))
+        .route("/api/outside/media", get(orchd::preview::outside_media))
         .route("/api/workspace/:id/changed", get(api::workspace_changed))
         // Outside `/api/`: a sandboxed frame reads it, on a token of its own.
         .route("/preview/:token/*path", get(orchd::preview::serve))

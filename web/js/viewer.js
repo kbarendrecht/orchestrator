@@ -29,9 +29,12 @@ const MARGIN = 80;
  *  tokenises a line at a time here, so the cost is the band; the cap is about the
  *  fetch and the string, not the highlighting. */
 const HUGE = 512 * 1024;
-/** Files shown as a picture rather than as lines: what the daemon's image route
- *  serves, so the two cannot disagree about which files are pictures. */
-export const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i;
+/* Files shown as a picture or played, rather than drawn as lines: what the
+   daemon's media routes serve (`preview.rs`), so the two cannot disagree about
+   which files those are. */
+const AUDIO = /\.(ogg|oga|opus|mp3|wav|flac|m4a|aac)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i;
+export const isMedia = (/** @type {string} */ path) => IMAGE.test(path) || AUDIO.test(path);
 
 /** A path no workspace holds, as the pane shows it: workspace files are
  *  relative, and an outside or scratchpad file is the path as printed. */
@@ -68,6 +71,12 @@ export function toggleBlame() {
   } catch (err) { /* the switch still works for this page */ }
   for (const r of redraws) r();
 }
+
+/** `0:07`, `12:30`: how long a sound is. */
+const length = (/** @type {number} */ secs) => {
+  const s = Math.round(secs);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 /** `3d`, `5mo`, `2y`: how long ago, at the width a gutter has. */
 function age(/** @type {number} */ secs) {
@@ -114,7 +123,7 @@ export function create(on) {
    *  the checkout (#48), so it is shown and never written.
    *
    *  @type {{ file: Loaded | null, spot: Spot | null, from: number, to: number,
-   *           rowH: number, seq: number, mode: 'source' | 'markdown' | 'preview' | 'image',
+   *           rowH: number, seq: number, mode: 'source' | 'markdown' | 'preview' | 'media',
    *           ws: string | null, readOnly: boolean }} */
   const view = {
     file: null, spot: null, from: 0, to: 0, rowH: 0, seq: 0, mode: 'source', ws: null, readOnly: false,
@@ -463,7 +472,7 @@ export function create(on) {
     // The buffer's own menu while it is up: cut, copy, paste are its, and this
     // one's items would draw rows over it.
     if (held()) return;
-    const path = view.file?.path ?? (view.mode === 'image' ? on.path?.textContent : null);
+    const path = view.file?.path ?? (view.mode === 'media' ? on.path?.textContent : null);
     if (!path) return;
     const row = /** @type {HTMLElement | null} */ (
       /** @type {HTMLElement} */ (ev.target).closest?.('.fnrow'));
@@ -834,32 +843,41 @@ export function create(on) {
     on.mount.replaceChildren(frame);
   }
 
-  /** Show an image, fetched by the `<img>` itself from `/api/file/image`.
+  /** Show an image or play audio, fetched by the element itself from `/api/file/media`.
    *
    *  **Not through `/api/file`**, which refuses a binary file on purpose rather
    *  than mangle it into a string. `preview.rs` has the route and why it serves
-   *  pictures and nothing else.
+   *  these two and nothing else.
    *
    *  @param {string} ws @param {string} path */
-  function paintImage(ws, path) {
-    paintImageFrom(path, `${activeCheckout().base}/api/file/image?workspace=${encodeURIComponent(ws)}`
+  function paintMedia(ws, path) {
+    paintMediaFrom(path, `${activeCheckout().base}/api/file/media?workspace=${encodeURIComponent(ws)}`
       + `&path=${encodeURIComponent(path)}`);
   }
 
-  /** Show an image from any route that serves one, under `label`. A scratchpad
-   *  image is not in a workspace, so it has a route of its own; everything a
-   *  picture needs on screen is the same.
+  /** Show an image or play audio from any route that serves one, under `label`. A
+   *  scratchpad file is not in a workspace, so it has a route of its own;
+   *  everything it needs on screen is the same.
    *
    *  @param {string} label @param {string} src */
-  function paintImageFrom(label, src) {
+  function paintMediaFrom(label, src) {
     const path = label;
     const mine = ++view.seq;
     view.file = null;
     view.spot = null;
-    view.mode = 'image';
+    view.mode = 'media';
     noCrumbs();
     if (on.path) on.path.textContent = path;
-    if (on.where) on.where.textContent = 'image';
+    const box = el('div', 'fvmediabox');
+    const audio = AUDIO.test(path);
+    if (on.where) on.where.textContent = audio ? 'audio' : 'image';
+    box.appendChild(audio ? player(path, src, mine) : picture(path, src, mine));
+    on.mount.replaceChildren(box);
+    on.mount.scrollTop = 0;
+  }
+
+  /** @param {string} path @param {string} src @param {number} mine the `view.seq` it is drawn for */
+  function picture(path, src, mine) {
     const img = /** @type {HTMLImageElement} */ (el('img', 'fvimage'));
     img.alt = path;
     img.onload = () => {
@@ -870,10 +888,27 @@ export function create(on) {
       if (mine === view.seq) on.mount.replaceChildren(el('div', 'fnsay', `${path} could not be shown as an image`));
     };
     img.src = src;
-    const box = el('div', 'fvimagebox');
-    box.appendChild(img);
-    on.mount.replaceChildren(box);
-    on.mount.scrollTop = 0;
+    return img;
+  }
+
+  /** The webview's own player: it has the keys and the seek bar already.
+   *
+   *  @param {string} path @param {string} src @param {number} mine the `view.seq` it is drawn for */
+  function player(path, src, mine) {
+    const audio = /** @type {HTMLAudioElement} */ (el('audio', 'fvaudio'));
+    audio.controls = true;
+    audio.preload = 'metadata';
+    audio.setAttribute('aria-label', path);
+    // Unknown until the end for a file that does not say, so not only once.
+    audio.ondurationchange = () => {
+      if (mine === view.seq && on.where && Number.isFinite(audio.duration)) on.where.textContent = length(audio.duration);
+    };
+    // Which codecs play is the webview's: GStreamer's plugins on Linux.
+    audio.onerror = () => {
+      if (mine === view.seq) on.mount.replaceChildren(el('div', 'fnsay', `${path} could not be played: a format this app cannot decode, or over 100 MB`));
+    };
+    audio.src = src;
+    return audio;
   }
 
   /** What the file on screen can be rendered as, if anything. */
@@ -896,8 +931,11 @@ export function create(on) {
     /** `'markdown'`, `'html'` or `null`, for the button that says which. */
     kind,
 
-    /** Show an image from its own route; see [`paintImageFrom`]. */
-    image: paintImageFrom,
+    /** Show an image or play audio from its own route; see [`paintMediaFrom`]. */
+    media: paintMediaFrom,
+
+    /** Stop what is playing: a closed pane is hidden, not emptied, so it played on. */
+    hush: () => on.mount.querySelector('audio')?.pause(),
 
     /** Show text that is in no workspace, a scratchpad file, under `label`.
      *  With no workspace there is no ruler and no blame: `askChanges` and
@@ -913,8 +951,8 @@ export function create(on) {
       void askStructure();
     },
 
-    /** Whether a picture is on screen, which has no source to edit. */
-    isImage: () => view.mode === 'image',
+    /** Whether a picture or a player is on screen, which has no source to edit. */
+    isMedia: () => view.mode === 'media',
 
     /** Whether the file on screen may be shown and not written. */
     readOnly: () => view.readOnly,
@@ -956,7 +994,7 @@ export function create(on) {
      *
      *  @param {number} line @param {number} col @param {number} len */
     seek: (line, col, len) => {
-      if (!view.file || view.mode === 'image') return false;
+      if (!view.file || view.mode === 'media') return false;
       const [s, e] = byteRange(view.file.lines[line - 1] ?? '', col, col + len);
       paint({ line, col: s, len: e - s });
       return true;
@@ -965,7 +1003,7 @@ export function create(on) {
     /** Put line `line` in the middle, as lines. False when there is no text to
      *  move through: nothing loaded, or a picture. */
     goTo: (/** @type {number} */ line) => {
-      if (!view.file || view.mode === 'image') return false;
+      if (!view.file || view.mode === 'media') return false;
       paint({ line, col: 0, len: 0 });
       return true;
     },
@@ -981,8 +1019,8 @@ export function create(on) {
      *  @param {Spot} spot */
     async show(ws, path, spot) {
       view.ws = ws;
-      if (IMAGE.test(path)) {
-        paintImage(ws, path);
+      if (isMedia(path)) {
+        paintMedia(ws, path);
         return true;
       }
       if (view.file?.path !== path) {

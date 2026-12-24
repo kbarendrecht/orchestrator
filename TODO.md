@@ -472,7 +472,7 @@ this file, which churned it from every build; that feature is gone.
   whose agents write screenshots, that is the one file type you most want to look
   at without leaving the window.
 
-  Showing one image is done (`/api/file/image`, painted by `viewer.js`).
+  Showing one image is done (`/api/file/media`, painted by `viewer.js`).
 
   **Differing one** is the part with a design question rather than a mechanism.
   Side by side is the least surprising, a slider or an onion-skin reads better for
