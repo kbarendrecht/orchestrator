@@ -48,6 +48,81 @@ export function pathsIn(text) {
   return out;
 }
 
+/** The absolute paths in `text` that may have a space in them, as candidates:
+ *  the caller asks which exist, and [`settle`] drops the rest.
+ *
+ *  **Prose does not say where such a path ends**, and `/tmp/a web/b.js` is two
+ *  paths as often as one. So nothing here decides: [`pathsIn`] still offers the
+ *  pieces, this offers them joined, and the one that is there wins.
+ *
+ *  Three spellings. Between quotes, everything up to the closing one. Escaped as
+ *  a shell does (`Application\ Support`), the backslash taken out of `path`. Bare,
+ *  a space is crossed only into a piece with a slash of its own, so a sentence
+ *  after a path is not asked about word by word. The cost: a bare
+ *  `/tmp/my notes.md` stays text.
+ *
+ *  Absolute (or `~/`) only, because that start is what says a path began.
+ *
+ *  @param {string} text
+ *  @returns {{ kind: 'path', start: number, end: number, path: string, line: number,
+ *              last: number, col: number, spaced: true }[]} */
+export function spacedPathsIn(text) {
+  /** @type {ReturnType<typeof spacedPathsIn>} */
+  const out = [];
+  const offer = (/** @type {number} */ start, /** @type {string} */ run) => {
+    const found = read(run);
+    if (!found || !found.path.includes(' ')) return;
+    if (out.some((o) => o.start === start + found.start && o.end === start + found.end)) return;
+    out.push({
+      ...found, kind: 'path', spaced: true, path: found.path.replaceAll('\\ ', ' '),
+      start: start + found.start, end: start + found.end,
+    });
+  };
+  for (const m of text.matchAll(QUOTED)) offer((m.index ?? 0) + 1, m[2] ?? '');
+  for (const m of text.matchAll(ABSOLUTE)) {
+    const start = m.index ?? 0;
+    let end = start + m[0].length;
+    for (let joins = 0; joins < MAX_JOINS && text[end] === ' '; joins++) {
+      const escaped = text[end - 1] === '\\';
+      // A full stop or a line number is where a path ended.
+      if (!escaped && /[.:]$|:\d/.test(text.slice(start, end))) break;
+      let to = end + 1;
+      while (to < text.length && isRun(text[to] ?? '')) to++;
+      const piece = text.slice(end + 1, to);
+      if (!piece || (!escaped && !/^[^/~].*\//.test(piece))) break;
+      end = to;
+      offer(start, text.slice(start, end));
+    }
+  }
+  return out;
+}
+
+/** A quoted absolute path with a space in it, as `shell_quote` in `voice.rs` and
+ *  most prose write one. */
+const QUOTED = /(?<!\w)(['"`])((?:~\/|\/)[^'"`\n]* [^'"`\n]*)\1(?!\w)/g;
+/** The run that starts an absolute path. */
+const ABSOLUTE = /(?<![\w./~@+\-\\:])(?:~\/|\/)[\w./~@+\-\\:]*/g;
+/** How many spaces one path may cross, since each is a question to the daemon. */
+const MAX_JOINS = 4;
+
+/** `hits` once it is known which exist: a joined path that is there replaces what
+ *  it covers, the longest first, and one that is not leaves its pieces standing.
+ *
+ *  @template {{ start: number, end: number, spaced?: boolean }} H
+ *  @param {H[]} hits
+ *  @param {(h: H) => boolean} exists
+ *  @returns {H[]} */
+export function settle(hits, exists) {
+  const over = (/** @type {H} */ a, /** @type {H} */ b) => a.start < b.end && b.start < a.end;
+  /** @type {H[]} */
+  const won = [];
+  const joined = hits.filter((h) => h.spaced && exists(h));
+  for (const h of joined.sort((a, b) => (b.end - b.start) - (a.end - a.start))) {
+    if (!won.some((w) => over(w, h))) won.push(h);
+  }
+  return hits.filter((h) => won.includes(h) || (!h.spaced && !won.some((w) => over(w, h))));
+}
+
 /** A run is path characters plus the colons that may carry a line number. The
  *  colons are taken here and judged in `read`, because `foo.js:12` is one run to
  *  the eye and two to a scanner that stops at punctuation. */
@@ -270,10 +345,11 @@ export function slashCommandsIn(text) {
  *  is then not a path link there; it is rare in prose, and `/tmp/x` still is one.
  *
  *  @param {string} text
- *  @param {{ story?: string | null, slash?: boolean }} [opts] the story ref prefix,
- *    see [`refsIn`], and whether slash commands are candidates
+ *  @param {{ story?: string | null, slash?: boolean, spaced?: boolean }} [opts] the
+ *    story ref prefix, see [`refsIn`]; whether slash commands are candidates; and
+ *    whether [`spacedPathsIn`] is, which overlap their pieces until [`settle`]
  *  @returns {({ kind: 'path', start: number, end: number, path: string, line: number,
- *               last: number, col: number }
+ *               last: number, col: number, spaced?: boolean }
  *           | { kind: 'url', start: number, end: number, url: string, bare?: boolean }
  *           | { kind: 'ref', start: number, end: number, ref: string }
  *           | { kind: 'git', start: number, end: number, name: string, sha: boolean }
@@ -290,7 +366,8 @@ export function linksIn(text, opts = {}) {
   const first = [...cmds, ...urls, ...slashes];
   const taken = [...first, ...pathsIn(text).filter(free(first))];
   const all = [...taken, ...refsIn(text, opts.story).filter(free(taken))];
-  return [...all, ...shasIn(text).filter(free(all))].sort((a, b) => a.start - b.start);
+  const spaced = opts.spaced ? spacedPathsIn(text).filter(free(first)) : [];
+  return [...all, ...shasIn(text).filter(free(all)), ...spaced].sort((a, b) => a.start - b.start);
 }
 
 /** The commit shas in `text`, as candidates: git decides, through the caller.

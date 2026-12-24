@@ -334,7 +334,9 @@ const started = async () => {
        the line discipline holds each report until a newline that never comes.
        The rows go to the top of a cleared screen and the size to `<file>.size`,
        so the test can find them by cell: a macOS agent pane is a canvas, with no
-       text in the DOM to measure. */
+       text in the DOM to measure.
+       A path in `<file>.path` is printed below them, broken at its space the way
+       Claude Code wraps a word: a real line break and an indent. */
     const asked = buf.match(/^mouse (\S+)[\r\n]/)
     if (asked) {
       buf = ''
@@ -343,6 +345,11 @@ const started = async () => {
       fs.writeFileSync(mouseLog, '')
       process.stdin.setRawMode?.(true)
       process.stdout.write('\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[Hplain words only\r\nChanged deep.txt:2 in place\r\n')
+      if (fs.existsSync(`${mouseLog}.path`)) {
+        const [head, tail] = fs.readFileSync(`${mouseLog}.path`, 'utf8').split(' ')
+        const lead = 'wrote '.padEnd(process.stdout.columns - head.length - 5)
+        process.stdout.write(`${lead}${head}\r\n  ${tail}\r\n`)
+      }
       return
     }
     let nl

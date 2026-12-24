@@ -6,7 +6,7 @@ import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyText, el, mark, note, openMen
 import { appZoom, wheelScale } from './zoom.js';
 import { fontStack, theme } from './theme.js';
 import { termColours } from './palette.js';
-import { branchy, continues, linksIn } from './pathlink.js';
+import { branchy, continues, linksIn, settle } from './pathlink.js';
 
 
 /** A client that watches without reshaping what it watches.
@@ -330,7 +330,7 @@ function linkPaths(term, checkout, target) {
        their work in two places, and a ref means what its own repo says. */
     const story = snapshotOf(checkout.path)?.story_prefix ?? null;
     // A slash command is a skill only to an agent, and a click has to be able to type it.
-    return linksIn(text, { story, slash: agent && !!commandClick })
+    return linksIn(text, { story, slash: agent && !!commandClick, spaced: !!pathCheck })
       .filter((h) => (h.kind !== 'path' || pathClick) && (h.kind !== 'cmd' || commandClick));
   };
   /* **A click on a link is ours, and the program in the pty never sees it.**
@@ -368,16 +368,19 @@ function linkPaths(term, checkout, target) {
   const claim = (/** @type {MouseEvent} */ e) => {
     const spot = term.element && cellUnder(term, term.element, e, agent);
     if (!spot) return null;
-    const paths = matched(spot.found.text).filter((h) => h.kind === 'path');
+    const paths = matched(spot.found.text).flatMap((h) => (h.kind === 'path' ? [h] : []));
     if (!paths.length) return null;
-    const hit = paths.find((h) => spot.at >= h.start && spot.at < h.end);
+    // More than one where a path may have a space in it: the joined path and its piece.
+    const under = paths.filter((h) => spot.at >= h.start && spot.at < h.end);
     return (/** @type {MouseEvent} */ ev) => {
-      if (hit?.kind !== 'path' || !pathClick) return;
+      if (!under.length || !pathClick) return;
       if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > DRAG_PX) return;
       const open = pathClick;
-      const asked = pathCheck ? pathCheck({ checkout: checkout.path, target, paths: [hit.path] }) : Promise.resolve([true]);
+      const asked = pathCheck ? pathCheck({ checkout: checkout.path, target, paths: under.map((h) => h.path) }) : Promise.resolve([true]);
       void asked.then((ok) => {
-        if (ok[0]) open({ checkout: checkout.path, target, path: hit.path, line: hit.line, last: hit.last, col: hit.col, ev });
+        const there = (/** @type {typeof under[number]} */ h) => !!ok[under.indexOf(h)];
+        const hit = settle(under, there).find(there);
+        if (hit) open({ checkout: checkout.path, target, path: hit.path, line: hit.line, last: hit.last, col: hit.col, ev });
       }, () => {});
     };
   };
@@ -541,7 +544,7 @@ function linkPaths(term, checkout, target) {
       void pathCheck({ checkout: checkout.path, target, paths: asked.map(named) })
         .then((ok) => {
           if (ask !== newest) return;
-          viaGit(hits.flatMap((h) => {
+          viaGit(settle(hits, (h) => !!ok[asked.indexOf(h)]).flatMap((h) => {
             const i = asked.indexOf(h);
             if (i < 0) return [h];
             if (h.kind === 'path') {

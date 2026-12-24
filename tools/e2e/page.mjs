@@ -3865,6 +3865,26 @@ try {
     check(!!shown && shown.readOnly, `and a click shows it read-only, got ${JSON.stringify(shown)}`)
     await page.click('#fvclose').catch(() => {})
   }
+  /* **And one with a space in a folder**, which is every file under the macOS
+     config dir. The matcher offers the pieces and the whole, and the daemon's
+     answer picks the whole. */
+  const spacedOut = path.join(outside, 'My Docs/p/r.txt')
+  fs.mkdirSync(path.dirname(spacedOut), { recursive: true })
+  fs.writeFileSync(spacedOut, 'r\n')
+  await focusTerm()
+  await page.keyboard.type(`printf 'saw %s too\\n' '${spacedOut}'`)
+  await page.keyboard.press('Enter')
+  // The piece before the space, which alone is a file that is not there.
+  const spacedAt = await pointAt(`saw ${spacedOut} too`, 4, 4 + spacedOut.indexOf(' '))
+  const spacedLinked = await hoverLink(spacedAt).then(() => true, () => false)
+  check(spacedLinked, 'a path with a space in a folder is underlined')
+  if (spacedLinked) {
+    await page.mouse.click(spacedAt.x, spacedAt.y)
+    const shown = await page.waitForFunction((want) => document.getElementById('fvpath')?.textContent === want,
+      spacedOut, { timeout: 5000 }).then(() => true, () => false)
+    check(shown, 'and a click opens the whole path')
+    await page.click('#fvclose').catch(() => {})
+  }
   fs.rmSync(outside, { recursive: true, force: true })
   await t.api('POST', `/api/process/${folderShell}/close`).catch(() => {})
 
@@ -3890,6 +3910,11 @@ try {
   await page.waitForSelector(`#rail .sess[data-id="${mouser}"]`, { timeout: 5000 })
   await page.click(`#rail .sess[data-id="${mouser}"]`)
   const agentLog = path.join(path.dirname(reported), 'agent')
+  const spacedDir = fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'orchd-s-'))
+  const wrappedPath = path.join(spacedDir, 'My Docs/plans/report.txt')
+  fs.mkdirSync(path.dirname(wrappedPath), { recursive: true })
+  fs.writeFileSync(wrappedPath, 'r\n')
+  fs.writeFileSync(`${agentLog}.path`, wrappedPath)
   /* Typed until the fake has made its log: the fake prints nothing at start, so
      there is no prompt to wait for, and a line typed before the socket is up is
      lost. */
@@ -3943,6 +3968,21 @@ try {
     `an agent row with a path is ours, beside the path and before the underline, got ${JSON.stringify({ plainSent, besideSent, besideOpened, earlyOpened, earlySent })}`)
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('#fvoverlay.on'), null, { timeout: 5000 }).catch(() => {})
+
+  /* **A path wrapped at its space opens whole**, from the row it carries on to. */
+  const beforeWrapped = agentSent()
+  const wrappedAt = await cellOf(4, 6)
+  await page.waitForTimeout(600)
+  await page.mouse.move(wrappedAt.x, wrappedAt.y)
+  await page.mouse.click(wrappedAt.x, wrappedAt.y)
+  const wrappedOpened = await page.waitForFunction((want) => !!document.querySelector('#fvoverlay.on')
+    && document.getElementById('fvpath')?.textContent === want, wrappedPath, { timeout: 5000 })
+    .then(() => true, () => false)
+  check(wrappedOpened && agentSent() === beforeWrapped,
+    'an agent path wrapped at the space in it opens whole, and the agent sees no click')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('#fvoverlay.on'), null, { timeout: 5000 }).catch(() => {})
+  fs.rmSync(spacedDir, { recursive: true, force: true })
 
   /* **A drag from that row selects**, because those are the rows people copy
      from, and the selection is the pane's own: the agent still sees nothing, so

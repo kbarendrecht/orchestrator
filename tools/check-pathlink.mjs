@@ -12,7 +12,7 @@
 // half of every sentence Claude Code writes, and an affordance that is wrong four
 // times out of five is one people learn to ignore.
 
-import { branchy, continues, folders, hoverText, level, linksIn, matching, pathsIn } from '../web/js/pathlink.js'
+import { branchy, continues, folders, hoverText, level, linksIn, matching, pathsIn, settle } from '../web/js/pathlink.js'
 
 let failed = false
 const check = (ok, what) => {
@@ -112,6 +112,27 @@ check(
   many.length === 2 && many[0].path === 'web/js/a.js' && many[1].line === 4,
   `two paths in one line, got ${JSON.stringify(many.map((m) => m.path))}`,
 )
+
+// --- and a path with a space in it, which only the disk can settle -------------
+
+/** What is left of `text` once `there` is what exists, as the underlined text. */
+const settled = (text, ...there) => settle(linksIn(text, { spaced: true, slash: true }), (h) => there.includes(h.path))
+  .map((h) => text.slice(h.start, h.end)).join(' | ')
+const voice = '/Users/me/Library/Application Support/orchd/voice/a.md'
+const escaped = voice.replace(' ', '\\ ')
+check(settled(voice, voice) === voice, 'a path with a space in a folder is one link')
+check(settled(`see '${voice}'.`, voice) === voice, 'in quotes too, without the quotes')
+check(settled(`see ${escaped} now`, voice) === escaped, 'and escaped, looked up without the backslash')
+check(settled(`in ${voice}:12, there`, voice) === `${voice}:12`, 'with its line')
+check(settled("'/tmp/my notes.md'", '/tmp/my notes.md') === '/tmp/my notes.md', 'a quoted name may have one')
+check(settled('/tmp/my\\ notes.md', '/tmp/my notes.md') === '/tmp/my\\ notes.md', 'and an escaped one')
+check(settled('/x/A B/c D/e', '/x/A B/c D/e', '/x/A B/c') === '/x/A B/c D/e', 'two spaces, and the longest that is there wins')
+check(settled('compare /tmp/a web/js/b.js', '/tmp/a', 'web/js/b.js') === '/tmp/a | web/js/b.js',
+  'two paths beside each other stay two')
+check(!linksIn('in /tmp/a. web/js/b.js', { spaced: true }).some((h) => h.spaced), 'a full stop ends a path')
+check(!linksIn('/tmp/a:3 web/js/b.js', { spaced: true }).some((h) => h.spaced), 'and so does a line number')
+check(!linksIn('/tmp/a and some more words', { spaced: true }).some((h) => h.spaced), 'words after a path are not asked about')
+check(settled('/research web/js/b.js', '/research web/js/b.js') === '/research | web/js/b.js', 'a slash command is not a folder')
 
 // --- and the URLs, which the daemon opens rather than the file pane -----------
 

@@ -198,6 +198,17 @@ replaces its links. **The right-click reads that answer rather than asking
 again**, because it has to decide in the event whether to take the menu from the
 drawer's: the path menu opens where an underline is, and nowhere else.
 
+**A path with a space in it is offered whole and in pieces, and the disk picks.**
+Every file under the macOS config dir has one (`Application Support`), so a voice
+transcript's path was two halves that were not there and no underline at all.
+Nothing in `/tmp/a web/b.js` says whether it is one path or two, so
+`spacedPathsIn` adds the joined candidates, `onPathCheck` answers for all of them,
+and `settle` keeps the longest that exists. Absolute paths only, and a bare space
+is crossed only into a piece with a slash, so `/tmp/my notes.md` needs quotes or a
+backslash. A top folder with a space (`/My Files/x`) reads as a slash command in
+an agent pane, quoted or not. A path whose first half ends within a cell of
+the edge loses its space in the join (`continues`) and is not found.
+
 **A click on a link is kept from the program, because xterm would send it to both.**
 With mouse reporting on, xterm reports a click to whatever asked for `?1000h` *and*
 opens the link; only Shift (Option on macOS) withholds the report, and on macOS
