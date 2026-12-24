@@ -1018,7 +1018,7 @@ try {
      they were written for. */
   const savedOrder = await page.evaluate(() => localStorage.getItem('orch.sessionOrder'))
   const grouping = await page.evaluate(async () => {
-    const tree = () => [...document.querySelectorAll('#rail .sess[data-list="tree"][data-id]')]
+    const tree = () => [...document.querySelectorAll('#rail .sess[data-id]')]
     const [onto, from] = tree()
     if (!onto || !from) return { skipped: true }
     const ontoId = onto.getAttribute('data-id')
@@ -1047,6 +1047,23 @@ try {
     }, grouping, { timeout: 5000 }).then((h) => h.jsonValue(), () => null)
     check(grouped === grouping.ontoName,
       `the drop makes a group named after the row it landed on, with both rows under it, got ${JSON.stringify(grouped)}`)
+
+    /* **A long name is cut inside a group too.** The members' box took its width
+       from the longest name, so the row ran past the rail and its marks and state
+       word were off the edge. Measured in the call that sets the name, before a
+       snapshot can rebuild the row. */
+    const over = await page.evaluate(() => {
+      const row = document.querySelector('#rail .sess.member')
+      const name = row?.querySelector('.sess-name')
+      const box = document.querySelector('#rail .gbody')
+      if (!row || !name || !box) return null
+      const was = name.textContent
+      name.textContent = 'a session name far too long for the rail '.repeat(5)
+      const past = row.getBoundingClientRect().right - box.getBoundingClientRect().right
+      name.textContent = was
+      return past
+    })
+    check(over !== null && over <= 0, `a long name in a group is cut rather than widening its row, got ${over}px past`)
 
     /* **A fold moves.** The members stay in a shutting box for the length of the
        move and go after it, so a box that went shut with its rows still inside it
@@ -1618,10 +1635,6 @@ try {
   })
   check(drawn === true, 'a drawn icon is a real SVG node with its path')
 
-  /* **Last, and deliberately so.** The move below puts a session into main,
-     and the rail draws main's sessions and the worktrees' as two runs. The drag
-     above reorders *within* a run and refuses a drop across them, so running
-     this first left that drag aiming at the other side of the boundary. */
   /* --- a box is for destructive, and for nothing else ------------------------- */
 
   /* The rule is in `core.js` at `confirmBox`: a question is for work that cannot be
@@ -1761,6 +1774,42 @@ try {
     null, { timeout: 30_000 },
   )
   check((await asking()) !== true, 'moving a branch to main asks nothing — it is reversible')
+
+  /* **Main's session groups with a worktree's (#76).** They were two runs and a drop
+     across them was refused, so the session that started a worktree could not hold
+     it. Dropped onto main's row, then ended by a drag back out. */
+  const mixed = await page.evaluate(async () => {
+    const all = [...document.querySelectorAll('#rail .sess[data-id]')]
+    const onto = all.find((r) => r.querySelector('.sess-main'))
+    const from = all.find((r) => !r.querySelector('.sess-main'))
+    if (!onto || !from) return null
+    const b = onto.getBoundingClientRect()
+    const fire = (/** @type {Element} */ node, /** @type {string} */ type) => node.dispatchEvent(new DragEvent(type, {
+      bubbles: true, cancelable: true, clientY: b.top + b.height / 2, dataTransfer: new DataTransfer(),
+    }))
+    fire(from, 'dragstart')
+    fire(onto, 'dragover')
+    await new Promise((r) => setTimeout(r, 700))
+    fire(onto, 'dragover')
+    fire(onto, 'drop')
+    fire(from, 'dragend')
+    return [onto.getAttribute('data-id'), from.getAttribute('data-id')]
+  })
+  const together = !!mixed && await page.waitForFunction((want) => {
+    const members = [...document.querySelectorAll('#rail .sess.member')]
+    return members.map((r) => r.getAttribute('data-id')).join('|') === want && !!members[0].querySelector('.sess-main')
+  }, mixed.join('|'), { timeout: 5000 }).then(() => true, () => false)
+  check(together, `a worktree session held on main's groups with it, got ${JSON.stringify(mixed)}`)
+  await page.evaluate((id) => {
+    const from = document.querySelector(`#rail .sess.member[data-id="${id}"]`)
+    const head = document.querySelector('#rail .ghead')
+    if (!from || !head) return
+    const y = head.getBoundingClientRect().top + 2
+    for (const [node, type] of [[from, 'dragstart'], [head, 'dragover'], [head, 'drop'], [from, 'dragend']]) {
+      node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientY: y, dataTransfer: new DataTransfer() }))
+    }
+  }, mixed?.[1])
+  await page.waitForFunction(() => !document.querySelector('#rail .ghead'), null, { timeout: 5000 })
 
   const del = await rowMenu('delete')
   check(!!del, 'the row offers a delete')
@@ -4461,9 +4510,8 @@ try {
 
   /* --- a worktree being cut sits where it will land ------------------------- */
 
-  /* A new session goes to the top of its own group, and main's group is drawn
-     above the worktrees'. The placeholder used to go above everything, so the row
-     you were watching jumped down past main the moment the worktree was done. */
+  /* A new session goes to the top of the list, main's sessions included, so that is
+     where its placeholder sits: the row you watch must not jump when it is done. */
   await page.$eval('body', (b) => /** @type {HTMLElement} */ (b).focus())
   const wasOn = await page.$eval('#rail .sess[aria-current="true"]', (r) => r.getAttribute('data-id'))
     .catch(() => null)
@@ -4475,7 +4523,7 @@ try {
     const rows = [...document.querySelectorAll('#rail .sess')]
     const at = rows.findIndex((r) => r.classList.contains('starting'))
     return at < 0 ? null : {
-      at, lastMain: rows.map((r) => !!r.querySelector('.sess-main')).lastIndexOf(true),
+      at,
       // What is on screen while the cut runs: the session you were in.
       on: document.querySelector('#rail .sess[aria-current="true"]')?.getAttribute('data-id') ?? null,
       placeholder: !document.getElementById('termstarting')?.hidden,
@@ -4483,8 +4531,7 @@ try {
   }, null, { timeout: 5000, polling: 'raf' })
     .then((h) => h.jsonValue())
     .catch(() => null)
-  check(!!placed && placed.lastMain >= 0 && placed.at > placed.lastMain,
-    `a worktree being cut sits below main's rows, got ${JSON.stringify(placed)}`)
+  check(placed?.at === 0, `a worktree being cut sits at the top of the list, got ${JSON.stringify(placed)}`)
   check(!!placed && !!wasOn && placed.on === wasOn && !placed.placeholder,
     `the session you were in stays on screen while a worktree is cut, got ${JSON.stringify({ wasOn, placed })}`)
   await page.waitForFunction(() => !document.querySelector('#rail .sess.starting'), null, { timeout: 20_000 })
@@ -4494,6 +4541,8 @@ try {
     return on && on !== was ? on : null
   }, wasOn, { timeout: 10_000 }).then((h) => h.jsonValue()).catch(() => null)
   check(!!landedOn, 'and the new session takes the screen when it is up')
+  check(await page.$eval('#rail .sess[data-id]', (r) => r.getAttribute('data-id')) === landedOn,
+    'and its row stays at the top, where the placeholder was')
 
   /* --- a big ignored folder is named, and a path into it still opens (#44) --- */
 

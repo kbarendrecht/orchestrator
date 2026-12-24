@@ -720,7 +720,9 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    while it moves or is shut — see `groupBody` in rail.js for why. */
 .gbody{display:grid;grid-template-rows:1fr;transition:grid-template-rows .18s ease-out,opacity .18s ease-out}
 .gbody.shut{grid-template-rows:0fr;opacity:0}
-.gbody-in{min-height:0}
+/* `min-width:0`, or the longest name sets the column's width and pushes every
+   member's marks and state past the rail's edge instead of being cut itself. */
+.gbody-in{min-width:0;min-height:0}
 .gbody.moving>.gbody-in,.gbody.shut>.gbody-in{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.gbody{transition:none}}
 .sess-row{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;height:var(--sess-h)}

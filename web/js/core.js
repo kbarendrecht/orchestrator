@@ -1945,12 +1945,6 @@ export const creating = () => creatingWhat;
 let creatingWhere = null;
 export const creatingIn = () => creatingWhere;
 
-/** Whether the create in flight lands in main, so its placeholder can sit where
- *  the session will: a new row goes to the top of its own group (`inRailOrder`),
- *  and main's group is drawn above the worktrees'. */
-let creatingMain = false;
-export const creatingIntoMain = () => creatingMain;
-
 /** Whether the centre pane is still about the create in flight.
  *
  *  **A create is not a modal, and it used to behave like one.** The overlay covers
@@ -1990,14 +1984,13 @@ export function onCreatingChange(/** @type {(what: string | null) => void} */ fn
  *  because the interesting frame is the one where the button goes dead — the
  *  snapshot that would have redrawn it is not promised to arrive while a worktree
  *  is being cut. */
-async function asTheOnlyCreate(/** @type {string} */ what, /** @type {Target} */ where, /** @type {boolean} */ intoMain, /** @type {() => Promise<any>} */ go) {
+async function asTheOnlyCreate(/** @type {string} */ what, /** @type {Target} */ where, /** @type {() => Promise<any>} */ go) {
   if (creatingWhat) {
     toast(`still ${creatingWhat}`);
     return;
   }
   creatingWhat = what;
   creatingWhere = where.path;
-  creatingMain = intoMain;
   // The placeholder only when there is nothing else on screen to keep; the new
   // session follows when it is up, either way.
   startingWatched = !selected;
@@ -2008,7 +2001,6 @@ async function asTheOnlyCreate(/** @type {string} */ what, /** @type {Target} */
   } finally {
     creatingWhat = null;
     creatingWhere = null;
-    creatingMain = false;
     for (const fn of creatingListeners) fn(null);
   }
 }
@@ -2018,8 +2010,7 @@ async function asTheOnlyCreate(/** @type {string} */ what, /** @type {Target} */
  *  @param {import('../repo').Agent} [agent] which agent; the one picked last when absent */
 export async function newSession(workspace, where, agent) {
   const target = where ?? activeCheckout();
-  const intoMain = workspace === mainWorkspace(snapshotOf(target.path) ?? snap)?.id;
-  await asTheOnlyCreate('starting a session', target, intoMain, async () => {
+  await asTheOnlyCreate('starting a session', target, async () => {
     try {
       const r = await callOn(target, '/api/session', agent ? { workspace, agent } : { workspace });
       if (startingWatched || startingFollow) setPendingSelect(r.session);
@@ -2050,7 +2041,7 @@ export async function newWorktree(named, where, agent) {
   // take to type, and holding the claim across it would disable the `+` on a
   // dialog you might cancel.
   const target = where ?? activeCheckout();
-  await asTheOnlyCreate(name ? `creating worktree ${name}` : 'creating a worktree', target, false, async () => {
+  await asTheOnlyCreate(name ? `creating worktree ${name}` : 'creating a worktree', target, async () => {
     try {
       const r = await callOn(target, '/api/worktree', { ...(name ? { name } : {}), ...(agent ? { agent } : {}) });
       /* **Only if you are still watching it.** Landing you on what you asked for is

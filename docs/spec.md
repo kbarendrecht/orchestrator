@@ -729,14 +729,14 @@ constantly, which is why it earns the top edge over an ambient PR list.
 
 ### Rail (left)
 
-Three groups, main pinned first:
+Two groups:
 
-1. **Main checkout** — one session, occupancy indicator.
-2. **Worktrees** — session rows: dot, name, then a detail line (state, duration,
-   PR number). Two lines each. No dirty-file count — that lives in the right
+1. **Sessions** — main's and the worktrees' in one list, in the order you drag them
+   into, with an `M` on a row in the main checkout. Session rows: dot, name, then a
+   detail line (state, duration, PR number). Two lines each. No dirty-file count — that lives in the right
    column, one click away, and duplicating it here costs width on every row to
    answer a question you only ask about the session you have selected.
-3. **PRs** — every open PR authored by you. One line each: dot, number, title.
+2. **PRs** — every open PR authored by you. One line each: dot, number, title.
    Rows for PRs that already have a session are dimmed and act as jump links to
    that session; the rest are the working set, since PRs usually outlive their
    worktree.
