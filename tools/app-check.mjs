@@ -553,6 +553,10 @@ try {
     const run = (/** @type {string} */ cmd, /** @type {string[]} */ args) => new Promise((resolve, reject) =>
       execFile(cmd, args, (e, out, err) => (e ? reject(new Error(`${cmd} ${args.join(' ')}: ${err || e.message}`)) : resolve(String(out).trim()))))
     const alive = (/** @type {number} */ pid) => { try { process.kill(pid, 0); return true } catch { return false } }
+    // Open first: a project still starting is not one the restart waits for.
+    await until('the checkout to be open before the restart', async () => {
+      try { return await childOf(host) } catch { return null }
+    })
     const tokenAt = host.token
     const daemonAt = Number(childPid())
     const app = Number(await run('ps', ['-o', 'ppid=', '-p', String(daemonAt)]))
