@@ -100,6 +100,62 @@ pub fn read(kind: EnvSourceKind, cwd: &Path) -> Vec<(String, String)> {
     json_object(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// What gives a machine a Claude Code version in every directory. Global, because a
+/// project's own `mise.toml` is its team's file, and a project that pins a version
+/// still wins over this one.
+const SET_CLAUDE: [&str; 4] = ["mise", "use", "-g", "claude-code@latest"];
+
+/// Long enough to download Claude Code (157 MB) on a slow line.
+const SET_CLAUDE_TIMEOUT_SECS: u64 = 600;
+
+/// [`set_claude`]'s command, as a person would type it.
+pub fn set_claude_command() -> String {
+    SET_CLAUDE.join(" ")
+}
+
+/// Give mise a Claude Code version, for a checkout where [`only_a_shim`] says it
+/// has none.
+pub fn set_claude(cwd: &Path) -> anyhow::Result<()> {
+    let argv = SET_CLAUDE.map(String::from);
+    let out = orchd_base::proc::run_bounded(
+        cwd,
+        SET_CLAUDE_TIMEOUT_SECS,
+        &argv,
+        "setting up Claude Code in mise",
+    )?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "{} failed: {}",
+            set_claude_command(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// Whether `program` is a mise shim here with nothing behind it, so running it
+/// prints "No version is set for shim" and exits.
+///
+/// mise puts a shim on PATH for every tool any directory uses, and `mise env` drops
+/// the installs this directory does not. **A shim alone is not the finding**: it
+/// falls through to a real binary later on the PATH, so any such binary answers no.
+///
+/// `env` is what [`read`] returned. Without a `PATH` in it mise said nothing about
+/// this directory, and neither does this.
+pub fn only_a_shim(kind: EnvSourceKind, env: &[(String, String)], program: &str) -> bool {
+    if kind != EnvSourceKind::Mise {
+        return false;
+    }
+    let Some((_, path)) = env.iter().find(|(k, _)| k == "PATH") else {
+        return false;
+    };
+    let mut found = std::env::split_paths(path)
+        .filter_map(|dir| std::fs::canonicalize(dir.join(program)).ok())
+        .filter(|real| real.is_file())
+        .peekable();
+    found.peek().is_some() && found.all(|real| real.file_name().is_some_and(|f| f == "mise"))
+}
+
 /// A flat JSON object read as an environment, which is what both tools print.
 ///
 /// A non-string value is dropped rather than stringified: an environment holds
@@ -154,6 +210,36 @@ mod tests {
         assert!(json_object("").is_empty());
         assert!(json_object("mise ERROR config file is not trusted").is_empty());
         assert!(json_object("[1,2]").is_empty());
+    }
+
+    /// A shim counts only when no real binary is left for it to fall through to.
+    #[test]
+    fn a_shim_is_bare_only_with_nothing_behind_it() {
+        let dir = orchd_base::testutil::scratch("bare-shim");
+        let (shims, real) = (dir.join("shims"), dir.join("real"));
+        for d in [&shims, &real] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(dir.join("mise"), "").unwrap();
+        std::os::unix::fs::symlink(dir.join("mise"), shims.join("claude")).unwrap();
+        std::fs::write(real.join("claude"), "").unwrap();
+        let path = |dirs: &[&Path]| {
+            let joined = std::env::join_paths(dirs).unwrap();
+            vec![("PATH".to_string(), joined.into_string().unwrap())]
+        };
+        let bare = |env: &[(String, String)]| only_a_shim(EnvSourceKind::Mise, env, "claude");
+
+        assert!(bare(&path(&[&shims])));
+        assert!(!bare(&path(&[&shims, &real])), "it falls through");
+        assert!(!bare(&path(&[&real])), "not installed by mise");
+        assert!(!bare(&path(&[&dir])), "not installed at all");
+        assert!(!bare(&[]), "mise said nothing");
+        assert!(!only_a_shim(
+            EnvSourceKind::None,
+            &path(&[&shims]),
+            "claude"
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Guessing at a non-string would put the word `null` in an environment.

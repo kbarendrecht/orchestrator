@@ -889,8 +889,8 @@ impl AppState {
     /// Hand the boot preflight's findings to the state, once.
     ///
     /// Separate from the constructor because the check runs *before* the state
-    /// exists — it reads the config and the machine, not the daemon — and because
-    /// nothing else ever writes this: a missing `gh` is missing until somebody
+    /// exists — it reads the config and the machine, not the daemon. Only
+    /// [`Self::probe_agents`] adds to it, once and after this: a missing `gh` is missing until somebody
     /// installs one, and this daemon will not see that happen.
     pub async fn set_machine_warnings(&self, warnings: Vec<crate::machine::Warning>) {
         self.inner.write().await.machine = warnings;
@@ -906,39 +906,59 @@ impl AppState {
         let (main, source) = (self.cfg.main_checkout.clone(), self.cfg.env_source);
         // The last pick is read here too, off the runtime: `AppState::new` runs on
         // a tokio worker, where a `std::fs` read is not allowed.
-        let (found, last) = crate::proc::run_blocking("looking for the agents", move || {
-            let env = crate::env_source::read(source, &main);
-            let found = crate::agent::Agent::ALL
-                .into_iter()
-                .filter(|a| crate::pty::which(a.program(), &main, &env, &[]).is_ok())
-                .collect::<Vec<_>>();
-            (found, crate::store::load_last_agent(), env)
-        })
-        .await
-        .map(|(found, last, env)| {
-            // Asked now, while nothing waits on it: the hook trust is an
-            // `app-server` round trip, cached after the first, and otherwise the
-            // first Codex spawn of every start paid it before its pane opened.
-            // Detached, because auto-resume waits on this probe and must not wait
-            // on that round trip as well.
-            if found.contains(&crate::agent::Agent::Codex) {
-                let main = self.cfg.main_checkout.clone();
-                // A refusal here is the one every Codex spawn will give, so it is
-                // said once at boot too, where the reason is easiest to find.
-                tokio::task::spawn_blocking(move || {
-                    if let Err(e) = crate::codex::flags(&main, &env, &[]) {
-                        tracing::warn!("Codex sessions will be refused: {e:#}");
-                    }
-                });
-            }
-            (found, last)
-        })
-        .unwrap_or_default();
+        let (found, last, claude_unset) =
+            crate::proc::run_blocking("looking for the agents", move || {
+                let env = crate::env_source::read(source, &main);
+                let bare = |a: crate::agent::Agent| {
+                    crate::env_source::only_a_shim(source, &env, a.program())
+                };
+                let found = crate::agent::Agent::ALL
+                    .into_iter()
+                    .filter(|a| !bare(*a))
+                    .filter(|a| crate::pty::which(a.program(), &main, &env, &[]).is_ok())
+                    .collect::<Vec<_>>();
+                // Codex is not warned about: its shim is there because some other
+                // project uses it, which says nothing about this one.
+                let claude_unset = bare(crate::agent::Agent::Claude);
+                (found, crate::store::load_last_agent(), claude_unset, env)
+            })
+            .await
+            .map(|(found, last, claude_unset, env)| {
+                // Asked now, while nothing waits on it: the hook trust is an
+                // `app-server` round trip, cached after the first, and otherwise the
+                // first Codex spawn of every start paid it before its pane opened.
+                // Detached, because auto-resume waits on this probe and must not wait
+                // on that round trip as well.
+                if found.contains(&crate::agent::Agent::Codex) {
+                    let main = self.cfg.main_checkout.clone();
+                    // A refusal here is the one every Codex spawn will give, so it is
+                    // said once at boot too, where the reason is easiest to find.
+                    tokio::task::spawn_blocking(move || {
+                        if let Err(e) = crate::codex::flags(&main, &env, &[]) {
+                            tracing::warn!("Codex sessions will be refused: {e:#}");
+                        }
+                    });
+                }
+                (found, last, claude_unset)
+            })
+            .unwrap_or_default();
         tracing::info!(?found, "agents on this checkout's PATH");
         let mut inner = self.inner.write().await;
         inner.last_agent = last;
         if !found.is_empty() {
             inner.agents = found;
+        }
+        if claude_unset {
+            let warning = crate::machine::Warning {
+                what: "mise has no Claude Code version for this checkout".into(),
+                cost: format!(
+                    "a Claude session will exit the moment it starts; run `{}`, then \
+                     close and reopen this checkout",
+                    crate::env_source::set_claude_command()
+                ),
+            };
+            tracing::warn!("{}: {}", warning.what, warning.cost);
+            inner.machine.push(warning);
         }
         drop(inner);
         self.notify().await;

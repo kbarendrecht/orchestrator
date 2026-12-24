@@ -155,6 +155,11 @@ a fresh worktree is a new path, so `mise trust` belongs in your repo's
 `WorktreeCreate` hook. Set
 `env_source` to `none` if the daemon already has everything.
 
+With `mise`, Claude Code has to have a version in that directory, or a session finds
+only mise's shim and exits at once. Opening a project with `mise` picked runs
+`mise use -g claude-code@latest` when it has none, and the open screen says so first.
+For a project that is already open, the daemon warns at start with that command.
+
 ## Worktree hooks
 
 The daemon cuts and removes worktrees itself for PR worktrees, resumes and

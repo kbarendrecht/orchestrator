@@ -233,7 +233,9 @@ fn trust(cwd: &Path, env: &[(String, String)], unset: &[&str], hooks: &[String])
     if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return Ok(hit);
     }
-    let listed = list_hooks(&exe, cwd, env, unset, hooks)?;
+    // The key is the build, the run is by name: see `resolve_program`.
+    let named = orchd_base::pty::resolve_program("codex", cwd, env, unset)?;
+    let listed = list_hooks(&named, cwd, env, unset, hooks)?;
     let state = state_table(&listed);
     if let Ok(mut c) = cache.lock() {
         c.insert(key, state.clone());

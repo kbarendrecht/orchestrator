@@ -134,7 +134,10 @@ pub struct Spawned {
 /// Only a regular file with an execute bit counts. Taking the first thing that
 /// merely *exists* is the bug this exists to avoid, and it costs nothing to be
 /// stricter than the crate we hand the answer to.
-fn resolve_program(
+///
+/// This is the path to *run*: a mise shim is a link to `mise` that acts on the name
+/// it was called by, so running what [`which`] answers runs `mise` instead.
+pub fn resolve_program(
     prog: &str,
     cwd: &Path,
     env: &[(String, String)],
@@ -845,6 +848,20 @@ pub(crate) mod tests {
         r.push(b"abc");
         r.push(b"de");
         assert_eq!(r.snapshot(), b"bcde");
+    }
+
+    /// A mise shim is a link to `mise`, which acts on the name it was called by. So
+    /// what is run keeps the name, and only the build's identity follows the link.
+    #[test]
+    fn a_shim_is_run_by_its_own_name_and_known_by_its_target() {
+        let dir = crate::testutil::scratch("pty-shim");
+        std::os::unix::fs::symlink(TRUE_BIN, dir.join("codex")).unwrap();
+        let env = [("PATH".to_string(), dir.to_string_lossy().into_owned())];
+        let run = resolve_program("codex", &dir, &env, &[]).unwrap();
+        assert_eq!(run, dir.join("codex"));
+        let build = which("codex", &dir, &env, &[]).unwrap();
+        assert_eq!(build, std::fs::canonicalize(TRUE_BIN).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

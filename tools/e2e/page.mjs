@@ -167,6 +167,37 @@ try {
     check(JSON.stringify(await sizes()) === JSON.stringify(before), 'and MOD 0 puts all three back')
   }
 
+  /* **What opening will run is said before it runs.** With mise picked and no
+     Claude Code version in it, opening edits the machine's mise config, so the
+     review names the command, and stops naming it when mise is not the choice. */
+  {
+    const command = 'mise use -g claude-code@latest'
+    const answers = {
+      validate: { ok: true, git: true, name: 'fresh', path: '/tmp/fresh' },
+      detect: {
+        path: '/tmp/fresh', name: 'fresh', base_branch: 'main', base_branches: ['main'],
+        repo: null, env_source: 'none', worktrees: '.claude/worktrees', processes: [],
+        trusted: true, mise_setup: command,
+      },
+    }
+    await page.route(/\/api\/host\/(validate|detect)$/, (r) => r.fulfill({
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify(answers[r.request().url().split('/').pop()]),
+    }))
+    await page.evaluate(async () => (await import('/js/open.js')).reviewAndAdd('/tmp/fresh'))
+    await page.waitForSelector('#opreview:not([hidden])', { timeout: 5000 })
+    const note = () => page.$eval('#openvnote', (n) => n.textContent ?? '')
+    const before = await note()
+    await page.click('#openv [data-v="mise"]')
+    const picked = await note()
+    await page.click('#openv [data-v="none"]')
+    check(!before.includes(command) && picked.includes(command) && (await note()) === before,
+      `the review names what mise will run only while mise is picked, got ${JSON.stringify(picked)}`)
+    await page.unroute(/\/api\/host\/(validate|detect)$/)
+    await page.evaluate(async () => (await import('/js/open.js')).close())
+  }
+
   // The legend is where the placeholders live, and it is hidden until asked for.
   await page.keyboard.press(chord('Shift+?'))
   await page.waitForSelector('#keyhelp:not([hidden])', { timeout: 5000 })

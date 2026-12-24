@@ -231,6 +231,10 @@ pub struct Detected {
     /// ([`orchd::machine::trust_at_open`]). `false` is the warning: the first
     /// session here would stop at once. `None` when the file cannot be read.
     pub trusted: Option<bool>,
+    /// The command that opening with `mise` runs first, when mise has no Claude Code
+    /// version for this folder and every session would exit at once. Asked whatever
+    /// `env_source` says, because `mise` can still be picked on the page.
+    pub mise_setup: Option<String>,
 }
 
 /// A process orchd guessed the repo runs, and how to run it.
@@ -316,6 +320,28 @@ fn detect_processes(path: &Path) -> Vec<DetectedProcess> {
     out
 }
 
+/// Whether sessions here would find only mise's shim for Claude Code.
+fn mise_lacks_claude(path: &Path) -> bool {
+    let mise = orchd::config::EnvSourceKind::Mise;
+    let env = orchd::env_source::read(mise, path);
+    orchd::env_source::only_a_shim(mise, &env, orchd::agent::Agent::Claude.program())
+}
+
+/// Do what [`Detected::mise_setup`] said opening would do, if `mise` was picked.
+///
+/// Asked again rather than taken from the page, which may have been open a while.
+/// A failure leaves the open standing: the checkout's daemon finds the same gap and
+/// warns with the command to run.
+pub fn set_up_mise(path: &Path, ov: &Overrides) {
+    if ov.env_source != Some(orchd::config::EnvSourceKind::Mise) || !mise_lacks_claude(path) {
+        return;
+    }
+    match orchd::env_source::set_claude(path) {
+        Ok(()) => tracing::info!("ran {}", orchd::env_source::set_claude_command()),
+        Err(e) => tracing::warn!("mise still has no Claude Code: {e:#}"),
+    }
+}
+
 /// Inspect a checkout and propose its settings. Best effort throughout — anything
 /// it cannot read falls back to the daemon's own default rather than failing, so
 /// the review always has something to show.
@@ -388,6 +414,7 @@ pub fn detect(path: &Path) -> Detected {
         trusted: orchd::machine::trust_at_open(
             &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
         ),
+        mise_setup: mise_lacks_claude(path).then(orchd::env_source::set_claude_command),
     }
 }
 

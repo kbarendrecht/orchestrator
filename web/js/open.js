@@ -33,6 +33,10 @@ let root = null;
  *  @type {string | null} */
 let reviewing = null;
 
+/** What the environment row says about the folder, and what `mise` would run first.
+ *  @type {{ found: string, setup: string | null }} */
+let envFacts = { found: '', setup: null };
+
 /** One add at a time. The host refuses a second one anyway; this keeps the screen
  *  from sending it. */
 let busy = false;
@@ -236,6 +240,7 @@ function reviewPanel() {
     b.dataset.v = value;
     b.onclick = () => {
       for (const other of env.children) other.classList.toggle('sel', other === b);
+      drawEnvNote();
     };
     env.append(b);
   }
@@ -415,9 +420,13 @@ function fillReview(d) {
   for (const b of $('openv').children) {
     if (b instanceof HTMLElement) b.classList.toggle('sel', b.dataset.v === d.env_source);
   }
-  $('openvnote').textContent = d.env_source === 'mise' ? 'found mise.toml'
-    : d.env_source === 'direnv' ? 'found .envrc'
-      : "nothing detected — sessions get the daemon's environment";
+  envFacts = {
+    found: d.env_source === 'mise' ? 'found mise.toml'
+      : d.env_source === 'direnv' ? 'found .envrc'
+        : "nothing detected — sessions get the daemon's environment",
+    setup: d.mise_setup,
+  };
+  drawEnvNote();
   $('opwt').textContent = d.worktrees;
 
   /* **Said here, before the first session dies of it.** Claude Code stops in a
@@ -451,9 +460,24 @@ function fillReview(d) {
   }
 }
 
+/** The agent environment the review has picked. */
+function pickedEnv() {
+  const env = [...$('openv').children].find((b) => b.classList.contains('sel'));
+  return env instanceof HTMLElement ? (env.dataset.v ?? null) : null;
+}
+
+/** The command opening will run first, or `null`. */
+const setupToRun = () => (pickedEnv() === 'mise' ? envFacts.setup : null);
+
+function drawEnvNote() {
+  const setup = setupToRun();
+  $('openvnote').textContent = setup
+    ? `mise has no Claude Code for this folder, so opening runs ${setup}`
+    : envFacts.found;
+}
+
 /** What the review answered, in the shape `firstrun::Overrides` takes. */
 function reviewed() {
-  const env = [...$('openv').children].find((b) => b.classList.contains('sel'));
   const processes = [...$('opprocs').querySelectorAll('.opprow.on')].map((row) => ({
     name: row instanceof HTMLElement ? (row.dataset.name ?? '') : '',
     command: row instanceof HTMLElement ? JSON.parse(row.dataset.command ?? '[]') : [],
@@ -461,7 +485,7 @@ function reviewed() {
   return {
     base_branch: String(ctl('opbase').value) || null,
     repo: String(ctl('oprepo').value).trim() || null,
-    env_source: env instanceof HTMLElement ? (env.dataset.v ?? null) : null,
+    env_source: pickedEnv(),
     /* No tracker. It is three fields (`mcp_server`, `host`, `token_env`) and no
        dropdown can spell a per-site host — the settings pane dropped its control
        for that reason and the page this replaces kept one that did nothing at all:
@@ -472,8 +496,18 @@ function reviewed() {
 }
 
 async function openReviewed() {
-  if (!reviewing) return;
-  await add(reviewing, reviewed());
+  if (!reviewing || busy) return;
+  const button = ctl('opdone');
+  const label = button.textContent;
+  // A download, so the button says what the wait is.
+  if (setupToRun()) button.textContent = 'Installing Claude Code…';
+  button.disabled = true;
+  try {
+    await add(reviewing, reviewed());
+  } finally {
+    button.textContent = label;
+    button.disabled = false;
+  }
 }
 
 /** Ask the host to open a checkout, with what the review answered if it ran.

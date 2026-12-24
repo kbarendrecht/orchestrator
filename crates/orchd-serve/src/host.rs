@@ -839,6 +839,7 @@ impl Host {
                 Ok(()) => tracing::info!(checkout = %path.display(), "wrote the reviewed settings"),
                 Err(e) => tracing::warn!("could not write the reviewed settings: {e:#}"),
             }
+            crate::firstrun::set_up_mise(&path, ov);
         }
         self.open_checkout_with(&orchd::child::daemon_binary(), &path, !resume)
             .map_err(|e| format!("{e:#}"))?;

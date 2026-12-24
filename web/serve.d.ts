@@ -135,7 +135,13 @@ processes: Array<DetectedProcess>,
  * ([`orchd::machine::trust_at_open`]). `false` is the warning: the first
  * session here would stop at once. `None` when the file cannot be read.
  */
-trusted: boolean | null, };
+trusted: boolean | null, 
+/**
+ * The command that opening with `mise` runs first, when mise has no Claude Code
+ * version for this folder and every session would exit at once. Asked whatever
+ * `env_source` says, because `mise` can still be picked on the page.
+ */
+mise_setup: string | null, };
 
 /**
  * A process orchd guessed the repo runs, and how to run it.
