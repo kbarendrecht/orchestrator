@@ -26,6 +26,7 @@ mod capture;
 mod transcribe;
 
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -459,6 +460,15 @@ it posts the payload on stdin to the daemon's `/hooks/<route>` and prints the
 answer, if there is one, for Codex to read. Always exits 0.
 ";
 
+const HELP_STATUS_LINE: &str = "\
+orch status-line
+
+Not for you to call. The daemon registers this as each Claude Code session's status
+line, the one place that says how much of the session limit is used: it posts the
+payload on stdin to the daemon, then runs your own status line, from the project's
+or your settings, and prints what that says. Always exits 0.
+";
+
 /// The states `--state` will accept, which are the ones `model::State` has.
 ///
 /// Checked rather than passed through, because an unknown state filters everything
@@ -490,6 +500,7 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "outside" => HELP_OUTSIDE,
         "guard" => HELP_GUARD,
         "hook" => HELP_HOOK,
+        "status-line" => HELP_STATUS_LINE,
         "open" => HELP_OPEN,
         _ => return None,
     })
@@ -565,6 +576,7 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
             ("--worktrees", Arity::Value),
         ],
         "hook" => &[],
+        "status-line" => &[],
         "open" => &[],
         _ => return None,
     })
@@ -1145,6 +1157,9 @@ fn main() -> ExitCode {
     if cmd == "hook" {
         return hook(&parsed);
     }
+    if cmd == "status-line" {
+        return status_line();
+    }
     // And `open`, which talks to the app rather than to a checkout's daemon, so it
     // works from any shell and needs no session at all.
     if cmd == "open" {
@@ -1262,6 +1277,76 @@ fn hook(a: &Parsed) -> ExitCode {
         println!("{body}");
     }
     ExitCode::SUCCESS
+}
+
+/// `orch status-line`: tell the daemon, then be the status line somebody chose.
+///
+/// The daemon's `--settings` value wins over every other, so without the second half
+/// a session in here would lose the line its user has everywhere else. Nothing here
+/// may fail or wait: Claude Code draws what this prints under every answer.
+fn status_line() -> ExitCode {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let mut payload = Vec::new();
+    if std::io::stdin().read_to_end(&mut payload).is_err() {
+        return ExitCode::SUCCESS;
+    }
+    let feed = |mut c: Command| {
+        let mut child = c.stdin(Stdio::piped()).spawn().ok()?;
+        let _ = child.stdin.take()?.write_all(&payload);
+        Some(child)
+    };
+    let told = std::env::var("ORCH_URL").ok().and_then(|url| {
+        let mut c = Command::new("curl");
+        c.args(["-sS", "-m", "1", "-X", "POST"])
+            .args([
+                "-H",
+                "content-type: application/json",
+                "--data-binary",
+                "@-",
+            ])
+            .arg(format!("{url}/hooks/status-line"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        feed(c)
+    });
+    let yours = serde_json::from_slice::<Value>(&payload)
+        .ok()
+        .and_then(|v| own_status_line(&v));
+    if let Some(line) = yours {
+        let mut c = Command::new("sh");
+        c.args(["-c", &line]);
+        if let Some(mut child) = feed(c) {
+            let _ = child.wait();
+        }
+    }
+    if let Some(mut child) = told {
+        let _ = child.wait();
+    }
+    ExitCode::SUCCESS
+}
+
+/// The status line command from your own settings, in the order Claude Code reads
+/// them: the project's local file, the project's, yours.
+fn own_status_line(payload: &Value) -> Option<String> {
+    let project = payload
+        .pointer("/workspace/project_dir")
+        .or_else(|| payload.get("cwd"))
+        .and_then(Value::as_str)
+        .map(|d| PathBuf::from(d).join(".claude"));
+    let user = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")));
+    let files = [
+        project.as_ref().map(|p| p.join("settings.local.json")),
+        project.as_ref().map(|p| p.join("settings.json")),
+        user.map(|u| u.join("settings.json")),
+    ];
+    files.into_iter().flatten().find_map(|f| {
+        let v: Value = serde_json::from_slice(&std::fs::read(f).ok()?).ok()?;
+        let line = v.pointer("/statusLine/command")?.as_str()?;
+        (!line.trim().is_empty()).then(|| line.to_string())
+    })
 }
 
 /// `orch guard push` — the `PreToolUse` hook body.

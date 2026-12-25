@@ -21,7 +21,7 @@ pub use orchd_base::{
 // from there back up here.
 pub use orchd_repo::{
     agent, codex, config, diff, env_source, forge, instance, launch, logging, machine, migrate,
-    overlap, patch, reviews, search, skills, story, structure, symbols,
+    overlap, patch, reviews, search, skills, story, structure, symbols, usage,
 };
 
 pub mod api;
@@ -53,6 +53,9 @@ pub mod store;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testutil;
 pub mod triage;
+pub mod trigger;
+pub mod trigger_api;
+pub mod trigger_run;
 pub mod update;
 pub mod worktree;
 

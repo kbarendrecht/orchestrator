@@ -622,6 +622,36 @@ try {
   })
   check(helped, 'the Help menu item opens the legend, and choosing it again keeps it open')
 
+  /* --- automations: what you type in a rule survives the snapshots ------------- */
+  {
+    const hidden = (sel) => page.$eval(sel, (e) => /** @type {HTMLElement} */ (e).hidden)
+    await page.click('#autobtn')
+    await page.click('#autolist .estate button')
+    await page.click('.autooffer[data-key="pr.checks_red"]')
+    await page.click('.autoaddbtn[data-part="if"]')
+    check(await page.$('.autooffer[data-key="review.size"]') === null, 'a condition that does not fit the trigger is not offered')
+    await page.click('.autooffer[data-key="usage.claude"]')
+    await page.click('.autoaddbtn[data-part="do"]')
+    await page.click('.autooffer[data-key=""]')
+    await page.fill('#autotitle', 'mine')
+    await page.focus('#autof-prompt')
+    // A rename is a snapshot, and the one that would redraw the form under you.
+    await t.api('POST', `/api/session/${session}/rename`, { name: 'auto-probe' })
+    await page.waitForFunction(() => document.getElementById('rail')?.textContent?.includes('auto-probe'))
+    check(await page.inputValue('#autotitle') === 'mine', 'a snapshot leaves the unsaved rule alone')
+    check(await page.evaluate(() => document.activeElement?.id) === 'autof-prompt', 'and the caret where it was')
+    await page.click('#autosave')
+    await page.waitForFunction(() => document.getElementById('autosave')?.hidden)
+    await page.keyboard.press('Escape')
+    check((await page.textContent('#autoside'))?.includes('did not run yet'), 'Esc closes the settings, and the runs are there')
+    await page.click('#autoback')
+    check(await page.textContent('.autorow .autoname') === 'mine', 'back is the table, with the saved rule')
+    check(await hidden('#autoedit') && !(await hidden('#autopage')), 'and the page is still open')
+    await page.keyboard.press('Escape')
+    check(await hidden('#autopage'), 'Esc in the table closes the page')
+    await t.api('POST', `/api/session/${session}/rename`, { name: '' })
+  }
+
   /* --- the settings pane's two halves stay apart ------------------------------- */
 
   /* **Both directions, because this has broken both ways.** A config field added to

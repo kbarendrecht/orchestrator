@@ -1,0 +1,1028 @@
+// The automations page: rules that start an agent when a pull request or a review
+// changes. A table of the rules, an editor for one, and that rule's last runs.
+//
+// **A page beside the rail, not a tab in Settings.** The rail stays up because the
+// sessions the rules start are in it. The rules are the active checkout's.
+//
+// The page never decides whether a rule may start or be saved: `trigger.rs` does, and
+// its refusal is the toast. What is repeated here is only what keeps you from picking
+// something that would be refused.
+
+import { $, activeCheckout, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptyState, getOn, icon, onSelection, openMenu, reason, returnFocus, selected, setPendingSelect, snapshotOf, toast, unchanged } from './core.js';
+
+/** @typedef {import('../snapshot').Rule} Rule */
+/** @typedef {import('../snapshot').RuleRun} Run */
+/** @typedef {import('../snapshot').RuleTrigger} Trigger */
+/** @typedef {import('../snapshot').RuleCondition} Condition */
+/** @typedef {import('../snapshot').RuleChoices} Choices */
+/** @typedef {import('../snapshot').TriggerKind} Kind */
+/** @typedef {'when' | 'if' | 'do'} Part */
+/** @typedef {{ label: string, key: string, options?: [any, string][], number?: [number, number], long?: boolean }} Field
+ *    One control of a card's settings. `options` is a select of value and word. */
+/** @typedef {{ group: string, glyph: string, name: string, about: string, say: (c: any) => string, fields: Field[], make: () => any }} Def */
+
+/** 16px line icons, one path each. @type {Record<string, string>} */
+const GLYPH = {
+  bolt: 'M9 1.8 3.4 9h4L6.8 14.2 12.6 7h-4z',
+  pr: 'M4.5 5.5v5M4.5 5.5a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM4.5 13.7a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM11.5 13.7a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM11.5 10.5V6.2a2 2 0 0 0-2-2H7.7M9.2 2.6 7.6 4.2l1.6 1.6',
+  red: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM6 6l4 4M10 6l-4 4',
+  msg: 'M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z',
+  conflict: 'M8 2.5 14 13H2zM8 6.8v2.8M8 11.4v.1',
+  merge: 'M4.5 5.6v4.8M4.5 5.5a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM4.5 13.7a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM11.7 9.9a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM4.6 5.6c.4 2 2.4 2.7 5.4 2.7',
+  eye: 'M1.6 8S4 3.8 8 3.8 14.4 8 14.4 8 12 12.2 8 12.2 1.6 8 1.6 8ZM8 9.8a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6Z',
+  page: 'M4 2h5.5L12.5 5v9H4zM6.3 7.5h4M6.3 10.3h4',
+  clock: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM8 4.8V8l2.2 1.4',
+  branch: 'M2.5 4h11M4.5 8h7M6.5 12h3',
+  tag: 'M2.5 2.5H8l5.5 5.5L8 13.5 2.5 8zM5.4 5.4v.1',
+  user: 'M8 7.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2ZM3 13.7c.4-2.6 2.3-4 5-4s4.6 1.4 5 4',
+  run: 'M2.5 3h11v10h-11zM5 6.2 7 8l-2 1.8M8.5 10h2.5',
+  pen: 'M3 13l.6-2.8L10.8 3 13 5.2 5.8 12.4z',
+  ok: 'M3.5 8.5 6.5 11.5 12.5 4.8',
+  gauge: 'M2.5 11.5a5.9 5.9 0 1 1 11 0M8 10.2l2.6-3.7M8 10.3v.1',
+  dots: 'M8 3.5v.1M8 8v.1M8 12.5v.1',
+  plus: 'M8 3v10M3 8h10',
+  back: 'M10 3 5 8l5 5',
+  x: 'M4 4l8 8M12 4l-8 8',
+};
+
+/** @type {Field} */
+const BASE = { label: 'Base branch', key: 'base' };
+const into = (/** @type {any} */ t) => (t.base ? ` for ${t.base}` : '');
+
+/** @type {(kind: Kind, glyph: string, name: string, about: string) => Def} */
+const trigger = (kind, glyph, name, about) => ({
+  group: kind === 'review.requested' ? 'Reviews' : 'Pull requests',
+  glyph, name, about,
+  say: (t) => name + into(t),
+  fields: [BASE],
+  make: () => ({ type: kind, base: null, off: false }),
+});
+
+/** @type {Record<Kind, Def>} */
+const TRIGGERS = {
+  'pr.opened': trigger('pr.opened', 'pr', 'A pull request opens', 'Also when a draft becomes ready'),
+  'pr.checks_red': trigger('pr.checks_red', 'red', 'Checks turn red', 'On a commit they were not red on before'),
+  'pr.needs_you': trigger('pr.needs_you', 'msg', 'Review threads wait on me', 'A reviewer wrote on my pull request'),
+  'pr.conflict': trigger('pr.conflict', 'conflict', 'A conflict appears', 'The pull request no longer merges'),
+  'pr.merged': trigger('pr.merged', 'merge', 'A pull request merges', 'One with a worktree or a session here'),
+  'review.requested': trigger('review.requested', 'eye', 'My review is requested', 'By name or through a team'),
+};
+
+const LESS_MORE = /** @type {[any, string][]} */ ([['less', 'less than'], ['more', 'more than']]);
+const FEWER_MORE = /** @type {[any, string][]} */ ([['less', 'fewer than'], ['more', 'more than']]);
+const IS_NOT = /** @type {[any, string][]} */ ([[false, 'is not'], [true, 'is']]);
+const word = (/** @type {[any, string][]} */ of, /** @type {any} */ v) => of.find(([x]) => x === v)?.[1] ?? '';
+
+/** @type {(type: string, group: string, glyph: string, name: string, about: string, start: object, fields: Field[], say: (c: any) => string) => [string, Def]} */
+const test = (type, group, glyph, name, about, start, fields, say) =>
+  [type, { group, glyph, name, about, fields, say, make: () => ({ type, off: false, ...start }) }];
+
+const usage = (/** @type {'claude' | 'codex'} */ agent, /** @type {string} */ name) => test(
+  `usage.${agent}`, 'Usage', 'gauge', `${name} usage`, 'How much of the current session limit is used',
+  { is: 'less', percent: 80 },
+  [{ label: 'Used', key: 'is', options: LESS_MORE }, { label: 'Percent of the session limit', key: 'percent', number: [1, 100] }],
+  (c) => `${name} used ${word(LESS_MORE, c.is)} ${c.percent}% of its session`);
+
+const DAYS = /** @type {[any, string][]} */ ([['weekday', 'a weekday'], ['weekend', 'in the weekend']]);
+const CHECKS = /** @type {[any, string][]} */ ([['green', 'are green'], ['red', 'are red'], ['running', 'still run']]);
+const CHANGES = /** @type {[any, string][]} */ ([[false, 'No reviewer asks'], [true, 'A reviewer asks']]);
+const PREFIX = /** @type {[any, string][]} */ ([[true, 'starts with'], [false, 'does not start with']]);
+const AGAIN = /** @type {[any, string][]} */ ([[false, 'did not review'], [true, 'reviewed']]);
+const AUTHOR = /** @type {[any, string][]} */ ([[true, 'is'], [false, 'is not']]);
+
+/** @type {Record<string, Def>} */
+const TESTS = Object.fromEntries([
+  usage('claude', 'Claude'),
+  usage('codex', 'Codex'),
+  test('session.none', 'Agents', 'run', 'No session is open for it', 'Your own work on it stays untouched', {}, [], () => 'No session is open for it'),
+  test('agents.working', 'Agents', 'run', 'Agents at work', 'How many work at the same time in this project', { below: 3 },
+    [{ label: 'Fewer than', key: 'below', number: [1, 99] }], (c) => `Fewer than ${c.below} agents work`),
+  test('main.free', 'Agents', 'branch', 'Main is free', 'No session holds the main checkout', {}, [], () => 'Main is free'),
+  test('me.away', 'Agents', 'user', 'I am away', 'I did not touch the app for some time', { minutes: 15 },
+    [{ label: 'Minutes', key: 'minutes', number: [1, 1440] }], (c) => `I am away for ${c.minutes} minutes`),
+  test('clock.time', 'Clock', 'clock', 'Time of day', 'On the clock of this computer', { from: '18:00', to: '08:00' },
+    [{ label: 'After', key: 'from' }, { label: 'Before', key: 'to' }], (c) => `The time is between ${c.from} and ${c.to}`),
+  test('clock.day', 'Clock', 'clock', 'Day of the week', 'A weekday, or the weekend', { is: 'weekday' },
+    [{ label: 'Day', key: 'is', options: DAYS }], (c) => `It is ${word(DAYS, c.is)}`),
+  test('pr.draft', 'Pull requests', 'pen', 'Draft', 'Whether it is one', { is: false },
+    [{ label: 'It', key: 'is', options: IS_NOT }], (c) => `It ${word(IS_NOT, c.is)} a draft`),
+  test('pr.checks', 'Pull requests', 'ok', 'Checks', 'Green, red or running', { is: 'green' },
+    [{ label: 'The checks', key: 'is', options: CHECKS }], (c) => `The checks ${word(CHECKS, c.is)}`),
+  test('pr.threads', 'Pull requests', 'msg', 'Open review threads', 'How many are not resolved', { is: 'less', count: 5 },
+    [{ label: 'It has', key: 'is', options: FEWER_MORE }, { label: 'Threads', key: 'count', number: [0, 999] }],
+    (c) => `It has ${word(FEWER_MORE, c.is)} ${c.count} open threads`),
+  test('pr.changes_requested', 'Pull requests', 'eye', 'Changes requested', 'What the reviewers decided', { is: false },
+    [{ label: 'For changes', key: 'is', options: CHANGES }], (c) => `${word(CHANGES, c.is)} for changes`),
+  test('pr.stacked', 'Pull requests', 'merge', 'Stack', 'It builds on another open pull request', { is: false },
+    [{ label: 'It', key: 'is', options: IS_NOT }], (c) => `It ${word(IS_NOT, c.is)} part of a stack`),
+  test('pr.branch', 'Pull requests', 'tag', 'Branch name', 'How it starts', { is: true, prefix: 'fix/' },
+    [{ label: 'The branch', key: 'is', options: PREFIX }, { label: 'Text', key: 'prefix' }], (c) => `The branch ${word(PREFIX, c.is)} ${c.prefix}`),
+  test('review.size', 'Reviews', 'page', 'Size', 'How many files changed', { is: 'less', files: 20 },
+    [{ label: 'It changes', key: 'is', options: FEWER_MORE }, { label: 'Files', key: 'files', number: [1, 9999] }],
+    (c) => `It changes ${word(FEWER_MORE, c.is)} ${c.files} files`),
+  test('review.author', 'Reviews', 'user', 'Author', 'Who opened it', { is: true, login: '' },
+    [{ label: 'The author', key: 'is', options: AUTHOR }, { label: 'Login', key: 'login' }], (c) => `The author ${word(AUTHOR, c.is)} ${c.login || '…'}`),
+  test('review.age', 'Reviews', 'clock', 'Waiting time', 'How long the pull request is open', { hours: 24 },
+    [{ label: 'Hours', key: 'hours', number: [1, 9999] }], (c) => `It is open for more than ${c.hours} hours`),
+  test('review.again', 'Reviews', 'eye', 'Second look', 'I reviewed it before', { is: false },
+    [{ label: 'I', key: 'is', options: AGAIN }], (c) => `I ${word(AGAIN, c.is)} it before`),
+]);
+
+/** The daemon's own skills, and whether each needs an open pull request of yours. */
+const BUILT_IN = /** @type {Record<string, { about: string, mine: boolean }>} */ ({
+  'orchd:fix-pr': { about: 'Fix what blocks the pull request, and push', mine: true },
+  'orchd:handle-review': { about: 'Fix and answer the review threads', mine: true },
+  'orchd:review': { about: 'Read a pull request and report to me', mine: false },
+});
+
+const HEAD = { when: 'When', if: 'And if', do: 'Then do' };
+const NOTE = { when: 'one of these happens', if: 'all of these are true (optional)', do: '' };
+const NOUN = { when: 'trigger', if: 'condition', do: 'action' };
+
+const state = {
+  /** The checkout the page shows. */
+  at: '',
+  /** The rule in the editor, a copy; `null` is the table. @type {Rule | null} */
+  draft: null,
+  /** The draft as it was opened, to know whether you changed it. */
+  was: '',
+  /** The card whose settings are open. @type {{ part: Part, i: number } | null} */
+  card: null,
+  /** The add dialog. @type {{ part: Part, q: string, group: string } | null} */
+  adding: null,
+  /** @type {Choices | null} */
+  choices: null,
+  saving: false,
+  /** The session you opened from a rule's run, and the rule, for the way back.
+   *  @type {{ session: string, at: string, rule: string } | null} */
+  from: null,
+};
+const drawnList = { sig: null, name: 'automations' };
+const drawnRuns = { sig: null, name: 'automation runs' };
+
+const view = () => snapshotOf(activeCheckout()?.path)?.automations ?? null;
+const rulesNow = () => view()?.rules ?? { revision: 0, rules: [] };
+const saved = (/** @type {string | undefined} */ id) => rulesNow().rules.find((r) => r.id === id);
+const runsOf = (/** @type {string} */ id) => (view()?.runs ?? []).filter((r) => r.rule === id);
+
+/** A rule as text to compare, with its keys in one order: the daemon writes them in
+ *  another than the page does, so a rule you just saved read as somebody else's edit
+ *  and closed the card you were in. */
+const same = (/** @type {Rule} */ r) => JSON.stringify(r, (_k, v) =>
+  (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+const dirty = () => !!state.draft && same(state.draft) !== state.was;
+
+/** What a rule listens to, by its first trigger that is on. */
+const kindOf = (/** @type {Rule} */ r) => (r.when.find((t) => !t.off) ?? r.when[0])?.type;
+
+/** Whether a condition of `group` can be asked of every trigger. */
+function fits(/** @type {Rule} */ r, /** @type {string} */ group) {
+  if (group !== 'Pull requests' && group !== 'Reviews') return true;
+  return r.when.every((t) => t.off || TRIGGERS[t.type].group === group);
+}
+
+const pic = (/** @type {string} */ name, cls = 'autoic') => icon(cls, 1.35, GLYPH[name] ?? '');
+const tile = (/** @type {string} */ name) => pic(name, 'autotile');
+
+/** @param {string} glyph @param {string} label @param {(e: MouseEvent) => void} run */
+function iconButton(glyph, label, run) {
+  const b = el('button', 'autoib');
+  b.type = 'button';
+  b.setAttribute('aria-label', label);
+  b.append(pic(glyph));
+  b.onclick = (e) => { e.stopPropagation(); run(e); };
+  return b;
+}
+
+/** @param {string} label @param {() => void} run @param {boolean} [main] */
+function button(label, run, main = false) {
+  const b = el('button', 'autob' + (main ? ' main' : ''), label);
+  b.type = 'button';
+  b.onclick = run;
+  return b;
+}
+
+function toggle(/** @type {Rule} */ r) {
+  const b = el('button', 'autosw');
+  b.type = 'button';
+  b.setAttribute('role', 'switch');
+  b.setAttribute('aria-checked', String(r.on));
+  b.setAttribute('aria-label', `${r.name} on`);
+  b.onclick = (e) => {
+    e.stopPropagation();
+    const on = !saved(r.id)?.on;
+    void save(rulesNow().rules.map((x) => (x.id === r.id ? { ...x, on } : x))).then((ok) => {
+      // Only the switch: an unsaved edit in the same rule stays unsaved.
+      if (!ok || state.draft?.id !== r.id) return;
+      const was = JSON.parse(state.was);
+      state.draft.on = was.on = on;
+      state.was = same(was);
+    });
+  };
+  return b;
+}
+
+/* ---------- opening, leaving, and the way back ---------- */
+
+export const isOpen = () => !$('autopage').hidden;
+
+export function open() {
+  if (!view()) return;
+  borrowFocus('automations');
+  closeLegend();
+  // The window's own buttons are drawn over this page's header, which leaves room.
+  $('autopage').style.setProperty('--wctl', `${$('wctl').offsetWidth}px`);
+  $('autopage').hidden = false;
+  document.body.classList.add('autoopen');
+  $('autobtn').setAttribute('aria-expanded', 'true');
+  void loadChoices();
+  drawnList.sig = null;
+  render();
+  $('autopage').focus({ preventScroll: true });
+}
+
+/** An unsaved rule stays in the editor for when you come back. */
+export function close() {
+  $('autopage').hidden = true;
+  document.body.classList.remove('autoopen');
+  $('autobtn').setAttribute('aria-expanded', 'false');
+  returnFocus('automations', $('autopage'));
+}
+
+/** Escape: the topmost thing goes, and the table is the last of them. */
+export function escape() {
+  if (state.adding) closeAdd();
+  else if (state.card) pickCard(null);
+  else if (state.draft) void leave(toList);
+  else close();
+}
+
+async function loadChoices() {
+  const at = activeCheckout();
+  try {
+    const got = /** @type {Choices} */ (await getOn(at, '/api/automations/choices'));
+    if (activeCheckout()?.path !== at.path) return;
+    state.choices = got;
+    // The settings on screen show the usage and the branches, unless you are in them.
+    if (state.card && !$('autoside').contains(document.activeElement)) drawSide();
+    if (state.adding?.part === 'do') drawFound();
+  } catch (e) {
+    toast(reason(e), true);
+  }
+}
+
+function toList() {
+  state.draft = null;
+  state.card = null;
+  drawnList.sig = null;
+  render();
+}
+
+function edit(/** @type {Rule} */ r) {
+  state.draft = structuredClone(r);
+  state.was = same(state.draft);
+  state.card = null;
+  drawEditor();
+}
+
+/** Go somewhere that drops the draft, asking first when there is something in it. */
+async function leave(/** @type {() => void} */ then) {
+  const d = state.draft;
+  if (!d || !dirty()) return then();
+  const keep = await chooseBox(`Keep your changes?\n\nYou changed ${d.name} and did not save.`, { ok: 'Save', other: 'Discard' });
+  if (keep === null) return;
+  if (keep && !(await saveDraft())) return;
+  then();
+}
+
+/** Show the session a rule started, and remember the way back to the rule. */
+function openSession(/** @type {Run} */ run) {
+  if (!run.session) return;
+  state.from = { session: run.session, at: activeCheckout().path, rule: run.rule };
+  close();
+  setPendingSelect(run.session);
+  drawBack();
+}
+
+/** The button in the session's bar that goes back to the rule. */
+function drawBack() {
+  const f = state.from;
+  const rule = f && snapshotOf(f.at)?.automations.rules.rules.find((r) => r.id === f.rule);
+  const b = $('ctxback');
+  b.hidden = !rule || selected !== f?.session;
+  if (b.hidden || !rule) return;
+  b.title = `Back to ${rule.name}`;
+  b.setAttribute('aria-label', b.title);
+  $('ctxbackname').textContent = rule.name;
+}
+
+function goBack() {
+  const f = state.from;
+  if (!f) return;
+  open();
+  const rule = saved(f.rule);
+  // Still in the editor, with what you typed: that is the page you left.
+  if (rule && state.draft?.id !== f.rule) void leave(() => edit(rule));
+}
+
+/* ---------- the page ---------- */
+
+/** Called with every snapshot. */
+export function render() {
+  $('autobtn').hidden = !view();
+  drawBack();
+  if (!isOpen()) return;
+  const at = activeCheckout()?.path ?? '';
+  if (!view()) return close();
+  if (state.at !== at) {
+    // Another checkout's rules are another list, so a draft does not follow. Said,
+    // because words you typed are gone with it.
+    if (state.at && dirty()) toast('the unsaved rule was dropped: you switched project', true);
+    state.at = at;
+    state.draft = null;
+    state.card = null;
+    state.adding = null;
+    state.choices = null;
+    drawnList.sig = null;
+    $('autoadding').hidden = true;
+    void loadChoices();
+  }
+  const d = state.draft;
+  if (d) {
+    const now = saved(d.id);
+    // The rule on screen follows the daemon, unless you are writing in it.
+    if (now && !dirty() && same(now) !== state.was) edit(now);
+    else drawSide(true);
+    drawSwitch();
+    return;
+  }
+  drawList();
+}
+
+/** @param {HTMLElement[]} path @param {HTMLElement[]} acts */
+function drawTop(path, acts) {
+  $('autopath').replaceChildren(
+    el('span', 'autocrumb', activeCheckout()?.name ?? ''),
+    ...path.flatMap((p) => [el('span', 'autosep', '\u203A'), p]),
+  );
+  $('autoacts').replaceChildren(...acts, iconButton('x', 'Close automations', close));
+}
+
+const DAY = 86_400_000;
+/** The clock today, then the day, then the date. */
+function when(/** @type {number} */ ms) {
+  const at = new Date(ms);
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  if (ms >= midnight) return at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (ms >= midnight - DAY) return 'Yesterday';
+  if (ms >= midnight - 6 * DAY) return at.toLocaleDateString('en', { weekday: 'long' });
+  return at.toLocaleDateString('en', { day: 'numeric', month: 'short' });
+}
+
+const actionLine = (/** @type {Rule} */ r) => (r.do.skill ? `Run ${r.do.skill.replace(/^orchd:/, '')}` : r.do.prompt);
+
+function drawList() {
+  const now = rulesNow();
+  const runs = view()?.runs ?? [];
+  // The day is in it, because "Yesterday" is in the table.
+  if (unchanged(drawnList, [now, runs, state.at, new Date().toDateString()])) return;
+  $('autolist').hidden = false;
+  $('autoedit').hidden = true;
+  drawTop([el('span', 'autohere', 'Automations')], now.rules.length ? [button('New rule', newRule, true)] : []);
+  if (!now.rules.length) {
+    $('autolist').replaceChildren(emptyState({
+      glyph: [GLYPH.bolt ?? ''],
+      title: 'No rules yet',
+      text: 'A rule starts an agent when a pull request or a review changes.',
+      action: { label: 'New rule', run: newRule },
+    }));
+    return;
+  }
+  const groups = new Map(/** @type {[string, Rule[]][]} */ ([['Pull requests', []], ['Reviews', []]]));
+  for (const r of now.rules) {
+    const kind = kindOf(r);
+    groups.get(kind ? TRIGGERS[kind].group : 'Pull requests')?.push(r);
+  }
+  const out = [];
+  for (const [name, rules] of groups) {
+    if (rules.length) out.push(el('h2', 'autogroup', name), ...rules.map(ruleRow));
+  }
+  $('autolist').replaceChildren(...out);
+}
+
+function ruleRow(/** @type {Rule} */ r) {
+  const row = el('div', 'autorow' + (r.on ? '' : ' off'));
+  row.dataset.rule = r.id;
+  const kind = kindOf(r);
+  const first = r.when.find((t) => !t.off) ?? r.when[0];
+  const more = r.when.length > 1 ? ` or ${r.when.length - 1} more` : '';
+  const text = el('button', 'autopick');
+  text.type = 'button';
+  text.append(
+    el('span', 'autoname', r.name),
+    el('span', 'autosay', `${first && kind ? TRIGGERS[kind].say(first) : ''}${more} → ${actionLine(r)}`),
+  );
+  text.onclick = () => edit(r);
+  // The whole row is the target; the button in it is what the keyboard reaches.
+  row.onclick = (e) => { if (e.target === row) edit(r); };
+  row.append(tile(kind ? TRIGGERS[kind].glyph : 'bolt'), text, lastRun(r), toggle(r), iconButton('dots', `More for ${r.name}`, (e) => ruleMenu(e, r, false)));
+  return row;
+}
+
+function lastRun(/** @type {Rule} */ r) {
+  const run = runsOf(r.id)[0];
+  if (!run) return el('span', 'autolast none', 'Did not run yet');
+  const b = el(run.session ? 'button' : 'span', 'autolast');
+  if (run.session) {
+    b.title = 'Open the session';
+    b.onclick = (e) => { e.stopPropagation(); openSession(run); };
+  }
+  const text = el('span', 'autoran');
+  text.append(el('span', 'autonum', `#${run.number}`), ` ${run.text}`);
+  text.title = run.text;
+  b.append(el('span', `autodot ${run.state}`), text, el('span', 'autoat', when(run.at_ms)));
+  return b;
+}
+
+/** The same verbs on the row and in the editor's bar, which has two of them already. */
+function ruleMenu(/** @type {MouseEvent} */ e, /** @type {Rule} */ r, /** @type {boolean} */ inEditor) {
+  openMenu(e, [
+    ...(inEditor ? [] : /** @type {import('./core.js').MenuItem[]} */ ([
+      ['Edit', null, () => edit(r)],
+      ['Run now', null, targets(r)],
+    ])),
+    ['Duplicate', null, () => void leave(() => void duplicate(r))],
+    ['Delete', 'danger', () => void remove(r)],
+  ]);
+}
+
+/** What a rule can be run for now, as menu rows. A rule that listens to reviews is
+ *  offered the reviews that ask for you.
+ *  @returns {import('./core.js').MenuItem[] | null} */
+function targets(/** @type {Rule} */ r) {
+  const s = snapshotOf(activeCheckout()?.path);
+  const groups = new Set(r.when.map((t) => TRIGGERS[t.type].group));
+  const found = /** @type {{ number: number, title: string }[]} */ ([]);
+  if (groups.has('Pull requests')) found.push(...(s?.prs ?? []));
+  if (groups.has('Reviews') && s?.reviews.state === 'ok') {
+    found.push(...[...s.reviews.actionable, ...s.reviews.blocked].filter((x) => x.requested !== false));
+  }
+  if (!found.length) return null;
+  return found.slice(0, 30).map((p) => [`#${p.number}  ${p.title}`, null, () => void runNow(r, p.number)]);
+}
+
+async function runNow(/** @type {Rule} */ r, /** @type {number} */ number) {
+  const at = activeCheckout();
+  try {
+    toast(`${r.name} starts for #${number}`);
+    await callOn(at, `/api/automations/rule/${r.id}/run`, { number });
+  } catch (e) {
+    toast(reason(e), true);
+  }
+}
+
+/** Write the whole list. Answers whether it was saved. */
+async function save(/** @type {Rule[]} */ rules) {
+  if (state.saving) return false;
+  state.saving = true;
+  try {
+    await callOn(activeCheckout(), '/api/automations', { revision: rulesNow().revision, rules });
+    return true;
+  } catch (e) {
+    toast(reason(e), true);
+    return false;
+  } finally {
+    state.saving = false;
+  }
+}
+
+async function saveDraft() {
+  const d = state.draft;
+  if (!d) return false;
+  const all = rulesNow().rules;
+  // The switch is not part of the edit: it has its own save.
+  const next = { ...structuredClone(d), on: saved(d.id)?.on ?? d.on };
+  const ok = await save(saved(d.id) ? all.map((r) => (r.id === d.id ? next : r)) : [...all, next]);
+  if (!ok) return false;
+  // What you typed while it was on its way is still a change.
+  state.was = same(next);
+  toast('Rule saved');
+  if (state.draft === d) drawActs();
+  return true;
+}
+
+async function duplicate(/** @type {Rule} */ r) {
+  const copy = { ...structuredClone(r), id: crypto.randomUUID(), name: `${r.name} copy`, on: false };
+  const all = rulesNow().rules;
+  const i = all.findIndex((x) => x.id === r.id) + 1;
+  if (await save([...all.slice(0, i), copy, ...all.slice(i)])) {
+    toast('Rule copied, switched off');
+    edit(copy);
+  }
+}
+
+async function remove(/** @type {Rule} */ r) {
+  const before = rulesNow().rules;
+  if (!(await save(before.filter((x) => x.id !== r.id)))) return;
+  if (state.draft?.id === r.id) toList();
+  toast(`${r.name} deleted`, false, {
+    label: 'Undo',
+    run: async () => {
+      const now = rulesNow().rules;
+      if (!now.some((x) => x.id === r.id)) await save([...now, r]);
+    },
+  });
+}
+
+function newRule() {
+  void leave(() => {
+    edit({
+      id: crypto.randomUUID(), name: 'New rule', on: true, when: [], if: [], at_most: 1,
+      do: { agent: 'claude', skill: null, args: '', prompt: '', in: 'own-worktree' },
+    });
+    openAdd('when');
+  });
+}
+
+/* ---------- the editor ---------- */
+
+const hasAction = (/** @type {Rule} */ r) => !!r.do.skill || !!r.do.prompt || state.card?.part === 'do';
+
+function drawEditor() {
+  const d = state.draft;
+  if (!d) return;
+  $('autolist').hidden = true;
+  $('autoedit').hidden = false;
+  drawActs();
+  drawCards();
+  drawSide();
+}
+
+/** The bar: the way back, the name, and the verbs. */
+function drawActs() {
+  const d = state.draft;
+  if (!d) return;
+  const back = iconButton('back', 'Back to all rules', () => void leave(toList));
+  back.id = 'autoback';
+  const list = el('button', 'autocrumb link', 'Automations');
+  list.type = 'button';
+  list.onclick = () => void leave(toList);
+  const name = el('input', 'autotitle');
+  name.id = 'autotitle';
+  name.value = d.name;
+  name.setAttribute('aria-label', 'Rule name');
+  const fit = () => { name.style.width = `${Math.min(300, Math.max(90, name.value.length * 7 + 26))}px`; };
+  fit();
+  name.oninput = () => { d.name = name.value; fit(); moved(); };
+  const go = button('Save', () => void saveDraft(), true);
+  go.id = 'autosave';
+  const known = saved(d.id);
+  const acts = /** @type {HTMLElement[]} */ ([go]);
+  if (known) {
+    const run = button('Run now', () => {});
+    run.onclick = (e) => {
+      if (dirty()) return void toast('save the rule first', true);
+      const rows = targets(known);
+      if (rows) openMenu(e, rows);
+      else toast('there is nothing open to run it for', true);
+    };
+    const sw = el('span');
+    sw.id = 'autoswitch';
+    acts.push(run, sw, iconButton('dots', 'More', (e) => ruleMenu(e, saved(d.id) ?? known, true)));
+  }
+  drawTop([list, name], acts);
+  $('autopath').prepend(back);
+  drawSwitch();
+  moved();
+}
+
+function drawSwitch() {
+  const at = document.getElementById('autoswitch');
+  const r = saved(state.draft?.id);
+  if (!at || !r || at.querySelector(`[aria-checked="${r.on}"]`)) return;
+  at.replaceChildren(toggle(r));
+}
+
+/** Say that the draft moved. Never rebuilds, so the box you type in keeps its caret. */
+function moved() {
+  const go = document.getElementById('autosave');
+  if (go) go.hidden = !dirty();
+}
+
+/** What a card says, and what it is drawn with.
+ *  @returns {{ glyph: string, name: string, text: string, sub: string, bad: boolean, off: boolean }} */
+function cardOf(/** @type {Rule} */ d, /** @type {Part} */ part, /** @type {number} */ i) {
+  if (part === 'do') {
+    const text = d.do.skill ? `Run ${d.do.skill.replace(/^orchd:/, '')}` : 'Start with a prompt';
+    return { glyph: d.do.skill ? 'run' : 'pen', name: d.do.skill?.replace(/^orchd:/, '') ?? 'Prompt', text, sub: firstLine(d), bad: false, off: false };
+  }
+  const c = /** @type {Trigger | Condition} */ (d[part][i]);
+  const def = /** @type {Def} */ (part === 'when' ? TRIGGERS[/** @type {Kind} */ (c.type)] : TESTS[c.type]);
+  const bad = part === 'if' && !c.off && !fits(d, def.group);
+  return { glyph: def.glyph, name: def.name, text: def.say(c), sub: c.off ? 'Disabled' : bad ? 'Does not fit these triggers' : '', bad, off: c.off };
+}
+
+/** As `trigger::Action::line` types it, with the variable left in. */
+function firstLine(/** @type {Rule} */ d) {
+  const a = d.do;
+  if (!a.skill) return a.prompt.trim();
+  const slash = a.agent === 'codex' ? '' : '/';
+  return `${slash}${a.skill} ${a.args}`.trim();
+}
+
+function drawCards() {
+  const d = state.draft;
+  if (!d) return;
+  const out = /** @type {HTMLElement[]} */ ([]);
+  for (const part of /** @type {Part[]} */ (['when', 'if', 'do'])) {
+    const h = el('div', 'autosec');
+    h.append(el('h2', null, HEAD[part]), el('span', 'autohint', NOTE[part]));
+    out.push(h);
+    const n = part === 'do' ? Number(hasAction(d)) : d[part].length;
+    for (let i = 0; i < n; i++) out.push(card(d, part, i));
+    if (part === 'do' && n) continue;
+    const add = el('button', 'autoaddbtn');
+    add.type = 'button';
+    add.dataset.part = part;
+    add.append(pic('plus'), `Add ${NOUN[part]}`);
+    add.onclick = () => openAdd(part);
+    out.push(add);
+  }
+  const most = el('select', 'autoin');
+  most.id = 'autolimit';
+  most.setAttribute('aria-label', 'Run at most');
+  for (const v of [...new Set([1, 2, 3, 5, d.at_most])].sort((a, b) => a - b)) {
+    const o = el('option', null, v === 1 ? 'once' : `${v} times`);
+    o.value = String(v);
+    most.append(o);
+  }
+  most.value = String(d.at_most);
+  most.onchange = () => { d.at_most = Number(most.value); moved(); };
+  const lim = el('div', 'autolim');
+  lim.append('Run at most', most, 'for each pull request');
+  out.push(lim);
+  $('autocards').replaceChildren(...out);
+}
+
+function card(/** @type {Rule} */ d, /** @type {Part} */ part, /** @type {number} */ i) {
+  const c = cardOf(d, part, i);
+  const on = state.card?.part === part && state.card.i === i;
+  const box = el('div', 'autocard' + (on ? ' on' : '') + (c.off ? ' off' : ''));
+  box.id = `autocard-${part}-${i}`;
+  const b = el('button', 'autocardb');
+  b.type = 'button';
+  b.setAttribute('aria-expanded', String(on));
+  const text = el('span', 'autocardt');
+  text.append(el('span', 'autoname', c.text), el(part === 'do' ? 'code' : 'span', 'autosub' + (c.bad ? ' bad' : ''), c.sub));
+  b.append(tile(c.glyph), text);
+  b.onclick = () => pickCard(on ? null : { part, i });
+  box.append(b, iconButton('dots', `More for ${c.name}`, (e) => cardMenu(e, part, i)));
+  return box;
+}
+
+function cardMenu(/** @type {MouseEvent} */ e, /** @type {Part} */ part, /** @type {number} */ i) {
+  const d = state.draft;
+  if (!d) return;
+  if (part === 'do') {
+    openMenu(e, [
+      ['Change action', null, () => openAdd('do')],
+      ['Delete', 'danger', () => {
+        d.do = { ...d.do, skill: null, args: '', prompt: '' };
+        reshape();
+      }],
+    ]);
+    return;
+  }
+  const list = /** @type {{ off: boolean }[]} */ (d[part]);
+  const it = list[i];
+  if (!it) return;
+  const swap = (/** @type {number} */ j) => () => {
+    list.splice(j, 0, ...list.splice(i, 1));
+    reshape();
+  };
+  openMenu(e, [
+    ['Duplicate', null, () => { list.splice(i + 1, 0, structuredClone(it)); reshape(); }],
+    [it.off ? 'Enable' : 'Disable', null, () => { it.off = !it.off; reshape(); }],
+    ...(i > 0 ? [/** @type {import('./core.js').MenuItem} */ (['Move up', null, swap(i - 1)])] : []),
+    ...(i < list.length - 1 ? [/** @type {import('./core.js').MenuItem} */ (['Move down', null, swap(i + 1)])] : []),
+    ['Delete', 'danger', () => { list.splice(i, 1); reshape(); }],
+  ]);
+}
+
+/** The cards themselves changed, so an open one may no longer be the one it was. */
+function reshape() {
+  state.card = null;
+  drawCards();
+  drawSide();
+  moved();
+}
+
+function pickCard(/** @type {{ part: Part, i: number } | null} */ c) {
+  state.card = c;
+  drawCards();
+  drawSide();
+  if (c) $('autoside').scrollTop = 0;
+}
+
+/** The right side: a card's settings, or the rule's runs while no card is open.
+ *  `live` is a snapshot, which redraws the runs and never a form you are in. */
+function drawSide(live = false) {
+  const d = state.draft;
+  if (!d) return;
+  const side = $('autoside');
+  if (state.card) {
+    if (!live) drawSettings(d, state.card, side);
+    return;
+  }
+  const known = !!saved(d.id);
+  side.hidden = !known;
+  const runs = runsOf(d.id);
+  if (live && unchanged(drawnRuns, [d.id, runs, new Date().toDateString()])) return;
+  const list = el('div', 'autoruns');
+  list.append(...runs.map(runRow));
+  if (!runs.length) list.append(el('p', 'autohint', 'This rule did not run yet.'));
+  const head = el('div', 'autosidehead');
+  head.append(el('span', 'autosidet', 'Runs'));
+  side.replaceChildren(head, list);
+}
+
+function runRow(/** @type {Run} */ run) {
+  const b = el(run.session ? 'button' : 'div', 'autorun');
+  if (run.session) b.onclick = () => openSession(run);
+  b.append(
+    el('span', `autodot ${run.state}`), el('span', 'autoname', `#${run.number}`),
+    el('span', 'autoat', when(run.at_ms)),
+    el('span', 'autowhy', run.text + (run.session ? ' · Open session' : '')),
+  );
+  return b;
+}
+
+/** One control. It writes to the draft and says the card again, and rebuilds nothing.
+ *  @param {string} id @param {any} on the object it writes to @param {Field} f @param {() => void} after */
+function control(id, on, f, after) {
+  const label = el('label', null, f.label);
+  label.htmlFor = id;
+  if (f.options) {
+    const opts = f.options;
+    const s = el('select', 'autoin');
+    s.id = id;
+    opts.forEach(([, text], i) => {
+      const o = el('option', null, text);
+      o.value = String(i);
+      s.append(o);
+    });
+    s.value = String(Math.max(0, opts.findIndex(([v]) => v === on[f.key])));
+    s.onchange = () => { on[f.key] = opts[Number(s.value)]?.[0]; after(); };
+    return [label, s];
+  }
+  const i = f.long ? el('textarea', 'autoin') : el('input', 'autoin');
+  i.id = id;
+  i.value = String(on[f.key] ?? '');
+  i.spellcheck = !!f.long;
+  if (f.number && i instanceof HTMLInputElement) {
+    const [min, max] = f.number;
+    i.inputMode = 'numeric';
+    // Clamped when you leave the box: while you type, `1` is on its way to `15`.
+    i.onchange = () => {
+      on[f.key] = Math.min(max, Math.max(min, Math.round(Number(i.value)) || min));
+      i.value = String(on[f.key]);
+      after();
+    };
+    i.oninput = () => {
+      const n = Number(i.value);
+      if (Number.isInteger(n) && n >= min && n <= max) { on[f.key] = n; after(); }
+    };
+  } else {
+    i.oninput = () => { on[f.key] = i.value; after(); };
+  }
+  return [label, i];
+}
+
+/** @param {Rule} d @param {{ part: Part, i: number }} at @param {HTMLElement} side */
+function drawSettings(d, at, side) {
+  const c = cardOf(d, at.part, at.i);
+  side.hidden = false;
+  drawnRuns.sig = null;
+  const again = () => {
+    const now = cardOf(d, at.part, at.i);
+    const box = document.getElementById(`autocard-${at.part}-${at.i}`);
+    const name = box?.querySelector('.autoname');
+    const sub = box?.querySelector('.autosub');
+    if (name) name.textContent = now.text;
+    if (sub) sub.textContent = now.sub;
+    const line = document.getElementById('autoline');
+    if (line) line.textContent = firstLine(d);
+    moved();
+  };
+  const head = el('div', 'autosidehead');
+  head.append(tile(c.glyph), el('span', 'autosidet', c.name), iconButton('x', 'Close settings', () => pickCard(null)));
+  const form = el('div', 'autoform');
+  if (at.part === 'do') {
+    form.append(...actionFields(d, again));
+  } else {
+    const it = /** @type {any} */ (d[at.part][at.i]);
+    const def = /** @type {Def} */ (at.part === 'when' ? TRIGGERS[/** @type {Kind} */ (it.type)] : TESTS[it.type]);
+    for (const f of def.fields) {
+      const bases = [...new Set([...(state.choices?.bases ?? []), ...(it.base ? [it.base] : [])])];
+      const field = f === BASE
+        ? { ...f, options: /** @type {[any, string][]} */ ([[null, 'any branch'], ...bases.map((b) => [b, b])]) }
+        : f;
+      form.append(...control(`autof-${f.key}`, it, field, again));
+    }
+    if (it.type.startsWith('usage.')) form.append(...usageNow(it.type === 'usage.claude' ? 'claude' : 'codex'));
+    if (at.part === 'if') form.append(el('p', 'autohint', 'If this is not true, the rule does not start.'));
+  }
+  side.replaceChildren(head, form);
+}
+
+function usageNow(/** @type {'claude' | 'codex'} */ agent) {
+  const name = agent === 'claude' ? 'Claude' : 'Codex';
+  const u = state.choices?.[agent];
+  if (!u) {
+    return [el('p', 'autohint', state.choices
+      ? `${name} did not say its usage here yet, so this is not true. It does after the next answer in a session here, on a subscription.`
+      : '')];
+  }
+  const over = Date.now() / 1000 >= u.resets_at;
+  const used = over ? 0 : u.used;
+  const bar = el('div', 'autometer');
+  const fill = el('i');
+  fill.style.width = `${used}%`;
+  bar.append(fill);
+  const reset = new Date(u.resets_at * 1000);
+  const at = reset.getTime() - Date.now() < DAY
+    ? reset.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+    : reset.toLocaleDateString('en', { day: 'numeric', month: 'long' });
+  return [
+    el('p', 'autohint', over ? 'Now 0% used: the session reset since the last answer.' : `Now ${used}% used. The session resets at ${at}.`),
+    bar,
+  ];
+}
+
+function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
+  const a = d.do;
+  const own = a.skill && !BUILT_IN[a.skill];
+  const out = /** @type {HTMLElement[]} */ ([]);
+  if (a.skill) out.push(...control('autof-args', a, { label: 'Arguments', key: 'args' }, again));
+  else out.push(...control('autof-prompt', a, { label: 'Prompt', key: 'prompt', long: true }, again));
+  /** @type {[any, string][]} */
+  const agents = [['claude', 'Claude'], ...(own ? [] : /** @type {[any, string][]} */ ([['codex', 'Codex']]))];
+  out.push(...control('autof-agent', a, { label: 'Agent', key: 'agent', options: agents }, again));
+  /* The two that push rewrite the pull request's own branch, so there is one place
+     they can work. */
+  const pushes = !!a.skill && !!BUILT_IN[a.skill]?.mine;
+  /** @type {[any, string][]} */
+  const places = [['own-worktree', 'its own worktree'], ...(pushes ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
+  out.push(...control('autof-in', a, { label: 'Runs in', key: 'in', options: places }, again));
+  const line = el('p', 'autohint', 'First line in the session:');
+  const code = el('code', 'autoline', firstLine(d));
+  code.id = 'autoline';
+  line.append(code);
+  out.push(line, el('p', 'autohint', '{pr} becomes the number of the pull request.'));
+  if (own) out.push(el('p', 'autohint', 'Codex runs only the built-in skills. The skill must be on the branch the session runs on.'));
+  if (pushes) out.push(el('p', 'autohint', 'This skill pushes to the pull request without asking you.'));
+  return out;
+}
+
+/* ---------- the add dialog ---------- */
+
+/** @typedef {{ key: string, group: string, glyph: string, name: string, about: string }} Offer */
+
+function offers(/** @type {Part} */ part) {
+  const d = state.draft;
+  if (!d) return [];
+  const of = (/** @type {[string, Def][]} */ defs) => defs.map(([key, x]) => ({ key, group: x.group, glyph: x.glyph, name: x.name, about: x.about }));
+  if (part === 'when') return of(Object.entries(TRIGGERS));
+  // Only what fits: a condition about a review means nothing for your own PR.
+  if (part === 'if') return of(Object.entries(TESTS).filter(([, x]) => fits(d, x.group)));
+  const open = d.when.every((t) => t.off || (t.type !== 'pr.merged' && t.type !== 'review.requested'));
+  return /** @type {Offer[]} */ ([
+    ...Object.entries(BUILT_IN).filter(([, b]) => open || !b.mine)
+      .map(([key, b]) => ({ key, group: 'Built in', glyph: 'run', name: key.replace(/^orchd:/, ''), about: b.about })),
+    ...(state.choices?.skills ?? []).map((s) => ({ key: s.name, group: s.owner === 'project' ? 'This project' : 'Yours', glyph: 'run', name: s.name, about: s.about })),
+    { key: '', group: 'No skill', glyph: 'pen', name: 'Type a prompt', about: 'Start a session with your own words' },
+  ]);
+}
+
+function openAdd(/** @type {Part} */ part) {
+  state.adding = { part, q: '', group: 'All' };
+  const box = $('autoadding');
+  const dlg = el('div', 'autodlg');
+  dlg.setAttribute('role', 'dialog');
+  dlg.setAttribute('aria-modal', 'true');
+  dlg.setAttribute('aria-label', `Add ${NOUN[part]}`);
+  const head = el('div', 'autodlghead');
+  head.append(el('span', null, `Add ${NOUN[part]}`), iconButton('x', 'Close', closeAdd));
+  const q = el('input', 'autoin');
+  q.id = 'autoq';
+  q.type = 'search';
+  q.placeholder = part === 'do' ? 'Search skills' : `Search ${NOUN[part]}s`;
+  q.setAttribute('aria-label', q.placeholder);
+  q.oninput = () => { if (state.adding) { state.adding.q = q.value; drawFound(); } };
+  // Enter takes the first, as every search in the app does.
+  q.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); /** @type {HTMLElement | null} */ ($('autofound').querySelector('button'))?.click(); }
+  };
+  const nav = el('div', 'autonav');
+  nav.id = 'autonav';
+  const found = el('div', 'autofound');
+  found.id = 'autofound';
+  dlg.append(head, q, nav, found);
+  box.replaceChildren(dlg);
+  box.hidden = false;
+  drawFound();
+  q.focus({ preventScroll: true });
+}
+
+function closeAdd() {
+  state.adding = null;
+  $('autoadding').hidden = true;
+  $('autoadding').replaceChildren();
+  $('autopage').focus({ preventScroll: true });
+}
+
+function drawFound() {
+  const a = state.adding;
+  if (!a) return;
+  const all = offers(a.part);
+  $('autonav').replaceChildren(...['All', ...new Set(all.map((o) => o.group))].map((g) => {
+    const b = el('button', null, g);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(g === a.group));
+    b.onclick = () => { a.group = g; drawFound(); };
+    return b;
+  }));
+  const q = a.q.trim().toLowerCase();
+  const inName = (/** @type {Offer} */ o) => o.name.toLowerCase().includes(q);
+  const hits = all
+    .filter((o) => (a.group === 'All' || o.group === a.group) && (inName(o) || o.about.toLowerCase().includes(q)))
+    // A name that matches before a description that does.
+    .sort((x, y) => Number(inName(y)) - Number(inName(x)));
+  $('autofound').replaceChildren(...hits.map((o) => {
+    const b = el('button', 'autooffer');
+    b.type = 'button';
+    b.dataset.key = o.key;
+    const t = el('span', 'autocardt');
+    t.append(el('span', 'autoname', o.name), el('span', 'autosub', o.about));
+    b.append(tile(o.glyph), t);
+    b.onclick = () => take(a.part, o.key);
+    return b;
+  }));
+  if (!hits.length) $('autofound').append(el('p', 'autohint', 'Nothing matches.'));
+}
+
+function take(/** @type {Part} */ part, /** @type {string} */ key) {
+  const d = state.draft;
+  if (!d) return;
+  if (part === 'do') {
+    const mine = !!BUILT_IN[key]?.mine;
+    d.do = {
+      agent: key && !BUILT_IN[key] ? 'claude' : d.do.agent,
+      skill: key || null,
+      args: key ? '{pr}' : '',
+      prompt: key ? '' : 'Read pull request {pr} and report',
+      in: mine ? 'own-worktree' : d.do.in,
+    };
+  } else if (part === 'when') d.when.push(TRIGGERS[/** @type {Kind} */ (key)].make());
+  else d.if.push(TESTS[key]?.make());
+  closeAdd();
+  pickCard({ part, i: part === 'do' ? 0 : d[part].length - 1 });
+  $(`autocard-${part}-${state.card?.i}`).scrollIntoView({ block: 'nearest' });
+  moved();
+}
+
+/* ---------- being here ---------- */
+
+const HERE_EVERY = 30_000;
+let toldHere = 0;
+
+/** Tell the daemons that you are at the page, for the "I am away" condition. Only the
+ *  page knows: a daemon sees what reaches a session, not that you are reading. Only
+ *  where a rule asks, and at most twice a minute. */
+function here() {
+  if (Date.now() - toldHere < HERE_EVERY) return;
+  toldHere = Date.now();
+  for (const c of CHECKOUTS) {
+    const rules = snapshotOf(c.path)?.automations.rules.rules ?? [];
+    if (!rules.some((r) => r.if.some((x) => x.type === 'me.away'))) continue;
+    // Not worth a word when it fails: the next one is half a minute away.
+    callOn(c, '/api/automations/here', {}).catch(() => {});
+  }
+}
+
+export function setup() {
+  $('autobtn').onclick = () => (isOpen() ? close() : open());
+  $('ctxback').onclick = goBack;
+  $('autoadding').onclick = (e) => { if (e.target === $('autoadding')) closeAdd(); };
+  // A session you go to is under this page. Not a selection the page made itself,
+  // when the session you were on ended.
+  onSelection((id, auto) => {
+    if (!auto && isOpen()) close();
+    // Gone somewhere else yourself, so there is no way back to offer.
+    if (!auto && state.from && id !== state.from.session) state.from = null;
+    drawBack();
+  });
+  for (const type of ['pointerdown', 'keydown', 'wheel']) {
+    window.addEventListener(type, here, { capture: true, passive: true });
+  }
+}

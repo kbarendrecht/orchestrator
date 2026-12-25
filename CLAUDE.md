@@ -5,7 +5,8 @@ Codex sessions over one monorepo. **README.md** is what it does;
 **docs/architecture.md** has the architecture and the module map; **TODO.md** has
 what is open. Read it before proposing work: several obvious
 ideas are already in there, with what has been tried and why the shape is what it
-is.
+is. **[HANDOVER.md](HANDOVER.md)** is the automations work in progress: read it first
+when you continue that.
 
 This file is the rules. **`docs/traps/` is what each one cost** — the same entries
 in the same order, with the incident, the measurement and the code behind them.
@@ -75,7 +76,7 @@ mise run paint-check                # which panes rebuild while agents work
 mise run hover-check                # does a hovered row survive a rebuild
 mise run types                      # regenerate the four generated .d.ts, in the one safe order
 mise run notices                    # regenerate THIRD-PARTY-RUST.md
-mise run e2e                        # 60 flows against a real daemon
+mise run e2e                        # 61 flows against a real daemon
 mise run deflake                    # each flow 8x, to name the flaky ones
 cargo run -p orchestrator-desktop   # the app, daemon embedded in-process
 mise run shot                       # screenshot the running SPA (drives Chrome)
@@ -136,7 +137,8 @@ that cannot move until you act — a question, a permission, a turn that ended o
 you. Progress, retries, a run still going and a count of anything belong in the
 pane that owns them. What reaches you leaves you only what the agent cannot do:
 choose, consent, sign in. **Evidence is not consent**: green checks or a clean
-review never post, push or merge on their own.
+review never post, push or merge on their own. An automation rule you switched on is
+that consent, given beforehand.
 
 This was decided by removal twice before it was written down: the attention bar
 and a row's `N waiting on you` thread count (`docs/traps/ui.md`) each spent your

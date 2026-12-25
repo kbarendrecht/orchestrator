@@ -109,6 +109,12 @@ pub struct AppState {
     /// A `std` lock, because every reader clones and lets go: nothing holds it
     /// across an await.
     settings: std::sync::RwLock<crate::config::Settings>,
+    /// Held while an automation rule decides and starts, so the second of two events
+    /// counts the agent that the first one started.
+    pub rule_turn: tokio::sync::Mutex<()>,
+    /// When somebody last touched the page, in unix milliseconds: what the "I am
+    /// away" condition measures. The start of the daemon counts as one.
+    pub here_ms: std::sync::atomic::AtomicU64,
     pub repos: Repos,
     /// The story link the tracker implies, set once at boot when it can be
     /// found ([`crate::story`]). [`AppState::story_link`] reads it after Settings.
@@ -511,6 +517,11 @@ pub struct Inner {
     /// section, because the thing that used to refuse a second claimant was `git
     /// worktree add` failing on an existing path — and a claim does no git at all.
     pub spare: Durable<crate::store::SpareStore>,
+    /// The automation rules of this checkout ([`crate::trigger`]), changed only
+    /// through [`Inner::set_trigger_rules`].
+    pub trigger_rules: Durable<crate::trigger::Rules>,
+    /// What those rules last saw, how often each ran and what became of it.
+    pub triggers: Durable<crate::trigger::Store>,
     /// What each session has staged and sent ([`crate::queue`]), keyed by session id.
     ///
     /// **Here rather than on the session**, because a resume rebuilds the session
@@ -675,6 +686,17 @@ impl Inner {
             .map(|s| s.id)
     }
 
+    /// The review queue's rows, none while it could not be read.
+    pub fn queued_reviews(&self) -> impl Iterator<Item = &crate::reviews::Review> {
+        let queue = match &self.reviews {
+            crate::reviews::ReviewState::Ok(q) => Some(q),
+            _ => None,
+        };
+        queue
+            .into_iter()
+            .flat_map(|q| q.actionable.iter().chain(&q.blocked))
+    }
+
     /// The PR by number, as the last poll saw it.
     pub fn pr(&self, number: u64) -> Option<&crate::forge::Pr> {
         self.prs.iter().find(|p| p.number == number)
@@ -794,6 +816,40 @@ impl Inner {
         }
         changed
     }
+
+    /// Replace the automation rules. **Written first, and a failed write is an
+    /// error**, unlike the stores above: this is a save somebody pressed, and one
+    /// that only lives in memory is gone at the next start.
+    pub fn set_trigger_rules(&mut self, next: crate::trigger::Rules) -> anyhow::Result<()> {
+        crate::store::save_trigger_rules(&next)?;
+        self.trigger_rules = Durable::new(next);
+        self.with_triggers("rules saved", |s, rules| s.keep_only(rules));
+        Ok(())
+    }
+
+    /// Change what the rules have seen and started, and write it if it changed. A
+    /// failed write is logged: the cost is one event told twice after a restart.
+    pub fn with_triggers<R>(
+        &mut self,
+        why: &str,
+        f: impl FnOnce(&mut crate::trigger::Store, &crate::trigger::Rules) -> R,
+    ) -> R {
+        let before = self.triggers.0.clone();
+        let out = f(&mut self.triggers.0, &self.trigger_rules.0);
+        if self.triggers.0 != before {
+            if let Err(e) = crate::store::save_triggers(&self.triggers) {
+                tracing::error!("could not save automation-state.json ({why}): {e:#}");
+            }
+        }
+        out
+    }
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// How long a [`HumanEdit`] is kept before [`AppState::record_human_edit`] prunes
@@ -1072,6 +1128,8 @@ impl AppState {
         };
         Arc::new(AppState {
             settings: std::sync::RwLock::new(crate::config::Settings::of(&cfg)),
+            rule_turn: tokio::sync::Mutex::new(()),
+            here_ms: std::sync::atomic::AtomicU64::new(now_ms()),
             cfg,
             repos,
             token,
@@ -1097,6 +1155,8 @@ impl AppState {
                 merged_under: Vec::new(),
                 foreign_heads: HashMap::new(),
                 spare: Default::default(),
+                trigger_rules: Durable::default(),
+                triggers: Durable::default(),
                 queues: Default::default(),
                 refinements: Default::default(),
                 refine_starts: HashMap::new(),

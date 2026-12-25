@@ -213,7 +213,7 @@ pub async fn settle_dirty(app: &Arc<AppState>, pr: u64, head_ref: &str, how: Dir
 /// compare the head repo's owner with your login, which refused every org PR. The
 /// skill is then handed the answer (`ORCH_MAY_PUSH`) instead of working it out
 /// again.
-async fn may_push(app: &Arc<AppState>, pr: u64) -> Result<()> {
+pub(crate) async fn may_push(app: &Arc<AppState>, pr: u64) -> Result<()> {
     let inner = app.inner.read().await;
     let Some(p) = inner.pr(pr) else {
         bail!("PR #{pr} is not in the current poll");
@@ -397,6 +397,18 @@ pub async fn spawn_command_session(
     head_ref: &str,
     command: &str,
 ) -> Result<SessionId> {
+    spawn_command_for(app, pr, head_ref, command, None).await
+}
+
+/// [`spawn_command_session`], for a press or for the automation rule whose action
+/// `by` is. A rule is refused where a press is handed to the session you have open.
+pub async fn spawn_command_for(
+    app: &Arc<AppState>,
+    pr: u64,
+    head_ref: &str,
+    command: &str,
+    by: Option<&crate::trigger::Action>,
+) -> Result<SessionId> {
     // First, before a session is asked or a tree is cut: the pass amends and
     // force-pushes, so a branch you may not push to is refused by name here rather
     // than by the agent half-way through.
@@ -408,8 +420,12 @@ pub async fn spawn_command_session(
     // Located once for the whole press, so the hand-off, the gate and the cut all
     // act on the same answer rather than three reads of a branch that may move.
     let located = locate_pr(app, pr, head_ref).await?;
-    if let Some(id) = hand_to_live_session(app, &located, pr, head_ref, command).await? {
-        return Ok(id);
+    if by.is_none() {
+        if let Some(id) = hand_to_live_session(app, &located, pr, head_ref, command).await? {
+            return Ok(id);
+        }
+    } else if let Some(ws) = crate::spawn::branch_busy(app, &located).await {
+        bail!("{ws} already has a live session for #{pr}");
     }
     /* **The same gates as `fix-pr`**, because the pass writes into that tree: a rebase stopped part-way cannot take a commit, a running `fix-pr`
     is rewriting the same history, and a dirty tree means the first thing this
@@ -438,7 +454,7 @@ pub async fn spawn_command_session(
     // uuid; `spawn_worktree_session` has the whole account), and the real hazard,
     // a resume into a tree cut again at the same path, is `worktree::branch_drift`'s.
     let name = ensure_pr_worktree_at(app, pr, head_ref, &located).await?;
-    start_with_prompt(app, &name, pr, command).await
+    start_with_prompt(app, &name, pr, command, by).await
 }
 
 async fn start_with_prompt(
@@ -446,6 +462,7 @@ async fn start_with_prompt(
     workspace: &str,
     pr: u64,
     command: &str,
+    by: Option<&crate::trigger::Action>,
 ) -> Result<SessionId> {
     /* A vendored skill, typed. This rendered a *prompt* until the conversion, and
     the lookup had no arm for the command it was called with — so the only path
@@ -456,7 +473,7 @@ async fn start_with_prompt(
         command: command.to_string(),
         skill: command.to_string(),
         args: pr.to_string(),
-        agent: app.agent_for(None).await?,
+        agent: crate::spawn::run_agent(app, by).await?,
         extra_env: vec![
             (crate::skills::VAR_PR.to_string(), pr.to_string()),
             // Asked by `may_push` before anything was spawned, so it is the answer
@@ -469,7 +486,9 @@ async fn start_with_prompt(
                 app.settings().default_language,
             ),
         ],
-        prompt: own_line(app, command, pr),
+        prompt: by
+            .map(|a| a.line(a.agent, pr))
+            .or_else(|| own_line(app, command, pr)),
     };
     // Its own id: this is the `handle-review` pane, the one run with no record of the
     // daemon's beside it, so there is nothing for a caller to write first.
@@ -489,12 +508,23 @@ async fn start_with_prompt(
 /// so a review never shares a tree with a run rewriting it. A live session there
 /// is the answer to a second press: the review already running.
 pub async fn spawn_review_session(app: &Arc<AppState>, pr: u64) -> Result<SessionId> {
-    let name = format!("review-{pr}");
-    crate::spawn::validate_worktree_name(&name)?;
+    let name = review_tree(pr);
     if let Some(id) = app.live_sessions_in(&name).await.first().copied() {
         return Ok(id);
     }
+    spawn_review_for(app, pr, None).await
+}
 
+/// The worktree a review of `pr` runs in.
+pub fn review_tree(pr: u64) -> String {
+    format!("review-{pr}")
+}
+
+/// Put `pr`'s head in its review worktree, cutting the tree when there is none.
+/// Nobody may be in it: the head moves under them.
+pub async fn ensure_review_tree(app: &Arc<AppState>, pr: u64) -> Result<String> {
+    let name = review_tree(pr);
+    crate::spawn::validate_worktree_name(&name)?;
     let (main, remote) = (
         app.cfg.main_checkout.clone(),
         app.cfg.upstream_remote.clone(),
@@ -520,13 +550,22 @@ pub async fn spawn_review_session(app: &Arc<AppState>, pr: u64) -> Result<Sessio
         .await?;
     }
     app.register_worktree(&name, path, None).await;
+    Ok(name)
+}
 
+/// The review itself, in a tree nobody is in; `by` is the automation rule's action.
+pub async fn spawn_review_for(
+    app: &Arc<AppState>,
+    pr: u64,
+    by: Option<&crate::trigger::Action>,
+) -> Result<SessionId> {
+    let name = ensure_review_tree(app, pr).await?;
     let settings = app.settings();
     let spec = crate::spawn::RunSpec {
         command: Pass::REVIEW.to_string(),
         skill: Pass::REVIEW.to_string(),
         args: pr.to_string(),
-        agent: app.agent_for(None).await?,
+        agent: crate::spawn::run_agent(app, by).await?,
         extra_env: vec![
             (crate::skills::VAR_PR.to_string(), pr.to_string()),
             (
@@ -542,7 +581,9 @@ pub async fn spawn_review_session(app: &Arc<AppState>, pr: u64) -> Result<Sessio
                 settings.default_language.clone(),
             ),
         ],
-        prompt: settings.review_line(pr),
+        prompt: by
+            .map(|a| a.line(a.agent, pr))
+            .or_else(|| settings.review_line(pr)),
     };
     crate::spawn::spawn_run(app, &name, pr, uuid::Uuid::new_v4(), spec).await
 }

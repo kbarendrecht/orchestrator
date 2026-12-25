@@ -27,6 +27,7 @@ pub mod skills;
 pub mod story;
 pub mod structure;
 pub mod symbols;
+pub mod usage;
 
 // The forge fixtures, shared with `orchd`'s tests. A `#[cfg(test)]` module is
 // invisible to a dependent crate's tests — the one thing a crate line changes.

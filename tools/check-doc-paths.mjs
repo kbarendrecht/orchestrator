@@ -35,6 +35,7 @@ const ABSENT = new Map([
   ['sessions.json', 'a daemon writes it'],
   ['config.json', 'a daemon writes it'],
   ['automation.json', 'a daemon writes it'],
+  ['automations.json', 'a daemon writes it'],
   ['hooks.json', 'a daemon writes it'],
   ['recent.json', 'a daemon writes it'],
   ['host.json', 'a daemon writes it'],

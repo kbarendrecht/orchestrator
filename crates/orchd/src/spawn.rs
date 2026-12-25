@@ -1625,6 +1625,7 @@ pub async fn spawn_fix_pr_session(
     head_ref: &str,
     id: SessionId,
     located: &Located,
+    by: Option<&crate::trigger::Action>,
 ) -> Result<SessionId> {
     // One agent per worktree. `ensure_pr_worktree` hands back the worktree a
     // review session is already sitting in, so spawning here unconditionally puts
@@ -1708,11 +1709,26 @@ pub async fn spawn_fix_pr_session(
         command: Pass::FIX_PR.to_string(),
         skill: Pass::FIX_PR.to_string(),
         args: pr.to_string(),
-        agent: app.agent_for(None).await?,
+        agent: run_agent(app, by).await?,
         extra_env,
-        prompt: None,
+        prompt: by.map(|a| a.line(a.agent, pr)),
     };
     spawn_run(app, &workspace, pr, id, spec).await
+}
+
+/// The agent of a run: the one its rule names, else the checkout's default. A rule's
+/// choice is not remembered as your last pick.
+pub(crate) async fn run_agent(
+    app: &Arc<AppState>,
+    by: Option<&crate::trigger::Action>,
+) -> Result<crate::agent::Agent> {
+    match by {
+        Some(a) => {
+            app.inner.read().await.installed(a.agent)?;
+            Ok(a.agent)
+        }
+        None => Ok(app.agent_for(None).await?),
+    }
 }
 
 /// The ref a per-PR run rebases onto: the PR's *own* base branch on the upstream

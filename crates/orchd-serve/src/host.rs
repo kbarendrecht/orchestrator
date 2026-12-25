@@ -2076,6 +2076,7 @@ async fn module(UrlPath(file): UrlPath<String>) -> Response {
         "fileview.js" => include_str!("../../../web/js/fileview.js"),
         "split.js" => include_str!("../../../web/js/split.js"),
         "refine.js" => include_str!("../../../web/js/refine.js"),
+        "automations.js" => include_str!("../../../web/js/automations.js"),
         "prtab.js" => include_str!("../../../web/js/prtab.js"),
         "chart.js" => include_str!("../../../web/js/chart.js"),
         "picture.js" => include_str!("../../../web/js/picture.js"),

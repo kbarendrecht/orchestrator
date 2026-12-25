@@ -42,10 +42,12 @@ where a session's state comes from. [README.md](../README.md) is what it does;
   `gh` only on an explicit go. The daemon writes nothing to GitHub. Resolving a
   thread stays your button, by design. There was a second flow, an overlay of
   cards over one review session; it was removed.
-- **`fix-pr` is hand-triggered, never automatic.** The guards that protect the
-  machine and the repo remain (authorship, one run per PR, a busy branch, the push
-  guard below); the automatic trigger does not. It is a gate you read before starting, not one that trips
-  while you look elsewhere.
+- **`fix-pr` starts by hand, or by a rule you switched on.** The guards that protect
+  the machine and the repo hold for both (authorship, one run per PR, a busy branch,
+  the push guard below). The built-in automatic trigger is gone. A rule on the
+  automations page is the press given beforehand: its conditions must all be true, it
+  runs a set number of times for each PR, and it never types into a session you have
+  open.
 
 The web UI is compiled into the binary with `include_str!`, so it can never drift
 from the daemon serving it — and a change under `web/` needs a rebuild.
@@ -148,6 +150,10 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
                   archive, revive, removal
   spare.rs        the pool of one: a worktree cut before anybody asks for one
   triage.rs       the handle-review spawn, and the gates a worktree must pass
+  trigger.rs      automations: the rules, what changed between two polls, whether the
+                  conditions hold, and the last runs
+  trigger_run.rs  carrying one out: the facts the conditions ask for, and the start
+  trigger_api.rs  the automations page's routes
   fix_pr.rs       automation state, the fix-pr guard table, a run's verdict
   refine.rs       a session's refinement: rounds of questions the agent writes and the
                   page answers through the queue

@@ -588,6 +588,28 @@ pub fn load_spare() -> SpareStore {
     load_json(spare_path())
 }
 
+fn trigger_path(file: &str) -> Result<PathBuf> {
+    Ok(Config::config_dir()?.join(file))
+}
+
+pub fn save_trigger_rules(rules: &crate::trigger::Rules) -> Result<()> {
+    save_json(&trigger_path("automations.json")?, rules)
+}
+
+pub fn save_triggers(store: &crate::trigger::Store) -> Result<()> {
+    save_json(&trigger_path("automation-state.json")?, store)
+}
+
+/// The automation rules and what they last saw. Rules that will not parse are set
+/// aside and read as none, so nothing fires; a lost state file makes the next poll a
+/// new baseline.
+pub fn load_triggers() -> (crate::trigger::Rules, crate::trigger::Store) {
+    (
+        load_json(trigger_path("automations.json")),
+        load_json(trigger_path("automation-state.json")),
+    )
+}
+
 pub fn save(records: &[SessionRecord]) -> Result<()> {
     save_json(&path()?, records)
 }

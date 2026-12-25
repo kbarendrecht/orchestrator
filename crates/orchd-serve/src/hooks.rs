@@ -1537,6 +1537,24 @@ fn deny(reason: String) -> HookResult {
     )
 }
 
+/// What Claude Code hands a status line, for the one thing in it that nothing else
+/// says: how much of the session limit is used (`orchd::usage`).
+///
+/// No push to the page. It comes with every answer of every session, and the only
+/// reader is a rule's condition and the editor, which ask when they need it.
+pub async fn status_line(
+    AxState(app): AxState<Arc<AppState>>,
+    Json(payload): Json<serde_json::Value>,
+) -> HookResult {
+    if let Some(r) = orchd::usage::of_status_line(&payload) {
+        app.inner
+            .write()
+            .await
+            .with_triggers("claude usage", |s, _| s.claude = Some(r));
+    }
+    ok()
+}
+
 /// A blocked tool call from `worktree-edit-boundary` surfaces as a distinct
 /// signal — an agent editing outside its worktree is a prompt problem worth
 /// seeing, not noise to swallow (§11).
@@ -1865,6 +1883,17 @@ pub fn write_settings(
             "no `orch` binary beside this executable — the git guard is not \
              registered, so agent pushes and cross-worktree git are unguarded"
         ),
+    }
+
+    /* **The one place Claude Code says how much of the limit is used**, so the
+    daemon has to be the status line, and `orch status-line` then runs yours and
+    prints what it says: a `--settings` value wins over your own settings, and
+    somebody's status line going blank in here would be a bug report. */
+    if let Some(orch) = orch_binary() {
+        settings["statusLine"] = json!({
+            "type": "command",
+            "command": format!("{} status-line", sh_quote(&orch.to_string_lossy())),
+        });
     }
 
     let path = Config::hooks_settings_path()?;
@@ -3282,7 +3311,7 @@ mod tests {
 
     /// Routes one agent registers and the other does not, each with why. A route
     /// the daemon serves must be registered for both agents or be named here.
-    const ONE_AGENT: [(&str, &str); 8] = [
+    const ONE_AGENT: [(&str, &str); 9] = [
         // Codex has no `StopFailure`: a failed turn is read off its rollout
         // (`watch_turn_end`).
         ("stop-failure", "claude"),
@@ -3301,6 +3330,9 @@ mod tests {
         // Posted by a repo's own `worktree-edit-boundary` hook, not by either
         // agent's daemon-written settings.
         ("boundary-block", "neither"),
+        // Posted by `orch status-line`, which Claude's settings name as the status
+        // line and not as a hook. Codex writes its usage in its rollout.
+        ("status-line", "neither"),
     ];
 
     /// **The two hook lists stay in step.** Claude Code's settings and Codex's

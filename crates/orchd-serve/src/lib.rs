@@ -38,7 +38,7 @@ use orchd::state::{self, AppState};
 use orchd::window;
 use orchd::{
     api, bank, env_source, fix_pr, git, instance, machine, managed, model, proc, relocate,
-    review_api, reviews, secret, skills, spawn, store, update,
+    review_api, reviews, secret, skills, spawn, store, trigger_api, trigger_run, update,
 };
 
 /// How the caller wants the daemon brought up.
@@ -473,6 +473,14 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     phases.mark("records");
     adopt_existing_worktrees(&app).await?;
     app.restore_sessions(records.clone()).await;
+    // Here and not in `restore_sessions`, which tests call over a shared dir. Before
+    // the pollers, whose first answer is compared with what this reads.
+    {
+        let (rules, seen) = store::load_triggers();
+        let mut inner = app.inner.write().await;
+        inner.trigger_rules = state::Durable::new(rules);
+        inner.triggers = state::Durable::new(seen);
+    }
     // The queue and refine files of sessions that no longer exist, swept once here
     // rather than inside `restore_sessions`, which tests call over a shared dir.
     {
@@ -867,6 +875,10 @@ fn daemon_router(app: Arc<AppState>) -> Router {
             post(api::restart_process),
         )
         .route("/api/process/:id/close", post(api::close_process))
+        .route("/api/automations", post(trigger_api::save))
+        .route("/api/automations/choices", get(trigger_api::choices))
+        .route("/api/automations/here", post(trigger_api::here))
+        .route("/api/automations/rule/:id/run", post(trigger_api::run))
         .route("/api/reviews/refresh", post(api::refresh_reviews))
         .route("/api/prs/refresh", post(api::refresh_prs))
         .route("/api/prs/search", get(api::search_prs))
@@ -962,6 +974,7 @@ fn observer_hooks() -> Router<Arc<AppState>> {
         .route("/hooks/session-end", post(hooks::session_end))
         .route("/hooks/interrupt", post(hooks::interrupt))
         .route("/hooks/boundary-block", post(hooks::boundary_block))
+        .route("/hooks/status-line", post(hooks::status_line))
         .layer(axum::middleware::from_fn(hooks::detach))
 }
 
@@ -1422,6 +1435,10 @@ fn start_pr_poller(app: Arc<AppState>) {
                             let reviewed = inner.tell_handlers_new_reviews(&prs);
                             inner.prs = prs;
                             inner.note_session_prs();
+                            let polled = inner.prs.clone();
+                            let fires = inner
+                                .with_triggers("pr poll", |s, rules| s.saw_prs(rules, &polled));
+                            trigger_run::start_all(&app, fires);
                             inner.pr_error = None;
                             inner.pr_poll.fetched = Some(std::time::SystemTime::now());
                             drop(inner);
@@ -1453,6 +1470,17 @@ fn start_pr_poller(app: Arc<AppState>) {
                                         } else {
                                             Vec::new()
                                         };
+                                        if ended.outcome == orchd::forge::PrOutcome::Merged {
+                                            let fires =
+                                                inner.with_triggers("pr merged", |s, rules| {
+                                                    s.saw_merged(
+                                                        rules,
+                                                        ended.number,
+                                                        &ended.head_ref,
+                                                    )
+                                                });
+                                            trigger_run::start_all(&app, fires);
+                                        }
                                         inner.remember_ended(ended);
                                         drop(inner);
                                         for id in rebase {
@@ -1784,6 +1812,13 @@ fn start_review_poller(app: Arc<AppState>) {
             }
             {
                 let mut inner = app.inner.write().await;
+                // Only a queue that was read: a degraded one is not an empty one.
+                if let reviews::ReviewState::Ok(q) = &state {
+                    let fires = inner.with_triggers("review poll", |s, rules| {
+                        s.saw_reviews(rules, q.actionable.iter().chain(&q.blocked))
+                    });
+                    trigger_run::start_all(&app, fires);
+                }
                 inner.reviews = state;
                 // Signals the refresh button that a fetch landed, even when the
                 // queue is byte-for-byte the same as before.

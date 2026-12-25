@@ -1,0 +1,1550 @@
+//! Automations: rules that start an agent when a pull request or a review changes.
+//!
+//! **Called `trigger` because `automation` is taken**: `PrAutomation` and
+//! `with_automation` are the record of a running `fix-pr`. The page says
+//! Automations.
+//!
+//! A rule has one or more triggers, conditions that must all hold, and one action.
+//! This module decides and never starts: it is a function of two polls and of
+//! [`Facts`], so all of it is testable without an agent. `crate::trigger_run` collects
+//! the facts and starts the session.
+//!
+//! An event is the difference between two *successful* polls. What was last seen is
+//! kept on disk, so a change that happened while the app was closed is an event at
+//! the next poll, and a restart does not turn every open PR into a new one.
+//!
+//! **Nothing waits.** A condition that does not hold ends the event: the rule does
+//! not start for it later, and the run says which condition it was.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+use crate::agent::Agent;
+use crate::forge::{Checks, Pr};
+use crate::model::{Pass, Session, State, TurnReason};
+use crate::reviews::Review;
+use crate::usage::Reading;
+
+/// The most rules a checkout holds. They and their runs ride in every snapshot.
+const MAX_RULES: usize = 50;
+/// The most triggers, and the most conditions, in one rule.
+const MAX_PARTS: usize = 20;
+/// The longest prompt a rule may type, the bound `queue::MAX_TEXT` has.
+const MAX_PROMPT: usize = 8 * 1024;
+/// The longest of every other text in a rule.
+const MAX_FIELD: usize = 200;
+/// How many runs are kept for a rule.
+const MAX_RUNS: usize = 20;
+/// How many PRs that left the list are remembered, so one the search dropped for a
+/// poll does not come back as new.
+const MAX_GONE: usize = 500;
+
+/// What a rule listens for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "TriggerKind")
+)]
+pub enum Kind {
+    /// A PR of yours, or one assigned to you, is on the list for the first time, or
+    /// stopped being a draft.
+    #[serde(rename = "pr.opened")]
+    PrOpened,
+    /// The checks failed on a commit they had not failed on before.
+    #[serde(rename = "pr.checks_red")]
+    PrChecksRed,
+    /// `Pr::needs_you` went from no to yes.
+    #[serde(rename = "pr.needs_you")]
+    PrNeedsYou,
+    #[serde(rename = "pr.conflict")]
+    PrConflict,
+    /// Only a PR with a worktree or a session here: those are the ones the poller
+    /// asks the forge about once they leave the open list.
+    #[serde(rename = "pr.merged")]
+    PrMerged,
+    #[serde(rename = "review.requested")]
+    ReviewRequested,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleTrigger")
+)]
+pub struct Trigger {
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    /// The branch the PR wants to merge into; unset is any.
+    #[serde(default)]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub off: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleCompare")
+)]
+pub enum Compare {
+    Less,
+    More,
+}
+
+impl Compare {
+    fn holds(self, is: u64, than: u64) -> bool {
+        match self {
+            Compare::Less => is < than,
+            Compare::More => is > than,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleDays")
+)]
+pub enum Days {
+    Weekday,
+    Weekend,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleChecks")
+)]
+pub enum CheckState {
+    Green,
+    Red,
+    Running,
+}
+
+/// What must be true. The name before the dot says what it can be asked of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleTest")
+)]
+pub enum Test {
+    #[serde(rename = "usage.claude")]
+    UsageClaude { is: Compare, percent: u8 },
+    #[serde(rename = "usage.codex")]
+    UsageCodex { is: Compare, percent: u8 },
+    /// No session of yours is open for this PR, awake or asleep.
+    #[serde(rename = "session.none")]
+    SessionNone,
+    #[serde(rename = "agents.working")]
+    AgentsWorking { below: u32 },
+    #[serde(rename = "main.free")]
+    MainFree,
+    #[serde(rename = "me.away")]
+    Away { minutes: u32 },
+    /// `HH:MM`, and across midnight when `to` is the earlier.
+    #[serde(rename = "clock.time")]
+    Time { from: String, to: String },
+    #[serde(rename = "clock.day")]
+    Day { is: Days },
+    #[serde(rename = "pr.draft")]
+    Draft { is: bool },
+    #[serde(rename = "pr.checks")]
+    Checks { is: CheckState },
+    #[serde(rename = "pr.threads")]
+    Threads { is: Compare, count: u32 },
+    #[serde(rename = "pr.changes_requested")]
+    ChangesRequested { is: bool },
+    #[serde(rename = "pr.stacked")]
+    Stacked { is: bool },
+    #[serde(rename = "pr.branch")]
+    Branch { is: bool, prefix: String },
+    #[serde(rename = "review.size")]
+    Size { is: Compare, files: u32 },
+    #[serde(rename = "review.author")]
+    Author { is: bool, login: String },
+    #[serde(rename = "review.age")]
+    Age { hours: u32 },
+    #[serde(rename = "review.again")]
+    Again { is: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleCondition")
+)]
+pub struct Condition {
+    #[serde(flatten)]
+    pub test: Test,
+    #[serde(default)]
+    pub off: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RulePlace")
+)]
+pub enum Place {
+    /// The worktree of the PR's branch, or a detached one for a review.
+    #[default]
+    OwnWorktree,
+    NewWorktree,
+    Main,
+}
+
+/// The one thing a rule does: a skill with its arguments, or a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleAction")
+)]
+pub struct Action {
+    pub agent: Agent,
+    /// The name as typed after the slash, `orchd:fix-pr`. `None` is a prompt.
+    #[serde(default)]
+    pub skill: Option<String>,
+    #[serde(default)]
+    pub args: String,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default, rename = "in")]
+    pub place: Place,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "Rule")
+)]
+pub struct Rule {
+    pub id: Uuid,
+    pub name: String,
+    pub on: bool,
+    pub when: Vec<Trigger>,
+    #[serde(default, rename = "if")]
+    pub conditions: Vec<Condition>,
+    #[serde(rename = "do")]
+    pub action: Action,
+    /// Starts for one PR. Checks that go from red to green begin the count again.
+    pub at_most: u32,
+}
+
+/// `automations.json`: the rules, apart from `config.json` so a mistake in one
+/// never costs the config.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "Rules")
+)]
+pub struct Rules {
+    /// Goes up with every save. A save names the one it was made from, so two
+    /// windows cannot overwrite each other without a word.
+    #[serde(default)]
+    #[cfg_attr(any(test, feature = "test-util"), ts(type = "number"))]
+    pub revision: u64,
+    #[serde(default)]
+    pub rules: Vec<Rule>,
+}
+
+/// What became of one event for one rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Outcome {
+    /// Something did not hold.
+    Skipped { why: String },
+    /// It should have started and could not.
+    Failed { why: String },
+    Started {
+        session: Uuid,
+        attempt: u32,
+        /// Whether red checks started it, so green ones are its result.
+        #[serde(default)]
+        red: bool,
+        #[serde(default)]
+        green: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    pub id: Uuid,
+    pub at_ms: u64,
+    pub number: u64,
+    pub outcome: Outcome,
+}
+
+/// What the last good poll said about one PR.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct SeenPr {
+    /// The commit the checks last failed on. Kept while they run again, so a rerun
+    /// that fails on the same commit is not news; cleared once they pass.
+    red: Option<String>,
+    needs_you: bool,
+    conflict: bool,
+    draft: bool,
+    /// Kept for the merge, when the PR has left the poll that says them.
+    base: String,
+    head: String,
+}
+
+/// `automation-state.json`: what was seen, how often each rule ran and how it went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Store {
+    /// `None` until the first good poll, which is the baseline and fires nothing.
+    #[serde(default)]
+    prs: Option<BTreeMap<u64, SeenPr>>,
+    /// By number, whether the row asked for a re-review.
+    #[serde(default)]
+    reviews: Option<BTreeMap<u64, bool>>,
+    /// Starts per rule and PR, held against [`Rule::at_most`].
+    #[serde(default)]
+    counts: BTreeMap<Uuid, BTreeMap<u64, u32>>,
+    /// Newest first, per rule.
+    #[serde(default)]
+    pub runs: BTreeMap<Uuid, Vec<Run>>,
+    /// What a Claude Code session here last said about its limit. Kept, because no
+    /// file of Claude Code's says it after a restart.
+    #[serde(default)]
+    pub claude: Option<Reading>,
+    /// Sessions a rule started that somebody typed into since. Theirs, so a rule
+    /// leaves them alone.
+    #[serde(default)]
+    pub taken: BTreeSet<Uuid>,
+}
+
+/// The PR or review an event is about, with what a condition can ask of it.
+#[derive(Debug, Clone)]
+pub struct Subject {
+    pub number: u64,
+    pub head: Option<String>,
+    base: Option<String>,
+    stacked: bool,
+    pr: Option<Pr>,
+    review: Option<Review>,
+}
+
+impl Subject {
+    pub fn of_pr(p: &Pr, all: &[Pr]) -> Self {
+        Subject {
+            number: p.number,
+            head: Some(p.head_ref.clone()),
+            base: Some(p.base_ref.clone()),
+            stacked: all.iter().any(|q| q.children.contains(&p.number)),
+            pr: Some(p.clone()),
+            review: None,
+        }
+    }
+
+    pub fn of_review(r: &Review) -> Self {
+        Subject {
+            number: r.number,
+            head: None,
+            base: r.base_ref.clone(),
+            stacked: false,
+            pr: None,
+            review: Some(r.clone()),
+        }
+    }
+
+    pub fn is_review(&self) -> bool {
+        self.review.is_some()
+    }
+}
+
+/// One rule that one event matched.
+#[derive(Debug, Clone)]
+pub struct Fire {
+    pub rule: Uuid,
+    pub on: Kind,
+    pub subject: Subject,
+}
+
+/// Everything a condition can ask that is not about the PR, read once per event.
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    /// Percent used, `None` when no agent ever said.
+    pub claude: Option<u8>,
+    pub codex: Option<u8>,
+    /// Whether a session of yours is open for it, asleep or not.
+    pub open: bool,
+    pub working: usize,
+    pub main_free: bool,
+    pub away_minutes: u64,
+    /// Day of the week, Sunday 0, and minute of the day.
+    pub clock: Option<(u8, u16)>,
+}
+
+fn minute(hhmm: &str) -> Option<u16> {
+    let (h, m) = hhmm.split_once(':')?;
+    let (h, m) = (h.parse::<u16>().ok()?, m.parse::<u16>().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+fn plural(n: u64, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+impl Test {
+    /// Whether this can be asked of what `kind` is about.
+    fn fits(&self, kind: Kind) -> bool {
+        match self {
+            Test::Draft { .. }
+            | Test::Checks { .. }
+            | Test::Threads { .. }
+            | Test::ChangesRequested { .. }
+            | Test::Stacked { .. }
+            | Test::Branch { .. } => kind != Kind::ReviewRequested,
+            Test::Size { .. } | Test::Author { .. } | Test::Age { .. } | Test::Again { .. } => {
+                kind == Kind::ReviewRequested
+            }
+            _ => true,
+        }
+    }
+
+    /// Why this does not hold, or `None` when it does. **What nobody knows does not
+    /// hold**: a rule that asked for less than 80% must not start on a guess.
+    fn refusal(&self, f: &Facts, s: &Subject) -> Option<String> {
+        let unless = |holds: bool, why: String| (!holds).then_some(why);
+        let usage = |name: &str, is: Compare, percent: u8, used: Option<u8>| match used {
+            None => Some(format!("{name} usage is not known")),
+            Some(u) => unless(is.holds(u.into(), percent.into()), format!("{name} {u}%")),
+        };
+        match self {
+            Test::UsageClaude { is, percent } => return usage("Claude", *is, *percent, f.claude),
+            Test::UsageCodex { is, percent } => return usage("Codex", *is, *percent, f.codex),
+            Test::SessionNone => return unless(!f.open, "a session is open".into()),
+            Test::AgentsWorking { below } => {
+                let n = f.working as u64;
+                let verb = if n == 1 { "works" } else { "work" };
+                return unless(
+                    n < u64::from(*below),
+                    format!("{} {verb}", plural(n, "agent")),
+                );
+            }
+            Test::MainFree => return unless(f.main_free, "main is in use".into()),
+            Test::Away { minutes } => {
+                return unless(f.away_minutes >= u64::from(*minutes), "you are here".into())
+            }
+            Test::Time { from, to } => {
+                let (Some((_, now)), Some(a), Some(b)) = (f.clock, minute(from), minute(to)) else {
+                    return Some("the time is not known".into());
+                };
+                let inside = if a <= b {
+                    a <= now && now < b
+                } else {
+                    now >= a || now < b
+                };
+                return unless(inside, format!("it is {:02}:{:02}", now / 60, now % 60));
+            }
+            Test::Day { is } => {
+                let Some((day, _)) = f.clock else {
+                    return Some("the day is not known".into());
+                };
+                let weekend = day == 0 || day == 6;
+                let why = if weekend {
+                    "it is the weekend"
+                } else {
+                    "it is a weekday"
+                };
+                return unless(weekend == (*is == Days::Weekend), why.into());
+            }
+            Test::Branch { is, prefix } => {
+                let Some(head) = &s.head else {
+                    return Some("the branch is not known".into());
+                };
+                return unless(
+                    head.starts_with(prefix.as_str()) == *is,
+                    format!("the branch is {head}"),
+                );
+            }
+            _ => {}
+        }
+        if let Some(r) = &s.review {
+            return match self {
+                Test::Size { is, files } => match r.size {
+                    None => Some("the number of files is not known".into()),
+                    Some(n) => unless(
+                        is.holds(n.into(), (*files).into()),
+                        plural(n.into(), "file"),
+                    ),
+                },
+                Test::Author { is, login } => unless(
+                    r.author.eq_ignore_ascii_case(login) == *is,
+                    format!("the author is {}", r.author),
+                ),
+                Test::Age { hours } => unless(
+                    r.age_hours > f64::from(*hours),
+                    format!("open for {}", plural(r.age_hours as u64, "hour")),
+                ),
+                Test::Again { is } => {
+                    let why = if r.needs_re_review {
+                        "you reviewed it before"
+                    } else {
+                        "you did not review it before"
+                    };
+                    unless(r.needs_re_review == *is, why.into())
+                }
+                _ => Some("a review does not say this".into()),
+            };
+        }
+        let Some(p) = &s.pr else {
+            return Some("the pull request is no longer open".into());
+        };
+        match self {
+            Test::Draft { is } => {
+                let why = if p.is_draft {
+                    "it is a draft"
+                } else {
+                    "it is not a draft"
+                };
+                unless(p.is_draft == *is, why.into())
+            }
+            Test::Checks { is } => {
+                let (now, say) = match p.checks {
+                    Checks::Passing => (Some(CheckState::Green), "the checks are green"),
+                    Checks::Failing => (Some(CheckState::Red), "the checks are red"),
+                    Checks::Pending => (Some(CheckState::Running), "the checks still run"),
+                    Checks::Unknown => (None, "the checks are not known"),
+                };
+                unless(now == Some(*is), say.into())
+            }
+            Test::Threads { is, count } => unless(
+                is.holds(p.unresolved.into(), (*count).into()),
+                plural(p.unresolved.into(), "open thread"),
+            ),
+            Test::ChangesRequested { is } => {
+                let why = if p.changes_requested {
+                    "a reviewer asks for changes"
+                } else {
+                    "no reviewer asks for changes"
+                };
+                unless(p.changes_requested == *is, why.into())
+            }
+            Test::Stacked { is } => {
+                let why = if s.stacked {
+                    "it is part of a stack"
+                } else {
+                    "it is not part of a stack"
+                };
+                unless(s.stacked == *is, why.into())
+            }
+            _ => Some("a pull request does not say this".into()),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let short = |s: &str| !s.trim().is_empty() && s.len() <= MAX_FIELD;
+        match self {
+            Test::UsageClaude { percent, .. } | Test::UsageCodex { percent, .. } => {
+                if *percent == 0 || *percent > 100 {
+                    return Err("a percentage is between 1 and 100".into());
+                }
+            }
+            Test::Time { from, to } => {
+                if minute(from).is_none() || minute(to).is_none() {
+                    return Err("a time looks like 18:00".into());
+                }
+                if from == to {
+                    return Err("the two times are the same".into());
+                }
+            }
+            Test::Branch { prefix, .. } if !short(prefix) => {
+                return Err("the branch name condition needs a text".into())
+            }
+            Test::Author { login, .. } if !short(login) => {
+                return Err("the author condition needs a login".into())
+            }
+            Test::AgentsWorking { below: 0 } => return Err("fewer than 0 agents never work".into()),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// The daemon's own skills a rule may run.
+pub const BUILT_IN: [&str; 3] = [Pass::FIX_PR, Pass::HANDLE_REVIEW, Pass::REVIEW];
+
+impl Action {
+    /// The built-in skill this runs, without its namespace.
+    pub fn built_in(&self) -> Option<&str> {
+        self.skill.as_deref()?.strip_prefix("orchd:")
+    }
+
+    /// Whether it amends and pushes the PR's own branch.
+    pub fn rewrites(&self) -> bool {
+        matches!(self.built_in(), Some(Pass::FIX_PR | Pass::HANDLE_REVIEW))
+    }
+
+    /// Whether `agent` can run it. Codex has no slash commands and does not look in
+    /// `.claude`; the daemon's own skills reach it as files
+    /// (`skills::codex_instructions`).
+    pub fn runs_on(&self, agent: Agent) -> bool {
+        agent == Agent::Claude || self.skill.is_none() || self.built_in().is_some()
+    }
+
+    /// The first line of the session.
+    ///
+    /// **The number and never the title or the body.** Those are written by whoever
+    /// opened the PR, and typed into a first turn they would read as your own
+    /// instruction. The agent still reads them when it opens the PR, so this narrows
+    /// that and does not close it.
+    pub fn line(&self, agent: Agent, number: u64) -> String {
+        let fill = |s: &str| s.trim().replace("{pr}", &number.to_string());
+        let Some(skill) = &self.skill else {
+            return fill(&self.prompt);
+        };
+        let args = fill(&self.args);
+        if let Some(own) = self.built_in() {
+            return agent.skill_line(own, &args);
+        }
+        format!("/{skill} {args}").trim_end().to_string()
+    }
+
+    fn check(&self, when: &[Trigger]) -> Result<(), String> {
+        if self.args.len() > MAX_FIELD || self.prompt.len() > MAX_PROMPT {
+            return Err(format!("a prompt is at most {MAX_PROMPT} bytes"));
+        }
+        let text = if self.skill.is_some() {
+            &self.args
+        } else {
+            &self.prompt
+        };
+        if text.contains("{story}") {
+            return Err("{story} has no value for these triggers; use {pr}".into());
+        }
+        let Some(skill) = &self.skill else {
+            if self.prompt.trim().is_empty() {
+                return Err("the action needs a prompt".into());
+            }
+            return Ok(());
+        };
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':');
+        if skill.is_empty() || skill.len() > MAX_FIELD || !skill.chars().all(plain) {
+            return Err(format!("{skill:?} is not a skill name"));
+        }
+        if !self.runs_on(self.agent) {
+            return Err(format!("Codex cannot run {skill}; choose Claude"));
+        }
+        if let Some(own) = self.built_in() {
+            if !BUILT_IN.contains(&own) {
+                return Err(format!("no skill called {own:?} can be run by a rule"));
+            }
+        }
+        if self.rewrites() {
+            // It force-pushes the branch, so it needs one of yours that still exists.
+            if when
+                .iter()
+                .any(|t| matches!(t.kind, Kind::PrMerged | Kind::ReviewRequested))
+            {
+                return Err(format!(
+                    "{skill} works only on an open pull request of yours"
+                ));
+            }
+            if self.place != Place::OwnWorktree {
+                return Err(format!("{skill} runs in the pull request's own worktree"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Rule {
+    /// Whether one of its triggers is this event. `base` is `None` when the source
+    /// does not say it, which matches only a trigger that does not ask.
+    fn listens(&self, on: Kind, base: Option<&str>) -> bool {
+        self.on
+            && self.when.iter().any(|t| {
+                !t.off && t.kind == on && t.base.as_deref().is_none_or(|b| Some(b) == base)
+            })
+    }
+
+    /// The first condition that does not hold, in words.
+    pub fn refusal(&self, f: &Facts, s: &Subject) -> Option<String> {
+        self.conditions
+            .iter()
+            .filter(|c| !c.off)
+            .find_map(|c| c.test.refusal(f, s))
+    }
+
+    /// Why this cannot be saved, in words for the page.
+    pub fn check(&self) -> Result<(), String> {
+        if self.name.trim().is_empty() || self.name.len() > MAX_FIELD {
+            return Err("a rule needs a name".into());
+        }
+        if self.when.iter().all(|t| t.off) {
+            return Err("a rule needs a trigger".into());
+        }
+        if self.when.len() > MAX_PARTS || self.conditions.len() > MAX_PARTS {
+            return Err(format!(
+                "a rule holds at most {MAX_PARTS} triggers and conditions"
+            ));
+        }
+        if !(1..=10).contains(&self.at_most) {
+            return Err("a rule runs between 1 and 10 times".into());
+        }
+        for c in self.conditions.iter().filter(|c| !c.off) {
+            c.test.check()?;
+            if !self
+                .when
+                .iter()
+                .filter(|t| !t.off)
+                .all(|t| c.test.fits(t.kind))
+            {
+                return Err("a condition does not fit the triggers".into());
+            }
+        }
+        self.action.check(&self.when)
+    }
+}
+
+impl Rules {
+    pub fn get(&self, id: Uuid) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.id == id)
+    }
+
+    /// Why these cannot be saved, in words for the page.
+    pub fn check(&self) -> Result<(), String> {
+        if self.rules.len() > MAX_RULES {
+            return Err(format!("a project holds at most {MAX_RULES} rules"));
+        }
+        let mut ids = BTreeSet::new();
+        for r in &self.rules {
+            if !ids.insert(r.id) {
+                return Err(format!("two rules share the id {}", r.id));
+            }
+            r.check().map_err(|e| format!("{}: {e}", r.name.trim()))?;
+        }
+        Ok(())
+    }
+
+    /// The rules one PR's events start, each at most once however many of its
+    /// triggers they were.
+    fn match_all(&self, events: &[Kind], subject: &Subject, out: &mut Vec<Fire>) {
+        for r in &self.rules {
+            let base = subject.base.as_deref();
+            if let Some(on) = events.iter().copied().find(|k| r.listens(*k, base)) {
+                out.push(Fire {
+                    rule: r.id,
+                    on,
+                    subject: subject.clone(),
+                });
+            }
+        }
+    }
+}
+
+impl Store {
+    /// Take a good poll of your PRs and answer what it starts.
+    pub fn saw_prs(&mut self, rules: &Rules, prs: &[Pr]) -> Vec<Fire> {
+        let first = self.prs.is_none();
+        let seen = self.prs.get_or_insert_with(BTreeMap::new);
+        let mut fires = Vec::new();
+        let mut green = Vec::new();
+        for p in prs {
+            let known = seen.contains_key(&p.number);
+            let was = seen.entry(p.number).or_default();
+            let mut events = Vec::new();
+            match p.checks {
+                Checks::Failing => {
+                    // Without a commit there is nothing to tell two failures apart
+                    // by, so a PR that is already red stays old news.
+                    let at = p.head_sha.clone().unwrap_or_default();
+                    if was.red.as_ref() != Some(&at) {
+                        events.push(Kind::PrChecksRed);
+                    }
+                    was.red = Some(at);
+                }
+                Checks::Passing => {
+                    if was.red.take().is_some() {
+                        green.push(p.number);
+                    }
+                }
+                Checks::Pending | Checks::Unknown => {}
+            }
+            // GitHub works this out lazily and says `UNKNOWN` meanwhile, which is
+            // no answer rather than a no.
+            match p.mergeable.as_str() {
+                "CONFLICTING" => {
+                    if !was.conflict {
+                        events.push(Kind::PrConflict);
+                    }
+                    was.conflict = true;
+                }
+                "MERGEABLE" => was.conflict = false,
+                _ => {}
+            }
+            if p.needs_you && !was.needs_you {
+                events.push(Kind::PrNeedsYou);
+            }
+            if !known || (was.draft && !p.is_draft) {
+                events.push(Kind::PrOpened);
+            }
+            was.needs_you = p.needs_you;
+            was.draft = p.is_draft;
+            was.base.clone_from(&p.base_ref);
+            was.head.clone_from(&p.head_ref);
+            if !first {
+                rules.match_all(&events, &Subject::of_pr(p, prs), &mut fires);
+            }
+        }
+        forget_oldest(seen, |n| prs.iter().any(|p| p.number == *n));
+        for n in green {
+            self.turned_green(n);
+        }
+        fires
+    }
+
+    /// Red checks on `n` passed: its counts begin again, and the last run that red
+    /// checks started has its result.
+    fn turned_green(&mut self, n: u64) {
+        for per in self.counts.values_mut() {
+            per.remove(&n);
+        }
+        for runs in self.runs.values_mut() {
+            let last = runs
+                .iter_mut()
+                .find(|r| r.number == n && matches!(r.outcome, Outcome::Started { .. }));
+            if let Some(Run {
+                outcome: Outcome::Started { red, green, .. },
+                ..
+            }) = last
+            {
+                *green = *red;
+            }
+        }
+    }
+
+    /// A PR of yours merged.
+    pub fn saw_merged(&mut self, rules: &Rules, number: u64, head: &str) -> Vec<Fire> {
+        let was = self.prs.as_ref().and_then(|s| s.get(&number));
+        let subject = Subject {
+            number,
+            head: Some(head.to_string()),
+            base: was.map(|w| w.base.clone()),
+            stacked: false,
+            pr: None,
+            review: None,
+        };
+        let mut fires = Vec::new();
+        rules.match_all(&[Kind::PrMerged], &subject, &mut fires);
+        fires
+    }
+
+    /// Take a good poll of the review queue. A failed one never gets here: read as
+    /// an empty queue, it would make every row new at the next.
+    pub fn saw_reviews<'a>(
+        &mut self,
+        rules: &Rules,
+        rows: impl Iterator<Item = &'a Review>,
+    ) -> Vec<Fire> {
+        let rows: Vec<&Review> = rows.collect();
+        let first = self.reviews.is_none();
+        let seen = self.reviews.get_or_insert_with(BTreeMap::new);
+        let mut fires = Vec::new();
+        for r in &rows {
+            // `None` is a configured command, whose rows are all work for you.
+            if r.requested == Some(false) {
+                seen.remove(&r.number);
+                continue;
+            }
+            let was = seen.insert(r.number, r.needs_re_review);
+            let news = was.is_none() || (was == Some(false) && r.needs_re_review);
+            if news && !first {
+                rules.match_all(&[Kind::ReviewRequested], &Subject::of_review(r), &mut fires);
+            }
+        }
+        forget_oldest(seen, |n| rows.iter().any(|r| r.number == *n));
+        fires
+    }
+
+    fn count(&self, rule: Uuid, number: u64) -> u32 {
+        self.counts
+            .get(&rule)
+            .and_then(|c| c.get(&number))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Whether `rule` may start for this event: the attempt it would be, or why not.
+    pub fn decide(&self, rule: &Rule, fire: &Fire, f: &Facts) -> Result<u32, Outcome> {
+        if let Some(why) = rule.refusal(f, &fire.subject) {
+            return Err(Outcome::Skipped { why });
+        }
+        let ran = self.count(rule.id, fire.subject.number);
+        if ran >= rule.at_most {
+            let times = plural(ran.into(), "attempt");
+            return Err(if fire.on == Kind::PrChecksRed {
+                Outcome::Failed {
+                    why: format!("Still red after {times}"),
+                }
+            } else {
+                Outcome::Skipped {
+                    why: format!("{times} made"),
+                }
+            });
+        }
+        Ok(ran + 1)
+    }
+
+    /// Count a start **before** the session exists: a crash in between then costs an
+    /// attempt, where the other order would start a second agent.
+    pub fn counted(&mut self, rule: Uuid, number: u64) {
+        *self
+            .counts
+            .entry(rule)
+            .or_default()
+            .entry(number)
+            .or_default() += 1;
+    }
+
+    /// Give the attempt back: nothing started.
+    pub fn uncount(&mut self, rule: Uuid, number: u64) {
+        if let Some(n) = self.counts.get_mut(&rule).and_then(|c| c.get_mut(&number)) {
+            *n = n.saturating_sub(1);
+        }
+    }
+
+    pub fn note(&mut self, rule: Uuid, number: u64, outcome: Outcome, at_ms: u64) {
+        let runs = self.runs.entry(rule).or_default();
+        runs.insert(
+            0,
+            Run {
+                id: Uuid::new_v4(),
+                at_ms,
+                number,
+                outcome,
+            },
+        );
+        runs.truncate(MAX_RUNS);
+        self.forget_taken();
+    }
+
+    fn forget_taken(&mut self) {
+        let taken = std::mem::take(&mut self.taken);
+        self.taken = taken.into_iter().filter(|s| self.started(*s)).collect();
+    }
+
+    /// Whether a run that is still listed started `session`.
+    pub fn started(&self, session: Uuid) -> bool {
+        self.runs
+            .values()
+            .flatten()
+            .any(|r| matches!(r.outcome, Outcome::Started { session: s, .. } if s == session))
+    }
+
+    /// The sessions `rule` started for `number`, the newest first.
+    pub fn sessions_of(&self, rule: Uuid, number: u64) -> Vec<Uuid> {
+        self.runs
+            .get(&rule)
+            .into_iter()
+            .flatten()
+            .filter(|r| r.number == number)
+            .filter_map(|r| match r.outcome {
+                Outcome::Started { session, .. } => Some(session),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Forget what belonged to rules that are gone.
+    pub fn keep_only(&mut self, rules: &Rules) {
+        self.runs.retain(|id, _| rules.get(*id).is_some());
+        self.counts.retain(|id, _| rules.get(*id).is_some());
+        self.forget_taken();
+    }
+}
+
+/// Keep every number still listed, and the newest [`MAX_GONE`] of the rest.
+fn forget_oldest<T>(seen: &mut BTreeMap<u64, T>, listed: impl Fn(&u64) -> bool) {
+    let gone: Vec<u64> = seen.keys().filter(|n| !listed(n)).copied().collect();
+    let over = gone.len().saturating_sub(MAX_GONE);
+    for n in gone.into_iter().take(over) {
+        seen.remove(&n);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleRunState")
+)]
+pub enum RunState {
+    Working,
+    Waiting,
+    Done,
+    Skipped,
+    Failed,
+}
+
+/// One run as the page draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleRun")
+)]
+pub struct RunView {
+    pub id: Uuid,
+    pub rule: Uuid,
+    #[cfg_attr(any(test, feature = "test-util"), ts(type = "number"))]
+    pub at_ms: u64,
+    #[cfg_attr(any(test, feature = "test-util"), ts(type = "number"))]
+    pub number: u64,
+    pub state: RunState,
+    pub text: String,
+    /// The session, while there is one to open.
+    pub session: Option<Uuid>,
+}
+
+/// What the snapshot carries.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "Automations")
+)]
+pub struct View {
+    pub rules: Rules,
+    /// Newest first within a rule.
+    pub runs: Vec<RunView>,
+}
+
+/// Where a session a rule started is now. A session that is gone has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Now {
+    Working,
+    Waiting,
+    AtRest,
+    Broken,
+}
+
+pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> View {
+    let mut runs = Vec::new();
+    for r in &rules.rules {
+        // A session given a second attempt is that attempt's: what it does now says
+        // nothing about the first.
+        let mut spoken = BTreeSet::new();
+        for run in store.runs.get(&r.id).into_iter().flatten() {
+            let (state, text, session) = match &run.outcome {
+                Outcome::Skipped { why } => (RunState::Skipped, format!("Skipped, {why}"), None),
+                Outcome::Failed { why } => (RunState::Failed, why.clone(), None),
+                Outcome::Started {
+                    session,
+                    attempt,
+                    green,
+                    ..
+                } => {
+                    let is = now(*session);
+                    let (state, text) = match is.filter(|_| spoken.insert(*session)) {
+                        // Attempt 0 is a press on Run now, which counts for nothing.
+                        Some(Now::Working) if r.at_most > 1 && *attempt > 0 => {
+                            (RunState::Working, format!("Works on attempt {attempt}"))
+                        }
+                        Some(Now::Working) => (RunState::Working, "Works on it".into()),
+                        Some(Now::Broken) => (RunState::Failed, "Stopped on an error".into()),
+                        Some(Now::Waiting) => (RunState::Waiting, "Waits on you".into()),
+                        _ if *green => (RunState::Done, "Checks are green".into()),
+                        _ => (RunState::Done, "Finished".into()),
+                    };
+                    (state, text, is.map(|_| *session))
+                }
+            };
+            runs.push(RunView {
+                id: run.id,
+                rule: r.id,
+                at_ms: run.at_ms,
+                number: run.number,
+                state,
+                text,
+                session,
+            });
+        }
+    }
+    View {
+        rules: rules.clone(),
+        runs,
+    }
+}
+
+/// Where a session is, for the run that started it. `None` when it cannot be opened.
+pub(crate) fn now_of(s: &Session) -> Option<Now> {
+    match &s.state {
+        State::Starting | State::Working => Some(Now::Working),
+        // Up, with the rule's line on its way: "done" would be said of a run that has
+        // not begun.
+        State::YourTurn {
+            reason: TurnReason::Ready,
+            ..
+        } if !s.has_conversation() => Some(Now::Working),
+        State::YourTurn { reason, .. } | State::BuildFailing { covers: reason, .. } => {
+            Some(if reason.awaits_an_answer() {
+                Now::Waiting
+            } else {
+                Now::AtRest
+            })
+        }
+        State::Error { .. } => Some(Now::Broken),
+        State::Exited | State::Archived { .. } => s.asleep.then_some(Now::AtRest),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn when(kind: Kind) -> Trigger {
+        Trigger {
+            kind,
+            base: None,
+            off: false,
+        }
+    }
+
+    fn action(skill: &str) -> Action {
+        Action {
+            agent: Agent::Claude,
+            skill: Some(skill.into()),
+            args: "{pr}".into(),
+            prompt: String::new(),
+            place: Place::OwnWorktree,
+        }
+    }
+
+    fn rule(kinds: &[Kind], tests: Vec<Test>) -> Rule {
+        Rule {
+            id: Uuid::new_v4(),
+            name: "r".into(),
+            on: true,
+            when: kinds.iter().copied().map(when).collect(),
+            conditions: tests
+                .into_iter()
+                .map(|test| Condition { test, off: false })
+                .collect(),
+            action: action("research"),
+            at_most: 1,
+        }
+    }
+
+    fn rules(kinds: &[Kind]) -> Rules {
+        Rules {
+            rules: vec![rule(kinds, vec![])],
+            ..Rules::default()
+        }
+    }
+
+    fn pr(n: u64, checks: Checks, sha: &str) -> Pr {
+        Pr {
+            checks,
+            head_sha: Some(sha.into()),
+            mergeable: "MERGEABLE".into(),
+            is_draft: false,
+            needs_you: false,
+            ..crate::testutil::pr(n)
+        }
+    }
+
+    fn review(n: u64, requested: Option<bool>) -> Review {
+        Review {
+            number: n,
+            title: format!("r{n}"),
+            url: String::new(),
+            author: "ada".into(),
+            age_hours: 5.0,
+            prio: 2,
+            needs_re_review: false,
+            is_draft: false,
+            blockers: vec![],
+            reviewers: 1,
+            changed_files: None,
+            checks: None,
+            requested,
+            rank: 0,
+            base_ref: None,
+            size: Some(12),
+        }
+    }
+
+    fn said(fires: &[Fire]) -> Vec<(Kind, u64)> {
+        fires.iter().map(|f| (f.on, f.subject.number)).collect()
+    }
+
+    fn of(s: Subject) -> Fire {
+        Fire {
+            rule: Uuid::nil(),
+            on: Kind::PrChecksRed,
+            subject: s,
+        }
+    }
+
+    #[test]
+    fn the_first_poll_is_a_baseline_and_the_next_change_is_an_event() {
+        let r = rules(&[Kind::PrOpened]);
+        let mut s = Store::default();
+        assert!(s.saw_prs(&r, &[pr(1, Checks::Failing, "a")]).is_empty());
+        let next = [pr(1, Checks::Failing, "a"), pr(2, Checks::Passing, "b")];
+        assert_eq!(said(&s.saw_prs(&r, &next)), [(Kind::PrOpened, 2)]);
+    }
+
+    /// The whole point of the file: a restart must neither repeat an event nor
+    /// lose one that happened while the app was closed.
+    #[test]
+    fn a_restart_repeats_nothing_and_catches_up() {
+        let r = rules(&[Kind::PrChecksRed]);
+        let mut s = Store::default();
+        s.saw_prs(&r, &[pr(1, Checks::Passing, "a")]);
+        assert_eq!(s.saw_prs(&r, &[pr(1, Checks::Failing, "b")]).len(), 1);
+        let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert!(s.saw_prs(&r, &[pr(1, Checks::Failing, "b")]).is_empty());
+        let next = [pr(1, Checks::Failing, "b"), pr(3, Checks::Failing, "c")];
+        assert_eq!(said(&s.saw_prs(&r, &next)), [(Kind::PrChecksRed, 3)]);
+    }
+
+    #[test]
+    fn a_rerun_on_the_same_commit_is_not_news_and_a_new_commit_is() {
+        let r = rules(&[Kind::PrChecksRed]);
+        let mut s = Store::default();
+        s.saw_prs(&r, &[pr(1, Checks::Failing, "a")]);
+        s.saw_prs(&r, &[pr(1, Checks::Pending, "a")]);
+        assert!(s.saw_prs(&r, &[pr(1, Checks::Failing, "a")]).is_empty());
+        assert_eq!(s.saw_prs(&r, &[pr(1, Checks::Failing, "b")]).len(), 1);
+    }
+
+    #[test]
+    fn two_triggers_in_one_poll_start_a_rule_once() {
+        let r = rules(&[Kind::PrConflict, Kind::PrChecksRed]);
+        let mut s = Store::default();
+        s.saw_prs(&r, &[pr(1, Checks::Passing, "a")]);
+        let both = Pr {
+            mergeable: "CONFLICTING".into(),
+            ..pr(1, Checks::Failing, "b")
+        };
+        assert_eq!(said(&s.saw_prs(&r, &[both])), [(Kind::PrChecksRed, 1)]);
+    }
+
+    #[test]
+    fn a_pr_the_search_dropped_for_a_poll_does_not_come_back_as_new() {
+        let r = rules(&[Kind::PrOpened]);
+        let mut s = Store::default();
+        s.saw_prs(&r, &[pr(1, Checks::Passing, "a")]);
+        s.saw_prs(&r, &[]);
+        assert!(s.saw_prs(&r, &[pr(1, Checks::Passing, "a")]).is_empty());
+    }
+
+    #[test]
+    fn a_draft_that_becomes_ready_opens() {
+        let r = rules(&[Kind::PrOpened]);
+        let draft = Pr {
+            is_draft: true,
+            ..pr(1, Checks::Passing, "a")
+        };
+        let mut s = Store::default();
+        s.saw_prs(&r, &[draft]);
+        let got = s.saw_prs(&r, &[pr(1, Checks::Passing, "a")]);
+        assert_eq!(said(&got), [(Kind::PrOpened, 1)]);
+    }
+
+    #[test]
+    fn an_unknown_mergeable_is_no_answer() {
+        let r = rules(&[Kind::PrConflict]);
+        let with = |m: &str| Pr {
+            mergeable: m.into(),
+            ..pr(1, Checks::Passing, "a")
+        };
+        let mut s = Store::default();
+        s.saw_prs(&r, &[with("CONFLICTING")]);
+        s.saw_prs(&r, &[with("UNKNOWN")]);
+        assert!(s.saw_prs(&r, &[with("CONFLICTING")]).is_empty());
+        s.saw_prs(&r, &[with("MERGEABLE")]);
+        assert_eq!(s.saw_prs(&r, &[with("CONFLICTING")]).len(), 1);
+    }
+
+    #[test]
+    fn a_review_fires_when_asked_and_again_when_asked_again() {
+        let r = rules(&[Kind::ReviewRequested]);
+        let mut s = Store::default();
+        let mut see = |rows: &[Review]| s.saw_reviews(&r, rows.iter()).len();
+        assert_eq!(see(&[review(1, Some(false))]), 0);
+        assert_eq!(see(&[review(1, Some(true))]), 1);
+        assert_eq!(see(&[review(1, Some(true))]), 0);
+        assert_eq!(see(&[review(1, Some(false))]), 0, "you answered it");
+        assert_eq!(see(&[review(1, Some(true))]), 1);
+    }
+
+    /// A merged PR has left the poll, so its base is the one last seen.
+    #[test]
+    fn a_base_branch_is_asked_of_every_trigger() {
+        let mut r = rules(&[Kind::PrMerged, Kind::PrChecksRed, Kind::ReviewRequested]);
+        for t in &mut r.rules[0].when {
+            t.base = Some("release".into());
+        }
+        let on = |n: u64, base: &str, c: Checks| Pr {
+            base_ref: base.into(),
+            ..pr(n, c, "a")
+        };
+        let mut s = Store::default();
+        s.saw_prs(
+            &r,
+            &[
+                on(1, "release", Checks::Passing),
+                on(2, "main", Checks::Passing),
+            ],
+        );
+        let red = [
+            on(1, "release", Checks::Failing),
+            on(2, "main", Checks::Failing),
+        ];
+        assert_eq!(said(&s.saw_prs(&r, &red)), [(Kind::PrChecksRed, 1)]);
+        assert_eq!(s.saw_merged(&r, 1, "f").len(), 1);
+        assert!(s.saw_merged(&r, 2, "f").is_empty());
+        s.saw_reviews(&r, [].iter());
+        // A configured command does not say the base, so a rule that asks is quiet.
+        assert!(s.saw_reviews(&r, [review(5, None)].iter()).is_empty());
+    }
+
+    /// Every condition, once true and once not, with the words the page shows.
+    #[test]
+    fn a_condition_that_does_not_hold_names_itself() {
+        let pull = Subject {
+            stacked: true,
+            ..Subject::of_pr(
+                &Pr {
+                    unresolved: 6,
+                    changes_requested: true,
+                    head_ref: "fix/x".into(),
+                    ..pr(1, Checks::Failing, "a")
+                },
+                &[],
+            )
+        };
+        let asked = Subject::of_review(&review(2, Some(true)));
+        let f = Facts {
+            claude: Some(91),
+            codex: None,
+            open: true,
+            working: 3,
+            main_free: false,
+            away_minutes: 4,
+            clock: Some((1, 14 * 60 + 20)),
+        };
+        let time = |a: &str, b: &str| Test::Time {
+            from: a.into(),
+            to: b.into(),
+        };
+        use Compare::{Less, More};
+        #[rustfmt::skip]
+        let table: Vec<(Test, &Subject, Option<&str>)> = vec![
+            (Test::UsageClaude { is: Less, percent: 80 }, &pull, Some("Claude 91%")),
+            (Test::UsageClaude { is: More, percent: 80 }, &pull, None),
+            (Test::UsageCodex { is: Less, percent: 80 }, &pull, Some("Codex usage is not known")),
+            (Test::UsageCodex { is: More, percent: 1 }, &pull, Some("Codex usage is not known")),
+            (Test::SessionNone, &pull, Some("a session is open")),
+            (Test::AgentsWorking { below: 3 }, &pull, Some("3 agents work")),
+            (Test::AgentsWorking { below: 4 }, &pull, None),
+            (Test::MainFree, &pull, Some("main is in use")),
+            (Test::Away { minutes: 5 }, &pull, Some("you are here")),
+            (Test::Away { minutes: 4 }, &pull, None),
+            (time("18:00", "08:00"), &pull, Some("it is 14:20")),
+            (time("09:00", "14:21"), &pull, None),
+            (time("14:20", "08:00"), &pull, None),
+            (Test::Day { is: Days::Weekend }, &pull, Some("it is a weekday")),
+            (Test::Day { is: Days::Weekday }, &pull, None),
+            (Test::Draft { is: true }, &pull, Some("it is not a draft")),
+            (Test::Checks { is: CheckState::Green }, &pull, Some("the checks are red")),
+            (Test::Checks { is: CheckState::Red }, &pull, None),
+            (Test::Threads { is: Less, count: 5 }, &pull, Some("6 open threads")),
+            (Test::ChangesRequested { is: false }, &pull, Some("a reviewer asks for changes")),
+            (Test::Stacked { is: false }, &pull, Some("it is part of a stack")),
+            (Test::Branch { is: true, prefix: "fix/".into() }, &pull, None),
+            (Test::Branch { is: false, prefix: "fix/".into() }, &pull, Some("the branch is fix/x")),
+            (Test::Size { is: More, files: 20 }, &asked, Some("12 files")),
+            (Test::Author { is: true, login: "ADA".into() }, &asked, None),
+            (Test::Author { is: false, login: "ada".into() }, &asked, Some("the author is ada")),
+            (Test::Age { hours: 24 }, &asked, Some("open for 5 hours")),
+            (Test::Again { is: true }, &asked, Some("you did not review it before")),
+        ];
+        for (test, subject, want) in table {
+            assert_eq!(test.refusal(&f, subject).as_deref(), want, "{test:?}");
+        }
+    }
+
+    #[test]
+    fn a_rule_stops_at_its_limit_and_green_checks_begin_it_again() {
+        let mut r = rules(&[Kind::PrChecksRed]);
+        r.rules[0].at_most = 2;
+        let one = r.rules[0].clone();
+        let mut s = Store::default();
+        s.saw_prs(&r, &[pr(1, Checks::Failing, "a")]);
+        let fire = of(Subject::of_pr(&pr(1, Checks::Failing, "a"), &[]));
+        for n in 1..=2 {
+            assert_eq!(s.decide(&one, &fire, &Facts::default()), Ok(n));
+            s.counted(one.id, 1);
+        }
+        let Err(Outcome::Failed { why }) = s.decide(&one, &fire, &Facts::default()) else {
+            panic!("a third attempt was made");
+        };
+        assert_eq!(why, "Still red after 2 attempts");
+
+        let session = Uuid::new_v4();
+        let started = Outcome::Started {
+            session,
+            attempt: 2,
+            red: true,
+            green: false,
+        };
+        s.note(one.id, 1, started, 1);
+        s.saw_prs(&r, &[pr(1, Checks::Passing, "b")]);
+        assert_eq!(s.decide(&one, &fire, &Facts::default()), Ok(1));
+        assert_eq!(view(&r, &s, |_| None).runs[0].text, "Checks are green");
+    }
+
+    /// A PR whose checks were green all along keeps its count, or a rule on review
+    /// threads would have no limit.
+    #[test]
+    fn checks_that_never_were_red_reset_nothing() {
+        let r = rules(&[Kind::PrNeedsYou]);
+        let mut s = Store::default();
+        s.saw_prs(&r, &[pr(1, Checks::Passing, "a")]);
+        s.counted(r.rules[0].id, 1);
+        s.saw_prs(&r, &[pr(1, Checks::Passing, "b")]);
+        assert_eq!(s.count(r.rules[0].id, 1), 1);
+    }
+
+    #[test]
+    fn a_run_reads_as_its_session_does_and_only_the_last_one_does() {
+        let r = rules(&[Kind::PrOpened]);
+        let id = r.rules[0].id;
+        let session = Uuid::new_v4();
+        let mut s = Store::default();
+        for attempt in 1..=2 {
+            let started = Outcome::Started {
+                session,
+                attempt,
+                red: false,
+                green: false,
+            };
+            s.note(id, 7, started, attempt.into());
+        }
+        let texts = |now: Option<Now>| -> Vec<(String, bool)> {
+            view(&r, &s, |_| now)
+                .runs
+                .into_iter()
+                .map(|v| (v.text, v.session.is_some()))
+                .collect()
+        };
+        assert_eq!(
+            texts(Some(Now::Waiting)),
+            [("Waits on you".into(), true), ("Finished".into(), true)]
+        );
+        assert_eq!(texts(None)[0], ("Finished".into(), false));
+    }
+
+    #[test]
+    fn only_the_last_runs_are_kept_and_a_deleted_rule_keeps_none() {
+        let r = rules(&[Kind::PrOpened]);
+        let mut s = Store::default();
+        for n in 0..30 {
+            s.note(r.rules[0].id, n, Outcome::Skipped { why: "x".into() }, n);
+        }
+        let numbers: Vec<u64> = view(&r, &s, |_| None)
+            .runs
+            .iter()
+            .map(|v| v.number)
+            .collect();
+        assert_eq!((numbers.len(), numbers[0]), (MAX_RUNS, 29));
+        s.keep_only(&Rules::default());
+        assert!(s.runs.is_empty());
+    }
+
+    #[test]
+    fn the_first_line_is_what_each_agent_types() {
+        assert_eq!(
+            action("orchd:fix-pr").line(Agent::Claude, 7),
+            "/orchd:fix-pr 7"
+        );
+        assert_eq!(
+            action("orchd:fix-pr").line(Agent::Codex, 7),
+            "orchd:fix-pr 7"
+        );
+        assert_eq!(action("git:tidy").line(Agent::Claude, 7), "/git:tidy 7");
+        let prompt = Action {
+            skill: None,
+            prompt: "look at #{pr} {x}".into(),
+            ..action("x")
+        };
+        assert_eq!(prompt.line(Agent::Codex, 7), "look at #7 {x}");
+    }
+
+    #[test]
+    fn a_rule_that_cannot_work_is_refused_with_its_reason() {
+        let why = |change: &dyn Fn(&mut Rule)| {
+            let mut r = rule(&[Kind::PrChecksRed], vec![]);
+            change(&mut r);
+            r.check().expect_err("refused")
+        };
+        assert!(rule(&[Kind::PrChecksRed], vec![]).check().is_ok());
+        assert!(why(&|r| r.when.clear()).contains("trigger"));
+        assert!(why(&|r| r.when[0].off = true).contains("trigger"));
+        assert!(why(&|r| r.name = " ".into()).contains("name"));
+        assert!(why(&|r| r.action.agent = Agent::Codex).contains("Claude"));
+        assert!(why(&|r| r.action.args = "{story}".into()).contains("{pr}"));
+        assert!(why(&|r| r.action.skill = Some("a b".into())).contains("skill name"));
+        assert!(why(&|r| r.action.skill = Some("orchd:refine".into())).contains("refine"));
+        assert!(why(&|r| {
+            r.action.skill = Some("orchd:fix-pr".into());
+            r.action.place = Place::Main;
+        })
+        .contains("own worktree"));
+        assert!(why(&|r| {
+            r.action.skill = Some("orchd:fix-pr".into());
+            r.when.push(when(Kind::ReviewRequested));
+        })
+        .contains("of yours"));
+        let test = Test::Again { is: true };
+        assert!(why(&|r| r.conditions.push(Condition {
+            test: test.clone(),
+            off: false
+        }))
+        .contains("fit"));
+        // Switched off it asks nothing, so it is no reason to refuse.
+        let mut r = rule(&[Kind::PrChecksRed], vec![]);
+        r.conditions.push(Condition { test, off: true });
+        assert!(r.check().is_ok());
+    }
+
+    /// The file format, as the proposal wrote it.
+    #[test]
+    fn a_rule_reads_the_way_it_is_written_down() {
+        let r: Rule = serde_json::from_value(serde_json::json!({
+            "id": Uuid::nil(), "name": "Fix red checks", "on": true,
+            "when": [{"type": "pr.checks_red", "base": "main"}],
+            "if": [{"type": "usage.claude", "is": "less", "percent": 80}, {"type": "session.none"}],
+            "do": {"agent": "claude", "skill": "orchd:fix-pr", "args": "{pr}", "in": "own-worktree"},
+            "at_most": 3,
+        }))
+        .unwrap();
+        assert!(r.check().is_ok());
+        let back = serde_json::to_value(&r).unwrap();
+        assert_eq!(back["if"][0]["type"], "usage.claude");
+        assert_eq!(back["do"]["in"], "own-worktree");
+    }
+}

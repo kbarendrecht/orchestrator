@@ -192,6 +192,7 @@ function render() {
   renderContext();
   Refine.render();
   PrTab.render();
+  Automations.render();
   Drawer.renderDrawer();
   Diff.renderFiles();
   Queue.render();
@@ -1065,6 +1066,7 @@ import * as FileView from './js/fileview.js';
 import * as Split from './js/split.js';
 import * as Refine from './js/refine.js';
 import * as PrTab from './js/prtab.js';
+import * as Automations from './js/automations.js';
 import * as Notes from './js/notes.js';
 import * as Voice from './js/voice.js';
 Notes.onChange(renderContext);
@@ -1672,6 +1674,7 @@ for (const dt of document.querySelectorAll('.keys dt')) {
   dt.replaceChildren(box);
 }
 tipOn($('gearbtn'), 'Settings');
+tipOn($('autobtn'), 'Automations');
 tipOn($('keysbtn'), 'Help', 'MOD Shift ?');
 tipOn($('killbtn'), 'End this session');
 // A chord only a Mac has, which is the menu bar's ⌘W; see `orchClose`.
@@ -1994,6 +1997,11 @@ function keymap(/** @type {KeyboardEvent} */ e) {
   if (e.key === 'Escape' && Settings.isOpen()) {
     e.preventDefault();
     Settings.close();
+    return;
+  }
+  if (e.key === 'Escape' && Automations.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen()) {
+    e.preventDefault();
+    Automations.escape();
     return;
   }
   // Last of the overlays, and it refuses to close when there is nothing behind
@@ -3189,6 +3197,7 @@ import * as Settings from './js/settings.js';
 import * as Open from './js/open.js';
 
 Settings.setup();
+Automations.setup();
 Voice.changed(() => Rail.render());
 Voice.setup();
 // Badges on or off redraws everything that wears one.

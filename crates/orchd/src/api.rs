@@ -1203,13 +1203,6 @@ fn inbox_wait(agent: crate::agent::Agent) -> (u64, bool) {
     }
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 /// The session's queue as the page draws it: every item, and the counts.
 pub async fn queue_get(
     State(app): State<Arc<AppState>>,
@@ -1256,7 +1249,7 @@ pub async fn queue_add(
                 &body.reference,
                 &body.text,
                 body.now,
-                now_ms(),
+                crate::state::now_ms(),
             );
             let changed = r.is_ok();
             (r, changed)
@@ -1570,8 +1563,10 @@ pub async fn refine_finish(
         }
         inner.with_refine(id, "finish the refinement", |b| match b.as_mut() {
             None => (Err("no refinement here to finish".to_string()), false),
-            Some(board) => match board.finish(body.plan.filter(|p| !p.trim().is_empty()), now_ms())
-            {
+            Some(board) => match board.finish(
+                body.plan.filter(|p| !p.trim().is_empty()),
+                crate::state::now_ms(),
+            ) {
                 Ok(()) => (Ok(board.summary()), true),
                 Err(e) => (Err(e), false),
             },
@@ -1641,7 +1636,7 @@ async fn start_skill(
         let added = {
             let mut inner = app.inner.write().await;
             inner.with_queue(id, "start a skill", |q| {
-                let r = q.add("start", "refine", &line, true, now_ms());
+                let r = q.add("start", "refine", &line, true, crate::state::now_ms());
                 let changed = r.is_ok();
                 (r, changed)
             })
@@ -2367,7 +2362,7 @@ fn launch_of(body: &SpawnBody) -> crate::agent::Launch {
 
 /// Start a session in this checkout: in the named workspace, which must exist and
 /// be free, or in a fresh worktree. Answers its id, workspace and path.
-async fn spawn_here(
+pub(crate) async fn spawn_here(
     app: &Arc<AppState>,
     agent: crate::agent::Agent,
     named: Option<&str>,

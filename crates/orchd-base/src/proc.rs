@@ -363,6 +363,32 @@ pub fn run_bounded_with_input(
     })
 }
 
+/// The computer's own clock: the day of the week, Sunday 0, and the minute of the
+/// day. `None` when the C library will not say.
+///
+/// A libc call, because `std` has no time zones and one question does not justify a
+/// date crate.
+pub fn local_clock() -> Option<(u8, u16)> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let now = libc::time_t::try_from(now).ok()?;
+    let mut out = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: both pointers are to live locals of the right type, and `out` is read
+    // only once `localtime_r` says that it filled it.
+    let tm = unsafe {
+        if libc::localtime_r(&now, out.as_mut_ptr()).is_null() {
+            return None;
+        }
+        out.assume_init()
+    };
+    Some((
+        u8::try_from(tm.tm_wday).ok()?,
+        u16::try_from(tm.tm_hour * 60 + tm.tm_min).ok()?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     /// launchd's 256 under an unlimited hard limit is raised to the cap, a hard

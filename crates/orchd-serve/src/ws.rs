@@ -166,6 +166,21 @@ fn is_interrupt(data: &[u8]) -> bool {
     data == [0x1b] || data.contains(&0x03)
 }
 
+/// Say that somebody typed into this session, for the automation rule that may have
+/// started it. Whether there was anything to say.
+///
+/// The page also sends what no person typed: xterm answers the terminal's own
+/// questions and reports focus and the wheel, all of them escape sequences. A paste
+/// is the one escape sequence that is a person.
+async fn tell_typed(app: &Arc<AppState>, session: Option<Uuid>, data: &[u8]) -> bool {
+    let Some(id) = session else { return true };
+    let typed = data.first().is_some_and(|b| *b != 0x1b) || data.starts_with(b"\x1b[200~");
+    if typed {
+        orchd::trigger_run::typed_into(app, id).await;
+    }
+    typed
+}
+
 /// The keystrokes a pty may have: all of them, except `^Z` for an agent.
 ///
 /// **Claude Code suspends itself on `^Z`, and nothing here can bring it back.** It
@@ -267,6 +282,9 @@ async fn pty_loop(
     daemon is the only side that knows the difference, and it already computes it
     on this line. */
     let mut exited = false;
+    // Once per socket: the first keystroke says whose session it is, and a write
+    // lock per key would not.
+    let mut told = false;
     loop {
         tokio::select! {
             // The broadcast Sender lives in the PtyHandle, so `recv()` never
@@ -317,6 +335,7 @@ async fn pty_loop(
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Binary(data))) => {
                     let _ = writer.write(&to_pty(&data, session.is_some()));
+                    told = told || tell_typed(&app, session, &data).await;
                     if let Some(id) = session.filter(|_| is_interrupt(&data)) {
                         note_interrupt(&app, id).await;
                     }
@@ -329,6 +348,7 @@ async fn pty_loop(
                         // Anything else is keystrokes that arrived as text.
                         Err(_) => {
                             let _ = writer.write(&to_pty(text.as_bytes(), session.is_some()));
+                            told = told || tell_typed(&app, session, text.as_bytes()).await;
                             if let Some(id) = session.filter(|_| is_interrupt(text.as_bytes())) {
                                 note_interrupt(&app, id).await;
                             }

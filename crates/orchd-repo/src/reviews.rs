@@ -45,8 +45,7 @@ pub struct Review {
     pub reviewers: u32,
     /// Review cost. Absent until the source grows `changedFiles`; the column is
     /// omitted rather than faked (see docs/reviews-json.md). [`builtin`] leaves it
-    /// unset: it is another page of the search per poll, for a column that hides
-    /// itself.
+    /// unset and fills `size` instead, so the column stays a configured command's.
     pub changed_files: Option<u32>,
     pub checks: Option<String>,
     /// Whether your review was asked for, by name or through a team.
@@ -67,6 +66,16 @@ pub struct Review {
     #[serde(skip)]
     #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
     pub rank: u8,
+    /// The branch it wants to merge into, for an automation rule that names one. Off
+    /// the wire, because no pane draws it, and `None` from a configured command.
+    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
+    pub base_ref: Option<String>,
+    /// How many files it changes, for the same rules. **Apart from `changed_files`**,
+    /// which the pane draws a column for as soon as one row has it.
+    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
+    pub size: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -219,7 +228,7 @@ pub fn builtin(token: &str, owner: &str, name: &str, rules: &QueueRules) -> Resu
   }}
 }}
 fragment Row on PullRequest {{
-  number title url isDraft createdAt mergeable
+  number title url isDraft createdAt mergeable baseRefName changedFiles
   labels(first: 20) {{ nodes {{ name }} }}
   author {{ login }}
   reviewRequests(first: 20) {{ nodes {{ requestedReviewer {{ ... on User {{ login }} }} }} }}
@@ -531,13 +540,20 @@ fn row(n: &Value, viewer: &str, asked: &std::collections::HashSet<u64>) -> Revie
         is_draft,
         blockers,
         reviewers: reviewers.len() as u32,
-        // One more page of the search to fill, and the column hides itself until
-        // something provides it. Not worth a second round trip per poll.
+        // `size` has it. Set here it would add a column to everybody's pane.
         changed_files: None,
         checks,
         requested: Some(requested || requested_of_you),
         // Set by the caller, which is the only place the rules are known.
         rank: 0,
+        base_ref: n
+            .get("baseRefName")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        size: n
+            .get("changedFiles")
+            .and_then(Value::as_u64)
+            .map(|c| c as u32),
     }
 }
 
@@ -811,6 +827,8 @@ fn review_of(e: EntryDoc, repo: Option<&str>) -> Review {
         had. (`prio` has never been in it: a command's scale reaches the pane's
         colour and its reason word, not its order.) */
         rank: 0,
+        base_ref: None,
+        size: e.pr.changed_files,
     }
 }
 

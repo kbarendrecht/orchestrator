@@ -58,8 +58,8 @@ tracing-subscriber = "0.3"
 # own responsible process. The desktop's `voice::tap` opts in to read the samples
 # Core Audio hands its IO proc as a pointer and a length.
 #
-# Six `unsafe` sites in the tree, every one a single libc call: `killpg`,
-# `getpgid`, `getpgrp`, `kill`, `flock`. "Zero unsafe outside the libc calls, all
+# Seven `unsafe` sites in the tree, every one a single libc call: `killpg`,
+# `getpgid`, `getpgrp`, `kill`, `flock`, `localtime_r`. "Zero unsafe outside the libc calls, all
 # argued" was already true; this is what makes it enforceable.
 #
 # Deliberately *not* here, both measured rather than assumed:

@@ -156,6 +156,114 @@ pub fn command_file(name: &str, workspace: &Path, home: Option<&Path>) -> Option
     None
 }
 
+/// Whose skill it is, as the automations page groups them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "repo.d.ts", rename = "SkillOwner")
+)]
+pub enum Owner {
+    /// The checkout's `.claude`.
+    Project,
+    /// The user's own `~/.claude`.
+    You,
+}
+
+/// A skill or command somebody wrote, as it is typed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "repo.d.ts", rename = "OwnSkill")
+)]
+pub struct Own {
+    pub name: String,
+    pub owner: Owner,
+    /// The first line of its frontmatter description, or empty.
+    pub about: String,
+}
+
+/// The most skills listed for one owner, and the most read of one file's head.
+const MAX_OWN: usize = 300;
+const MAX_HEAD: u64 = 8 * 1024;
+
+/// Every skill and command [`command_file`] would find by name, for a picker.
+///
+/// A name in both places is the project's, the order `command_file` looks in.
+/// Marketplace plugins are left out for the reason they are there: they have no file
+/// in a place this knows.
+pub fn own(workspace: &Path, home: Option<&Path>) -> Vec<Own> {
+    let mut out: Vec<Own> = Vec::new();
+    let roots = [(Owner::Project, Some(workspace)), (Owner::You, home)];
+    for (owner, root) in roots {
+        let Some(root) = root.map(|r| r.join(".claude")) else {
+            continue;
+        };
+        let mut names = names_in(&root.join("skills"));
+        for n in names_in(&root.join("commands")) {
+            // A folder of commands is a namespace, `/a:b`.
+            let sub = root.join("commands").join(&n);
+            if sub.is_dir() {
+                names.extend(names_in(&sub).into_iter().map(|c| format!("{n}:{c}")));
+            }
+            names.push(n);
+        }
+        names.sort();
+        names.dedup();
+        for name in names.into_iter().take(MAX_OWN) {
+            if out.iter().any(|o| o.name == name) {
+                continue;
+            }
+            // Asked of the one function that decides what a name runs, so the picker
+            // cannot offer a line nothing answers.
+            let Some(file) = command_file(&name, workspace, home) else {
+                continue;
+            };
+            let about = head_of(&file)
+                .and_then(|h| description(&h))
+                .unwrap_or_default();
+            out.push(Own { name, owner, about });
+        }
+    }
+    out
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.strip_suffix(".md").map_or(n.clone(), str::to_string)
+        })
+        .collect()
+}
+
+fn head_of(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let f = std::fs::File::open(path).ok()?;
+    f.take(MAX_HEAD).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The `description:` of a frontmatter block, its first 200 characters. A block
+/// scalar (`>`, `|`) is read from the line under it.
+fn description(head: &str) -> Option<String> {
+    let block = head.strip_prefix("---")?.split("\n---").next()?;
+    let mut lines = block.lines();
+    let first = lines.find_map(|l| l.strip_prefix("description:"))?.trim();
+    let text = match first {
+        ">" | "|" | ">-" | "|-" => lines.next()?.trim(),
+        t => t.trim_matches(['"', '\'']),
+    };
+    Some(text.chars().take(200).collect())
+}
+
 /// The plugin manifest.
 ///
 /// `name` is the namespace a skill is invoked through — `/orchd:orch` — so it is
@@ -388,6 +496,46 @@ mod tests {
                 "{name} is shipped and retired, so the prune removes it right after the write"
             );
         }
+    }
+
+    #[test]
+    fn the_picker_lists_what_a_typed_name_would_run() {
+        let dir = std::env::temp_dir().join(format!("own-{}", uuid::Uuid::new_v4()));
+        let (ws, home) = (dir.join("ws"), dir.join("home"));
+        let put = |root: &Path, at: &str, body: &str| {
+            let p = root.join(".claude").join(at);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        put(
+            &ws,
+            "skills/plan/SKILL.md",
+            "---\nname: plan\ndescription: Write a plan\n---\nx",
+        );
+        put(&ws, "skills/empty/notes.md", "no skill here");
+        put(
+            &home,
+            "skills/plan/SKILL.md",
+            "---\ndescription: mine\n---\n",
+        );
+        put(
+            &home,
+            "commands/git/tidy.md",
+            "---\ndescription: >-\n  Folded text\n---\n",
+        );
+        let got = own(&ws, Some(&home));
+        let rows: Vec<_> = got
+            .iter()
+            .map(|o| (o.name.as_str(), o.owner, o.about.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("plan", Owner::Project, "Write a plan"),
+                ("git:tidy", Owner::You, "Folded text")
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Codex is told each skill by name, file and description, and a skill

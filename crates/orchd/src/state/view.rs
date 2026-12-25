@@ -40,6 +40,8 @@ pub struct Snapshot {
     /// `docs/traps/e2e.md` warns against. The e2e flow reads this, and so can a
     /// person wondering why the pool is empty.
     pub spare: Vec<String>,
+    /// The automation rules and their last runs.
+    pub automations: crate::trigger::View,
     pub workspaces: Vec<WorkspaceView>,
     pub sessions: Vec<SessionView>,
     /// Past conversations in this checkout that orchd never started, newest first.
@@ -908,6 +910,9 @@ impl AppState {
             capture_url: self.cfg.capture_url.clone(),
             story_prefix: self.story_link().map(|s| s.prefix.trim().to_string()),
             spare: inner.spare.ids.clone(),
+            automations: crate::trigger::view(&inner.trigger_rules, &inner.triggers, |id| {
+                crate::trigger::now_of(inner.sessions.get(&id)?)
+            }),
             workspaces,
             sessions,
             external,

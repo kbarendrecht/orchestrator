@@ -103,9 +103,23 @@ pub async fn may_start(
     }
 }
 
+/// The press on the row's `fix`.
 pub async fn start(
     app: &std::sync::Arc<crate::state::AppState>,
     number: u64,
+) -> anyhow::Result<SessionId> {
+    start_for(app, number, None).await
+}
+
+/// Start a run, for a press or for the automation rule whose action `by` is.
+///
+/// Every guard is the same for both. **What a rule does not get is the hand-off to a
+/// session you have open**: only a press may type into that one, so the run is
+/// refused instead (`spawn::branch_busy`).
+pub async fn start_for(
+    app: &std::sync::Arc<crate::state::AppState>,
+    number: u64,
+    by: Option<&crate::trigger::Action>,
 ) -> anyhow::Result<SessionId> {
     /* **Claimed before anything is read, because the guard cannot close this
     window on its own.** `Running` is only recorded *after*
@@ -159,17 +173,19 @@ pub async fn start(
     // `spawn::branch_busy` does not look in: see `hand_to_live_session`. Located
     // once for the press: the hand-off, the gate and the cut act on one answer.
     let located = crate::locate::locate_pr(app, number, &pr.head_ref).await?;
-    if let Some(id) = crate::triage::hand_to_live_session(
-        app,
-        &located,
-        number,
-        &pr.head_ref,
-        crate::model::Pass::FIX_PR,
-    )
-    .await?
-    {
-        app.notify().await;
-        return Ok(id);
+    if by.is_none() {
+        let asked = crate::triage::hand_to_live_session(
+            app,
+            &located,
+            number,
+            &pr.head_ref,
+            crate::model::Pass::FIX_PR,
+        )
+        .await?;
+        if let Some(id) = asked {
+            app.notify().await;
+            return Ok(id);
+        }
     }
 
     /* **The tree is gated before anything touches it**, like the review flows. A
@@ -206,7 +222,7 @@ pub async fn start(
             true
         });
     if let Err(e) =
-        crate::spawn::spawn_fix_pr_session(app, number, &pr.head_ref, session, &located).await
+        crate::spawn::spawn_fix_pr_session(app, number, &pr.head_ref, session, &located, by).await
     {
         // Nothing started, so nothing may be left claiming to run. Straight back
         // out rather than through `settle`, which would read the PR's checks and

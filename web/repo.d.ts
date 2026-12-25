@@ -127,6 +127,15 @@ target: string, };
 export type Matches = { hits: Array<Hit>, truncated: boolean, };
 
 /**
+ * A skill or command somebody wrote, as it is typed.
+ */
+export type OwnSkill = { name: string, owner: SkillOwner, 
+/**
+ * The first line of its frontmatter description, or empty.
+ */
+about: string, };
+
+/**
  * The workspace's files, for the name search.
  */
 export type Paths = { paths: Array<string>, truncated: boolean, 
@@ -254,8 +263,7 @@ blockers: Array<string>, reviewers: number,
 /**
  * Review cost. Absent until the source grows `changedFiles`; the column is
  * omitted rather than faked (see docs/reviews-json.md). [`builtin`] leaves it
- * unset: it is another page of the search per poll, for a column that hides
- * itself.
+ * unset and fills `size` instead, so the column stays a configured command's.
  */
 changed_files: number | null, checks: string | null, 
 /**
@@ -294,6 +302,11 @@ words: [number, number][] | undefined,
 no_eol: true | undefined, };
 
 export type RowKind = "context" | "del" | "add";
+
+/**
+ * Whose skill it is, as the automations page groups them.
+ */
+export type SkillOwner = "project" | "you";
 
 /**
  * A story ref the terminals and the markdown viewer turn into a link:
@@ -335,6 +348,19 @@ kind: string, line: number, end: number, depth: number, };
  * unnecessary blast radius.
  */
 export type TokenSource = "env" | "file" | "gh_cli";
+
+/**
+ * The last thing an agent said about its limit.
+ */
+export type UsageReading = { 
+/**
+ * Percent of the limit, rounded.
+ */
+used: number, 
+/**
+ * When the session limit starts again, in unix seconds.
+ */
+resets_at: number, };
 
 /**
  * Something missing, and what it costs.
