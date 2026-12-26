@@ -5,8 +5,7 @@ Codex sessions over one monorepo. **README.md** is what it does;
 **docs/architecture.md** has the architecture and the module map; **TODO.md** has
 what is open. Read it before proposing work: several obvious
 ideas are already in there, with what has been tried and why the shape is what it
-is. **[HANDOVER.md](HANDOVER.md)** is the automations work in progress: read it first
-when you continue that.
+is. **[docs/automations.md](docs/automations.md)** is what was decided about automations.
 
 This file is the rules. **`docs/traps/` is what each one cost** — the same entries
 in the same order, with the incident, the measurement and the code behind them.

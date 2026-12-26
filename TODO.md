@@ -263,13 +263,12 @@ this file, which churned it from every build; that feature is gone.
   picture on a card, since a sandboxed frame is where WebKitGTK may differ, a real
   session from a phone, and `mise run paint-check` with the tab up.
 
-- **Automations: rules that act on a change.** Built: pull request, review, clock
-  and story triggers, conditions, one action, and the runs of each rule, on a page beside
-  the gear (`crates/orchd/src/trigger.rs`). [HANDOVER.md](HANDOVER.md) has what is
-  decided and what is not proven yet. Stories are read from Shortcut only; another
-  tracker is a second `Reader` in `crates/orchd-repo/src/tracker/`.
-  A merge fires only for a PR with a worktree or a session here, because those are the
-  ones the poller asks the forge about.
+- **Automations: what is not seen yet.** They are built
+  ([docs/automations.md](docs/automations.md)). Open: the page in the app on a Mac, and a
+  real story that moves to a state, which only a stand-in did. Two limits: a merge fires
+  only for a PR with a worktree or a session here, because those are the ones the poller
+  asks the forge about, and stories are read from Shortcut only. Another tracker is a
+  second `Reader` in `crates/orchd-repo/src/tracker/`.
 
 - **Make it run somewhere other than this machine.** The hardcoded assumptions are
   gone: the six stack-specific settings are `#[serde(default)]` values editable in

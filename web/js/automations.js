@@ -484,6 +484,9 @@ export function render() {
     // The rule on screen follows the daemon, unless you are writing in it.
     if (now && !dirty() && same(now) !== state.was) edit(now);
     else drawSide(true);
+    // The answer to the first save can come before the snapshot that has the rule, and the
+    // bar was drawn without Run now and the switch. Not under your caret in the name.
+    if (now && !document.getElementById('autoswitch') && document.activeElement?.id !== 'autotitle') drawActs();
     drawSwitch();
     return;
   }
@@ -608,12 +611,15 @@ function runRowOf(/** @type {MouseEvent} */ e, /** @type {Rule} */ r) {
 }
 
 async function pickStory(/** @type {MouseEvent} */ e, /** @type {Rule} */ r) {
-  // Read before the wait: the event has no target after it.
-  const at = { clientX: e.clientX, clientY: e.clientY };
+  // Copied before the wait: the event has no `currentTarget` after it, and the menu
+  // marks and measures that one.
+  const at = /** @type {MouseEvent} */ (/** @type {unknown} */ ({
+    clientX: e.clientX, clientY: e.clientY, currentTarget: e.currentTarget ?? e.target, preventDefault() {},
+  }));
   try {
     const found = /** @type {import('../repo').Listed[]} */ (await getOn(activeCheckout(), `/api/automations/rule/${r.id}/stories`));
     if (!found.length) return void toast('there is no story to run it for', true);
-    openMenu(/** @type {MouseEvent} */ (at), found.slice(0, 30).map((s) => [`${s.id}  ${s.name}`, null, () => void runNow(r, { story: s.id }, s.id)]));
+    openMenu(at, found.slice(0, 30).map((s) => [`${s.id}  ${s.name}`, null, () => void runNow(r, { story: s.id }, s.id)]));
   } catch (err) {
     toast(reason(err), true);
   }

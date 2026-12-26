@@ -1,20 +1,11 @@
-# Handover: automations
-
-Written 2026-12-25. Remove this file, and the pointer in `CLAUDE.md` and `TODO.md`,
-when the list under *Open* is empty.
-
-## What it is
+# Automations
 
 A page beside the gear with rules. A rule has triggers ("When", one is enough),
 conditions ("And if", all must be true) and exactly one action ("Then do", a skill or
-a prompt). Built: pull requests, reviews, the clock and stories.
+a prompt). A rule listens to pull requests and reviews, to the clock, or to stories.
 
-- Approved proposal: https://claude.ai/artifact/MUTk2rARaZ3wNCnksPLUin
-- Clickable mock-up: https://claude.ai/artifact/7fHbX6ec7YytEFsp9dPRZm
-- Approved proposal for the clock: https://claude.ai/artifact/4UNeVXKKe6a5NeWQYF3Mg6
-- Approved proposal for stories: https://claude.ai/artifact/Wmy4uM3ER6TiXkdvTGNByD
-
-The links are private to the owner of the account.
+This file holds what was decided and what was proven. What is open is in
+[TODO.md](../TODO.md).
 
 ## Where the code is
 
@@ -81,29 +72,18 @@ The links are private to the owner of the account.
   nothing without such a rule. It never writes to the tracker, and the title of a story
   never goes into a prompt.
 
-## Running the gates on the development machine
+## Proven, on 2026-12-26
 
-- `app-check` starts the real `claude` when mise provides one, and then times out on
-  "a conversation". Run it with an empty `HOME`, under `xvfb-run`.
-- `hover-check` needs a WebKit that starts, which this machine did not have on
-  2026-12-25. `paint-check` needs a running daemon (`--port`).
-
-## Open
-
-1. Proven with a real Claude session (2.1.355) on 2026-12-26: the start, the usage from
-   the status line, a condition on it, the second attempt, and the wake for the third.
-   Also the skill `orchd:review` on Claude and on Codex 0.166.0, and a prompt on Codex.
-   In a repo the agent does not trust yet, the run stays on "Works on it" until you
-   answer the agent's question in its session.
-2. The page was driven in the real app window on Linux (WebKitGTK) on 2026-12-26: open,
-   edit, save, and the picker. Not on macOS.
-3. The clock was proven with a real Claude session (2.1.355) on 2026-12-26: the start at
-   the minute, a new session the next time, the skip while the last one works, and a
-   missed time. The same with a real Codex (0.166.0).
-4. Stories were read from a real Shortcut on 2026-12-26, with a fake agent: the epics and
-   states to choose from, the baseline of every state, one run for a new story, for one of
-   yours and for an epic over its number. A list comes whole, also one of 615 stories, and
-   that one is 1 MB for each look. The new story was one held back from the first look; none
-   was made. A real Claude session (2.1.355) ran on stories from the stand-in: two new
-   ones, one after the other, each in its own worktree and branch, and one for an epic.
-   Not yet seen: a real story that moves to a state.
+- **With a real Claude (2.1.355) and a real Codex (0.166.0):** a prompt and the skill
+  `orchd:review`, and the clock, with a missed time and a last session that still works.
+- **With a real Claude:** the usage from the status line and a condition on it, the second
+  attempt, the wake for the third, and stories: two new ones, one after the other, each in
+  its own worktree and branch, and one run for an epic.
+- **With a real Shortcut and a fake agent:** the epics and states to choose from, the
+  baseline of every state, one run for a new story, for one of yours and for an epic over
+  its number. A list comes whole, also one of 615 stories, and that one is 1 MB for each
+  look. The new story was one held back from the first look; none was made.
+- **In the real app window on Linux (WebKitGTK):** the picker, the editor, the native
+  lists, a save, the queue, and "Run now" for a story.
+- In a repo the agent does not trust yet, the run stays on "Works on it" until you answer
+  the agent's question in its session.

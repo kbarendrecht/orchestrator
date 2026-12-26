@@ -55,6 +55,7 @@
 // under the pointer never lands inside it. That failure is a hand on a mouse, and
 // nothing here can see it.
 
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -640,8 +641,11 @@ try {
     await page.waitForFunction(() => document.getElementById('rail')?.textContent?.includes('auto-probe'))
     check(await page.inputValue('#autotitle') === 'mine', 'a snapshot leaves the unsaved rule alone')
     check(await page.evaluate(() => document.activeElement?.id) === 'autof-prompt', 'and the caret where it was')
+    // The bar was once drawn before the snapshot with the rule, and stayed without it.
     await page.click('#autosave')
     await page.waitForFunction(() => document.getElementById('autosave')?.hidden)
+    check(await page.waitForSelector('#autoswitch [aria-checked="true"]', { timeout: 5000 }).then(() => true, () => false),
+      'a new rule has its switch after the first save')
     await page.keyboard.press('Escape')
     check((await page.textContent('#autoside'))?.includes('did not run yet'), 'Esc closes the settings, and the runs are there')
     await page.click('#autoback')
@@ -671,6 +675,27 @@ try {
     await page.click('#autosave')
     await page.waitForFunction(() => document.getElementById('autosave')?.hidden)
     await page.click('#autoback')
+    // "Run now" of a rule about stories asks the tracker first, so its menu opens after
+    // the press is over. Only the answer is made up: the menu once took the dead event.
+    {
+      const { rules } = (await t.state()).automations
+      const id = randomUUID()
+      await t.api('POST', '/api/automations', { revision: rules.revision, rules: [...rules.rules, {
+        id, name: 'planner', on: true, at_most: 1, if: [],
+        when: [{ type: 'story.added', base: null, off: false, watch: { id: '9', name: 'Checkout', over: 0 } }],
+        do: { agent: 'claude', skill: null, args: '', prompt: 'plan {story}', in: 'own-worktree' },
+      }] })
+      await page.route(`**/api/automations/rule/${id}/stories`, (r) => r.fulfill({ json: [{ id: 'sc-7', name: 'Pay later' }] }))
+      await page.locator('.autorow', { hasText: 'planner' }).click()
+      await page.locator('#autoacts button', { hasText: 'Run now' }).click()
+      const offered = await page.waitForSelector('#ctxmenu:not([hidden])', { timeout: 5000 })
+        .then((m) => m.textContent(), () => 'no menu')
+      check(offered?.includes('sc-7  Pay later') === true, `Run now offers the stories of the rule, got ${offered}`)
+      await page.keyboard.press('Escape')
+      await page.click('#autoback')
+      await t.api('POST', '/api/automations', { revision: rules.revision + 1, rules: rules.rules })
+      await page.waitForFunction(() => !document.getElementById('autolist')?.textContent?.includes('planner'))
+    }
     // No tracker here, so no story to listen to, and the page says what is missing.
     await page.click('#autoacts .autob')
     check(await page.$('.autooffer[data-key="story.added"]') === null
