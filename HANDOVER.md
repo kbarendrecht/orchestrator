@@ -80,5 +80,5 @@ The links are private to the owner of the account.
 3. The page was seen in Chrome only, not in the webview of the app.
 4. The clock was proven with a real Claude session (2.1.355) on 2026-12-26: the start at
    the minute, a new session the next time, the skip while the last one works, and a
-   missed time. Not with a real Codex.
+   missed time. The same with a real Codex (0.166.0).
 5. Step 3, stories. See `TODO.md`.
