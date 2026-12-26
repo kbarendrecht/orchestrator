@@ -405,6 +405,9 @@ export async function sandbox({
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
+    }).catch((e) => {
+      // Node says "fetch failed" and keeps why in `cause`, which a red run never showed.
+      throw new Error(`${method} ${route}: ${e.message} (${e.cause?.code ?? e.cause?.message})`, { cause: e })
     })
     const text = await res.text()
     let json

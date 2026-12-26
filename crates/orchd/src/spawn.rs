@@ -697,7 +697,7 @@ pub async fn spawn_session(
     pass: Option<Pass>,
     source: Source,
 ) -> Result<SessionId> {
-    spawn_session_with(app, workspace, pass, source, Default::default()).await
+    spawn_session_with(app, workspace, pass, source, Default::default(), None).await
 }
 
 /// [`spawn_session`] on a chosen model and effort. Read for a new session only:
@@ -708,6 +708,7 @@ pub async fn spawn_session_with(
     pass: Option<Pass>,
     source: Source,
     launch: crate::agent::Launch,
+    prompt: Option<String>,
 ) -> Result<SessionId> {
     let id = match source {
         Source::Resume(prev) => prev,
@@ -737,7 +738,7 @@ pub async fn spawn_session_with(
             );
         }
     }
-    let out = spawn_session_claimed(app, workspace, pass, source, id, launch).await;
+    let out = spawn_session_claimed(app, workspace, pass, source, id, launch, prompt).await;
     if out.is_err() {
         if let Some(pr) = fix_run {
             // Nothing is running, so nothing may claim to be.
@@ -758,6 +759,7 @@ async fn spawn_session_claimed(
     source: Source,
     id: SessionId,
     launch: crate::agent::Launch,
+    prompt: Option<String>,
 ) -> Result<SessionId> {
     // Main is exclusive, and the claim is taken before anything is created so a
     // refusal costs no worktree and no pty. The claim is *given back* here rather
@@ -773,7 +775,7 @@ async fn spawn_session_claimed(
     } else {
         None
     };
-    let out = spawn_session_with_id(app, workspace, pass, source, id, launch).await;
+    let out = spawn_session_with_id(app, workspace, pass, source, id, launch, prompt).await;
     if out.is_err() && _starting.is_some() {
         app.release_main(id).await;
     }
@@ -788,6 +790,7 @@ async fn spawn_session_with_id(
     source: Source,
     id: SessionId,
     launch: crate::agent::Launch,
+    prompt: Option<String>,
 ) -> Result<SessionId> {
     // The centre pane is empty until this returns, so this is the number people
     // mean by "the terminal takes ages to appear". Three of the phases below are
@@ -933,6 +936,9 @@ async fn spawn_session_with_id(
     if matches!(source, Source::New(_)) {
         session.launch = launch;
     }
+    // Before the pty, on `RunSpec::session`'s rule: set after it, a Codex could not
+    // have it in its argv and had it typed at whatever menu it had opened on.
+    session.pending_prompt = prompt;
     // Off the runtime like every other git call on this path; only a new session
     // asks (see `Carried::branch`).
     session.branch = match carried_branch {
@@ -1086,7 +1092,7 @@ pub async fn spawn_worktree_session(
     agent: crate::agent::Agent,
     fork: Option<SessionId>,
 ) -> Result<SessionId> {
-    spawn_worktree_session_with(app, name, agent, fork, Default::default()).await
+    spawn_worktree_session_with(app, name, agent, fork, Default::default(), None).await
 }
 
 /// [`spawn_worktree_session`] on a chosen model and effort. A fork takes its
@@ -1097,6 +1103,7 @@ pub async fn spawn_worktree_session_with(
     agent: crate::agent::Agent,
     fork: Option<SessionId>,
     launch: crate::agent::Launch,
+    prompt: Option<String>,
 ) -> Result<SessionId> {
     if let Some(name) = name {
         validate_worktree_name(name)?;
@@ -1385,6 +1392,8 @@ pub async fn spawn_worktree_session_with(
     session.agent = agent;
     session.agent_session_id = parent_agent_id;
     session.launch = launch;
+    // Before the pty, as in `spawn_session_with_id`.
+    session.pending_prompt = prompt;
     let begin = fork.map_or(Source::New(agent), Source::Fork);
     let cmd = agent_argv(&mut session, begin, &spawn_cwd, &env, &unset).await?;
     let spawned = insert_and_spawn(app, id, session, &cmd, &spawn_cwd, &env, &unset).await?;
@@ -2132,6 +2141,9 @@ pub(crate) fn watch_session_exit(app: Arc<AppState>, id: SessionId, handle: Arc<
                     if s.pass.is_none() && !s.had_a_turn {
                         forget = Some((s.cwd.clone(), s.transcript_path.clone()));
                         inner.sessions.remove(&id);
+                        if inner.triggers.started(id) {
+                            inner.with_triggers("a session never began", |s, _| s.never_began(id));
+                        }
                     }
                     Some(ws)
                 }

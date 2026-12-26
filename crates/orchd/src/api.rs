@@ -2395,18 +2395,11 @@ pub(crate) async fn spawn_here(
     let child = match named {
         Some(w) => {
             refuse_if_occupied(app, w, None).await?;
-            spawn::spawn_session_with(app, w, None, spawn::Source::New(agent), launch).await?
+            spawn::spawn_session_with(app, w, None, spawn::Source::New(agent), launch, prompt)
+                .await?
         }
-        None => spawn::spawn_worktree_session_with(app, name, agent, None, launch).await?,
+        None => spawn::spawn_worktree_session_with(app, name, agent, None, launch, prompt).await?,
     };
-    if let Some(prompt) = prompt {
-        let mut inner = app.inner.write().await;
-        if let Some(s) = inner.sessions.get_mut(&child) {
-            // The same path a vendored prompt takes: typed in at `SessionStart`,
-            // because an interactive session honours nothing else.
-            s.pending_prompt = Some(prompt);
-        }
-    }
     // Read back off the record rather than echoed, because when the default cut a
     // worktree the caller never named it and has no other way to learn where its
     // request landed. It can still be the `…creating` placeholder for a record an

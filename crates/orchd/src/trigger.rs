@@ -950,6 +950,18 @@ impl Store {
             .any(|r| matches!(r.outcome, Outcome::Started { session: s, .. } if s == session))
     }
 
+    /// `session` closed before its first turn, so the run did nothing. Its row is gone
+    /// by then, and a run with no session reads as finished.
+    pub fn never_began(&mut self, session: Uuid) {
+        for r in self.runs.values_mut().flatten() {
+            if matches!(r.outcome, Outcome::Started { session: s, .. } if s == session) {
+                r.outcome = Outcome::Failed {
+                    why: "Its session closed before it began".into(),
+                };
+            }
+        }
+    }
+
     /// The sessions `rule` started for `number`, the newest first.
     pub fn sessions_of(&self, rule: Uuid, number: u64) -> Vec<Uuid> {
         self.runs
@@ -1466,6 +1478,28 @@ mod tests {
             [("Waits on you".into(), true), ("Finished".into(), true)]
         );
         assert_eq!(texts(None)[0], ("Finished".into(), false));
+    }
+
+    /// Codex quit at its update menu, and the run said "Finished".
+    #[test]
+    fn a_run_whose_session_never_began_failed() {
+        let r = rules(&[Kind::PrOpened]);
+        let (id, session) = (r.rules[0].id, Uuid::new_v4());
+        let mut s = Store::default();
+        let started = Outcome::Started {
+            session,
+            attempt: 1,
+            red: false,
+            green: false,
+        };
+        s.note(id, 7, started, 0);
+        s.never_began(Uuid::new_v4());
+        assert!(
+            s.started(session),
+            "another session's end is not this one's"
+        );
+        s.never_began(session);
+        assert_eq!(view(&r, &s, |_| None).runs[0].state, RunState::Failed);
     }
 
     /// A sleeper that was given a line, and had not read it, was called finished.

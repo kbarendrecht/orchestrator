@@ -192,6 +192,12 @@ pub fn flags(cwd: &Path, env: &[(String, String)], unset: &[&str]) -> Result<Vec
     Past the trust question, because the hashes are of the hooks alone. */
     v.push("-c".to_string());
     v.push("features.worktrees=false".to_string());
+    /* **No update menu.** A Codex behind its latest release opens on "Update
+    available", with "1. Update now" chosen, so the prompt the daemon typed next was
+    an Enter on it: Codex ran its installer and exited, and the prompt was lost.
+    Seen on 0.166.0 in a real pty. */
+    v.push("-c".to_string());
+    v.push("check_for_update_on_startup=false".to_string());
     if let Some(text) = crate::skills::codex_instructions() {
         v.push("-c".to_string());
         v.push(format!("developer_instructions={}", toml_str(&text)));

@@ -57,9 +57,11 @@ Both links are private to the owner of the account.
 
 ## Open
 
-1. Not proven against a real agent: a rule that starts a real Claude session, and the
-   status line in a real session. The flow uses a stand-in agent. The payload of the
-   status line was measured with Claude Code 2.1.355.
+1. Proven with a real Claude session (2.1.355) on 2026-12-26: the start, the usage from
+   the status line, a condition on it, the second attempt, and the wake for the third.
+   Also a project's own skill, `orchd:review`, and a prompt on Codex 0.166.0. A skill
+   on Codex is not proven. In a repo the agent does not trust yet, the run stays on
+   "Works on it" until you answer the agent's question in its session.
 2. When a sleeping session cannot be resumed at all, its run says "Finished".
 3. The page was seen in Chrome only, not in the webview of the app.
 4. Step 2, a clock trigger. Step 3, stories. See `TODO.md`.

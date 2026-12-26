@@ -65,6 +65,10 @@ for (let i = 0; i < raw.length; i++) {
 if (verb !== 'app-server' && config.features?.worktrees !== false) {
   throw new Error('fake-codex: started without features.worktrees=false; real Codex would eat a typed line at the /new picker')
 }
+// Codex behind its latest release opens on an update menu, and a typed Enter updates it.
+if (verb !== 'app-server' && config.check_for_update_on_startup !== false) {
+  throw new Error('fake-codex: started without check_for_update_on_startup=false; real Codex would open on its update menu')
+}
 
 function setPath(obj, keys, v) {
   let o = obj

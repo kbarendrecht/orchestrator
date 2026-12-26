@@ -6,6 +6,8 @@
 
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import { git, until } from '../harness.mjs'
 
 const VIEWER = 'e2e-user'
@@ -120,5 +122,10 @@ export async function run(t) {
     return (await runs()).find((x) => x.number === 3 && x.session)
   }, { context })
   assert.equal((await t.session(cx.session)).agent, 'codex')
-  await until('codex to get the line', async () => t.agentLog().includes('read #3'), { context })
+  // In its argv, so no menu it opens on can take the line for an answer.
+  const argv = await until('codex to start', async () => {
+    const at = path.join(t.root, 'codex-argv', cx.session)
+    return fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : null
+  })
+  assert.ok(argv.includes('read #3'), argv)
 }
