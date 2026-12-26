@@ -228,6 +228,8 @@ export async function sandbox({
      poll, nothing to shell out to — and `page.mjs` points it at a path that is not
      there, because a *failed* preflight is the thing it needs to see drawn. */
   reviewsCommand = ['true'],
+  // What the daemon's clock says when it starts, `HH:MM:SS`; unset is this machine's.
+  clock = '',
 } = {}) {
   /* **Resolved, not just made.** `$TMPDIR` on macOS is under `/var`, which is a
      symlink into `/private`, so a sandbox path handed to the daemon comes back
@@ -342,6 +344,20 @@ export async function sandbox({
     ORCHD_GITHUB_TOKEN: githubToken,
   }
 
+  /* **The daemon's clock is set through the zone**, because a zone may be any number
+     of seconds from UTC and nothing in the daemon has to know that it is tested. One
+     date for the whole flow, so a restart at a later time is later on the same day. */
+  const today = Math.floor(Date.now() / 86_400_000) * 86_400
+  let clockNow = clock
+  const zone = () => {
+    const [h, m, s] = clockNow.split(':').map(Number)
+    const ahead = today + h * 3600 + m * 60 + s - Math.floor(Date.now() / 1000)
+    const of = Math.abs(ahead)
+    const two = (n) => String(Math.floor(n)).padStart(2, '0')
+    // POSIX counts west of Greenwich, so ahead is a minus. A digit in the name makes it UTC.
+    return `SIM${ahead < 0 ? '' : '-'}${two(of / 3600)}:${two((of / 60) % 60)}:${two(of % 60)}`
+  }
+
   const logPath = path.join(root, 'daemon.log')
 
   // The daemon is startable more than once, because a restart is a flow of its own:
@@ -354,6 +370,7 @@ export async function sandbox({
     // and then fails every request with a bad token instead of saying so.
     const from = fs.existsSync(logPath) ? fs.statSync(logPath).size : 0
     const log = fs.openSync(logPath, 'a')
+    if (clockNow) env.TZ = zone()
     const proc = spawn(DAEMON, [], { env, stdio: ['ignore', log, log] })
     const token = await until('the daemon to print its token', () => {
       const out = fs.readFileSync(logPath, 'utf8').slice(from)
@@ -533,6 +550,9 @@ export async function sandbox({
       await stop()
       await start()
     },
+
+    /** The time the daemon's clock says at its next start, on the same day. */
+    setClock: (hhmmss) => { clockNow = hhmmss },
 
     /** Kept on failure so there is something to read; removed otherwise. */
     cleanup: () => fs.rmSync(root, { recursive: true, force: true }),

@@ -1720,7 +1720,7 @@ pub async fn spawn_fix_pr_session(
         args: pr.to_string(),
         agent: run_agent(app, by).await?,
         extra_env,
-        prompt: by.map(|a| a.line(a.agent, pr)),
+        prompt: by.map(|a| a.line(a.agent, Some(pr))),
     };
     spawn_run(app, &workspace, pr, id, spec).await
 }

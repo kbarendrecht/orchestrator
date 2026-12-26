@@ -588,9 +588,13 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     phases.mark("reconcile-spawn");
     adopt_banked_work(&app).await;
     autostart_processes(&app).await;
-    if app.cfg.auto_resume && !opts.no_resume {
+    let probed = if app.cfg.auto_resume && !opts.no_resume {
         auto_resume(app.clone(), records, probed);
-    }
+        None
+    } else {
+        Some(probed)
+    };
+    start_clock(app.clone(), probed);
     start_sweeper(app.clone());
     start_pr_poller(app.clone());
     start_review_poller(app.clone());
@@ -2166,6 +2170,54 @@ fn start_sleep_tick(app: Arc<AppState>) {
         loop {
             tick.tick().await;
             orchd::sleep::run_tick(&app).await;
+        }
+    });
+}
+
+/// The automation rules that start at a time.
+///
+/// Looks at the start of each minute, so a rule for eight starts at eight. `probed` is
+/// the agent probe, unless auto-resume has it: before it answers there is no Codex.
+fn start_clock(app: Arc<AppState>, probed: Option<tokio::task::JoinHandle<()>>) {
+    use std::time::Duration;
+    tokio::spawn(async move {
+        if let Some(probed) = probed {
+            let _ = probed.await;
+        }
+        // A rule waits for the session it started last, which auto-resume may be bringing
+        // back: before that is up, it reads as closed or as at work.
+        let began = std::time::Instant::now();
+        while began.elapsed() < Duration::from_secs(60) {
+            let resuming = app.auto_resuming.load(std::sync::atomic::Ordering::SeqCst);
+            let starting = |s: &Session| matches!(s.state, State::Starting);
+            if !resuming && !app.inner.read().await.sessions.values().any(starting) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        // The wall clock and not an `Instant`, which stands still while the computer
+        // sleeps, and that sleep is what this is about.
+        let mut looked = 0;
+        loop {
+            let now = orchd::proc::local_time();
+            let ms = state::now_ms();
+            let on_watch = ms.saturating_sub(looked) < 150_000;
+            looked = ms;
+            if let Some(now) = now {
+                let mut inner = app.inner.write().await;
+                if inner.trigger_rules.rules.iter().any(|r| r.on_clock()) {
+                    let (fires, noted) = inner.with_triggers("the clock", |s, rules| {
+                        s.saw_clock(rules, now, on_watch, ms)
+                    });
+                    drop(inner);
+                    trigger_run::start_all(&app, fires);
+                    if noted {
+                        app.notify().await;
+                    }
+                }
+            }
+            let left = 60_u64.saturating_sub(now.map_or(0, |n| n.second.into()));
+            tokio::time::sleep(Duration::from_secs(left.max(1))).await;
         }
     });
 }

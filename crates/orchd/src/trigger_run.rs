@@ -14,7 +14,7 @@ use crate::agent::Agent;
 use crate::locate::PrPlace;
 use crate::model::{Pass, Session, SessionId, State, TurnReason, MAIN};
 use crate::state::{now_ms, AppState, Inner};
-use crate::trigger::{Action, Facts, Fire, Kind, Outcome, Place, Rule, Subject, Test};
+use crate::trigger::{now_of, Action, Facts, Fire, Kind, Now, Outcome, Place, Rule, Subject, Test};
 
 /// Run what a poll matched, off the poller: a start cuts a worktree.
 pub fn start_all(app: &Arc<AppState>, fires: Vec<Fire>) {
@@ -32,7 +32,7 @@ pub fn start_all(app: &Arc<AppState>, fires: Vec<Fire>) {
 async fn run(app: &Arc<AppState>, fire: Fire) {
     // One at a time, so "fewer than 3 agents work" sees the one before this.
     let _turn = app.rule_turn.lock().await;
-    let n = fire.subject.number;
+    let n = fire.subject.as_ref().map(|s| s.number);
     let Some(rule) = app.inner.read().await.trigger_rules.get(fire.rule).cloned() else {
         return;
     };
@@ -40,19 +40,21 @@ async fn run(app: &Arc<AppState>, fire: Fire) {
     if !rule.on {
         return;
     }
-    let facts = facts(app, &rule, &fire.subject).await;
+    let facts = facts(app, &rule, fire.subject.as_ref()).await;
     let decided = app
         .inner
         .write()
         .await
         .with_triggers("a rule decided", |s, _| {
             let attempt = s.decide(&rule, &fire, &facts)?;
-            s.counted(rule.id, n);
+            if let Some(n) = n {
+                s.counted(rule.id, n);
+            }
             Ok(attempt)
         });
     let outcome = match decided {
         Err(outcome) => outcome,
-        Ok(attempt) => match start(app, &rule, &fire.subject, false).await {
+        Ok(attempt) => match start(app, &rule, fire.subject.as_ref(), false).await {
             Ok(session) => Outcome::Started {
                 session,
                 attempt,
@@ -60,10 +62,12 @@ async fn run(app: &Arc<AppState>, fire: Fire) {
                 green: false,
             },
             Err(e) => {
-                app.inner
-                    .write()
-                    .await
-                    .with_triggers("a rule did not start", |s, _| s.uncount(rule.id, n));
+                if let Some(n) = n {
+                    app.inner
+                        .write()
+                        .await
+                        .with_triggers("a rule did not start", |s, _| s.uncount(rule.id, n));
+                }
                 match e.downcast_ref::<InUse>() {
                     Some(_) => Outcome::Skipped { why: e.to_string() },
                     None => Outcome::Failed {
@@ -73,7 +77,7 @@ async fn run(app: &Arc<AppState>, fire: Fire) {
             }
         },
     };
-    tracing::info!(rule = %rule.name, pr = n, ?outcome, "an automation rule ran");
+    tracing::info!(rule = %rule.name, pr = ?n, ?outcome, "an automation rule ran");
     app.inner
         .write()
         .await
@@ -81,25 +85,18 @@ async fn run(app: &Arc<AppState>, fire: Fire) {
     app.notify().await;
 }
 
-/// Start `rule` for `number` because somebody pressed Run now: no conditions and no
-/// limit, and a session you have open on the branch is given the line, as every
-/// press does.
-pub async fn run_now(app: &Arc<AppState>, rule: &Rule, number: u64) -> Result<SessionId> {
-    let subject = {
-        let inner = app.inner.read().await;
-        inner
-            .pr(number)
-            .map(|p| Subject::of_pr(p, &inner.prs))
-            .or_else(|| {
-                inner
-                    .queued_reviews()
-                    .find(|r| r.number == number)
-                    .map(Subject::of_review)
-            })
-    }
-    .with_context(|| format!("#{number} is not in the last poll"))?;
+/// Start `rule` because somebody pressed Run now, for `number` unless it is on the
+/// clock: no conditions and no limit, and a session you have open on the branch is
+/// given the line, as every press does.
+pub async fn run_now(app: &Arc<AppState>, rule: &Rule, number: Option<u64>) -> Result<SessionId> {
+    let number = number.filter(|_| !rule.on_clock());
+    let subject = match number {
+        None if rule.on_clock() => None,
+        None => bail!("choose a pull request to run it for"),
+        Some(n) => Some(in_last_poll(app, n).await?),
+    };
     let _turn = app.rule_turn.lock().await;
-    let session = start(app, rule, &subject, true).await?;
+    let session = start(app, rule, subject.as_ref(), true).await?;
     let outcome = Outcome::Started {
         session,
         attempt: 0,
@@ -114,6 +111,20 @@ pub async fn run_now(app: &Arc<AppState>, rule: &Rule, number: u64) -> Result<Se
     Ok(session)
 }
 
+async fn in_last_poll(app: &Arc<AppState>, number: u64) -> Result<Subject> {
+    let inner = app.inner.read().await;
+    inner
+        .pr(number)
+        .map(|p| Subject::of_pr(p, &inner.prs))
+        .or_else(|| {
+            inner
+                .queued_reviews()
+                .find(|r| r.number == number)
+                .map(Subject::of_review)
+        })
+        .with_context(|| format!("#{number} is not in the last poll"))
+}
+
 /// Whether `s` is about this PR: on its branch, linked to it, or in its review tree.
 fn about(s: &Session, subject: &Subject) -> bool {
     let n = subject.number;
@@ -126,14 +137,14 @@ fn open(s: &Session) -> bool {
     s.state.is_live() || s.asleep
 }
 
-/// The sessions `rule` started for this PR that are still its own.
-fn its_own(inner: &Inner, rule: &Rule, number: u64) -> Vec<SessionId> {
+/// The sessions `rule` started for this PR that are still its own, the newest first.
+fn its_own(inner: &Inner, rule: &Rule, number: Option<u64>) -> Vec<SessionId> {
     let mut ids = inner.triggers.sessions_of(rule.id, number);
     ids.retain(|id| !inner.triggers.taken.contains(id));
     ids
 }
 
-async fn facts(app: &Arc<AppState>, rule: &Rule, subject: &Subject) -> Facts {
+async fn facts(app: &Arc<AppState>, rule: &Rule, subject: Option<&Subject>) -> Facts {
     let asks = |f: fn(&Test) -> bool| rule.conditions.iter().any(|c| !c.off && f(&c.test));
     let now = now_ms() / 1000;
     let codex = if asks(|t| matches!(t, Test::UsageCodex { .. })) {
@@ -146,14 +157,16 @@ async fn facts(app: &Arc<AppState>, rule: &Rule, subject: &Subject) -> Facts {
     };
     let main = app.occupancy(MAIN).await;
     let inner = app.inner.read().await;
-    let own = its_own(&inner, rule, subject.number);
+    let own = its_own(&inner, rule, subject.map(|s| s.number));
     Facts {
         claude: inner.triggers.claude.map(|r| r.at(now)),
         codex: codex.map(|r| r.at(now)),
-        open: inner
-            .sessions
-            .values()
-            .any(|s| open(s) && about(s, subject) && !own.contains(&s.id)),
+        open: subject.is_some_and(|subject| {
+            inner
+                .sessions
+                .values()
+                .any(|s| open(s) && about(s, subject) && !own.contains(&s.id))
+        }),
         working: inner
             .sessions
             .values()
@@ -161,7 +174,7 @@ async fn facts(app: &Arc<AppState>, rule: &Rule, subject: &Subject) -> Facts {
             .count(),
         main_free: main.live.is_empty() && main.waiting.is_none(),
         away_minutes: now_ms().saturating_sub(app.here_ms.load(Ordering::Relaxed)) / 60_000,
-        clock: crate::proc::local_clock(),
+        clock: crate::proc::local_time().map(|t| (t.weekday, t.minute)),
     }
 }
 
@@ -181,24 +194,20 @@ impl std::error::Error for InUse {}
 async fn start(
     app: &Arc<AppState>,
     rule: &Rule,
-    subject: &Subject,
+    subject: Option<&Subject>,
     pressed: bool,
 ) -> Result<SessionId> {
     let act = &rule.action;
+    let Some(subject) = subject else {
+        return on_the_clock(app, rule, pressed).await;
+    };
     let n = subject.number;
     // It amends and force-pushes, so this is asked before a session is.
     if act.rewrites() {
         crate::triage::may_push(app, n).await?;
     }
     if act.place != Place::OwnWorktree {
-        let at = (act.place == Place::Main).then_some(MAIN);
-        if at.is_some() {
-            crate::lifecycle::refuse_if_occupied(app, MAIN, None)
-                .await
-                .map_err(|_| InUse("main is in use"))?;
-        }
-        skill_is_in(act, &app.cfg.main_checkout)?;
-        return fresh(app, rule, at, n).await;
+        return apart(app, rule, Some(n)).await;
     }
 
     let reviews = subject.is_review() || act.built_in() == Some(Pass::REVIEW);
@@ -243,9 +252,41 @@ async fn start(
                 .await
                 .context("the worktree is gone")?;
             skill_is_in(act, &path)?;
-            fresh(app, rule, Some(&name), n).await
+            fresh(app, rule, Some(&name), Some(n)).await
         }
     }
+}
+
+/// A session in main, or in a worktree cut for it.
+async fn apart(app: &Arc<AppState>, rule: &Rule, n: Option<u64>) -> Result<SessionId> {
+    let at = (rule.action.place == Place::Main).then_some(MAIN);
+    if at.is_some() {
+        crate::lifecycle::refuse_if_occupied(app, MAIN, None)
+            .await
+            .map_err(|_| InUse("main is in use"))?;
+    }
+    skill_is_in(&rule.action, &app.cfg.main_checkout)?;
+    fresh(app, rule, at, n).await
+}
+
+/// Start a rule that has no PR.
+///
+/// **Not while its last session works or waits on you**, or a rule every two hours
+/// piles up agents behind one question. One you typed into is yours and holds nothing
+/// up.
+async fn on_the_clock(app: &Arc<AppState>, rule: &Rule, pressed: bool) -> Result<SessionId> {
+    let busy = {
+        let inner = app.inner.read().await;
+        its_own(&inner, rule, None)
+            .iter()
+            .filter_map(|id| inner.sessions.get(id))
+            .find(|s| open(s))
+            .is_some_and(|s| !matches!(now_of(s), None | Some(Now::AtRest | Now::Broken)))
+    };
+    if busy && !pressed {
+        bail!(InUse("its last session is not done"));
+    }
+    apart(app, rule, None).await
 }
 
 /// Give the line to the session in `tree`, when there is one that may have it.
@@ -259,7 +300,7 @@ async fn hand_over(
 ) -> Result<Option<SessionId>> {
     let found = {
         let inner = app.inner.read().await;
-        let own = its_own(&inner, rule, n);
+        let own = its_own(&inner, rule, Some(n));
         inner
             .sessions
             .values()
@@ -305,7 +346,7 @@ fn line_for(act: &Action, agent: Agent, n: u64) -> Result<String> {
             act.skill.as_deref().unwrap_or_default()
         );
     }
-    Ok(act.line(agent, n))
+    Ok(act.line(agent, Some(n)))
 }
 
 /// A skill can be missing on the branch of a PR, and Claude Code would answer the
@@ -326,7 +367,7 @@ async fn fresh(
     app: &Arc<AppState>,
     rule: &Rule,
     workspace: Option<&str>,
-    n: u64,
+    n: Option<u64>,
 ) -> Result<SessionId> {
     let agent = crate::spawn::run_agent(app, Some(&rule.action)).await?;
     let (id, _, _) = crate::api::spawn_here(
@@ -339,7 +380,8 @@ async fn fresh(
     )
     .await
     .map_err(|e| e.0)?;
-    let name: String = format!("{} #{n}", rule.name.trim())
+    let of = n.map(|n| format!(" #{n}")).unwrap_or_default();
+    let name: String = format!("{}{of}", rule.name.trim())
         .chars()
         .take(80)
         .collect();

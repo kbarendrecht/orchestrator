@@ -40,10 +40,12 @@ pub async fn save(
 
 #[derive(Deserialize)]
 pub struct RunBody {
-    pub number: u64,
+    /// The PR; a rule on the clock takes none.
+    #[serde(default)]
+    pub number: Option<u64>,
 }
 
-/// Start a rule for one PR, without its conditions.
+/// Start a rule, for one PR or for none, without its conditions.
 pub async fn run(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
@@ -57,7 +59,7 @@ pub async fn run(
         refuse!("that rule is gone");
     };
     // Two presses would cut two worktrees.
-    let Some(_claim) = app.try_claim(format!("rule:{id}:{}", body.number)) else {
+    let Some(_claim) = app.try_claim(format!("rule:{id}:{}", body.number.unwrap_or(0))) else {
         refuse!("that rule is already starting");
     };
     let session = crate::trigger_run::run_now(&app, &rule, body.number).await?;

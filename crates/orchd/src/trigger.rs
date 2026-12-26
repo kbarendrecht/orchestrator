@@ -1,4 +1,5 @@
-//! Automations: rules that start an agent when a pull request or a review changes.
+//! Automations: rules that start an agent when a pull request or a review changes, or
+//! at a time.
 //!
 //! **Called `trigger` because `automation` is taken**: `PrAutomation` and
 //! `with_automation` are the record of a running `fix-pr`. The page says
@@ -13,6 +14,9 @@
 //! kept on disk, so a change that happened while the app was closed is an event at
 //! the next poll, and a restart does not turn every open PR into a new one.
 //!
+//! The clock is the other source ([`Store::saw_clock`]). Its events have no PR, so a
+//! rule listens to the one or the other, never both.
+//!
 //! **Nothing waits.** A condition that does not hold ends the event: the rule does
 //! not start for it later, and the run says which condition it was.
 
@@ -23,6 +27,7 @@ use uuid::Uuid;
 use crate::agent::Agent;
 use crate::forge::{Checks, Pr};
 use crate::model::{Pass, Session, State, TurnReason};
+use crate::proc::LocalTime;
 use crate::reviews::Review;
 use crate::usage::Reading;
 
@@ -39,6 +44,10 @@ const MAX_RUNS: usize = 20;
 /// How many PRs that left the list are remembered, so one the search dropped for a
 /// poll does not come back as new.
 const MAX_GONE: usize = 500;
+
+/// How many minutes late a time may start when nobody watched the clock: a restart of
+/// the app over eight o'clock is not a morning missed.
+const LATE: u16 = 2;
 
 /// What a rule listens for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +75,59 @@ pub enum Kind {
     PrMerged,
     #[serde(rename = "review.requested")]
     ReviewRequested,
+    /// At one time of the day.
+    #[serde(rename = "clock.at")]
+    ClockAt,
+    /// Every few hours between two times of the day.
+    #[serde(rename = "clock.every")]
+    ClockEvery,
+}
+
+impl Kind {
+    pub fn is_clock(self) -> bool {
+        matches!(self, Kind::ClockAt | Kind::ClockEvery)
+    }
+}
+
+/// When a clock trigger starts, on the clock of this computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleSchedule")
+)]
+pub struct Schedule {
+    /// From Monday to Sunday.
+    pub days: [bool; 7],
+    /// `HH:MM`: the time, or the first of them.
+    pub from: String,
+    /// The last time a [`Kind::ClockEvery`] may start.
+    #[serde(default)]
+    pub to: String,
+    #[serde(default)]
+    pub hours: u16,
+}
+
+impl Schedule {
+    /// The minutes of the day `kind` starts at, or why there are none.
+    fn minutes(&self, kind: Kind) -> Result<Vec<u16>, String> {
+        let at = |s: &str| minute(s).ok_or("a time looks like 08:00".to_string());
+        let from = at(&self.from)?;
+        if !self.days.contains(&true) {
+            return Err("choose a day".into());
+        }
+        if kind == Kind::ClockAt {
+            return Ok(vec![from]);
+        }
+        let to = at(&self.to)?;
+        if !(1..=12).contains(&self.hours) {
+            return Err("there are 1 to 12 hours between two starts".into());
+        }
+        if to <= from {
+            return Err("the last time is later than the first".into());
+        }
+        Ok((from..=to).step_by(usize::from(self.hours) * 60).collect())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +142,9 @@ pub struct Trigger {
     /// The branch the PR wants to merge into; unset is any.
     #[serde(default)]
     pub base: Option<String>,
+    /// Set on the clock kinds and only there.
+    #[serde(default)]
+    pub clock: Option<Schedule>,
     #[serde(default)]
     pub off: bool,
 }
@@ -242,7 +307,8 @@ pub struct Rule {
     pub conditions: Vec<Condition>,
     #[serde(rename = "do")]
     pub action: Action,
-    /// Starts for one PR. Checks that go from red to green begin the count again.
+    /// Starts for one PR. Checks that go from red to green begin the count again. Says
+    /// nothing about a rule on the clock.
     pub at_most: u32,
 }
 
@@ -287,7 +353,8 @@ pub enum Outcome {
 pub struct Run {
     pub id: Uuid,
     pub at_ms: u64,
-    pub number: u64,
+    /// The PR; the clock has none.
+    pub number: Option<u64>,
     pub outcome: Outcome,
 }
 
@@ -328,6 +395,14 @@ pub struct Store {
     /// leaves them alone.
     #[serde(default)]
     pub taken: BTreeSet<Uuid>,
+    /// Per rule on the clock, the last [`slot`] that is dealt with.
+    #[serde(default)]
+    clock: BTreeMap<Uuid, u64>,
+}
+
+/// A minute of a day as one number that only goes up.
+fn slot(now: LocalTime, minute: u16) -> u64 {
+    u64::from(now.day) * 10_000 + u64::from(minute)
 }
 
 /// The PR or review an event is about, with what a condition can ask of it.
@@ -374,7 +449,8 @@ impl Subject {
 pub struct Fire {
     pub rule: Uuid,
     pub on: Kind,
-    pub subject: Subject,
+    /// `None` when the clock started it.
+    pub subject: Option<Subject>,
 }
 
 /// Everything a condition can ask that is not about the PR, read once per event.
@@ -406,12 +482,13 @@ impl Test {
     /// Whether this can be asked of what `kind` is about.
     fn fits(&self, kind: Kind) -> bool {
         match self {
+            Test::SessionNone => !kind.is_clock(),
             Test::Draft { .. }
             | Test::Checks { .. }
             | Test::Threads { .. }
             | Test::ChangesRequested { .. }
             | Test::Stacked { .. }
-            | Test::Branch { .. } => kind != Kind::ReviewRequested,
+            | Test::Branch { .. } => kind != Kind::ReviewRequested && !kind.is_clock(),
             Test::Size { .. } | Test::Author { .. } | Test::Age { .. } | Test::Again { .. } => {
                 kind == Kind::ReviewRequested
             }
@@ -421,7 +498,7 @@ impl Test {
 
     /// Why this does not hold, or `None` when it does. **What nobody knows does not
     /// hold**: a rule that asked for less than 80% must not start on a guess.
-    fn refusal(&self, f: &Facts, s: &Subject) -> Option<String> {
+    fn refusal(&self, f: &Facts, s: Option<&Subject>) -> Option<String> {
         let unless = |holds: bool, why: String| (!holds).then_some(why);
         let usage = |name: &str, is: Compare, percent: u8, used: Option<u8>| match used {
             None => Some(format!("{name} usage is not known")),
@@ -466,16 +543,19 @@ impl Test {
                 };
                 return unless(weekend == (*is == Days::Weekend), why.into());
             }
-            Test::Branch { is, prefix } => {
-                let Some(head) = &s.head else {
-                    return Some("the branch is not known".into());
-                };
-                return unless(
-                    head.starts_with(prefix.as_str()) == *is,
-                    format!("the branch is {head}"),
-                );
-            }
             _ => {}
+        }
+        let Some(s) = s else {
+            return Some("there is no pull request".into());
+        };
+        if let Test::Branch { is, prefix } = self {
+            let Some(head) = &s.head else {
+                return Some("the branch is not known".into());
+            };
+            return unless(
+                head.starts_with(prefix.as_str()) == *is,
+                format!("the branch is {head}"),
+            );
         }
         if let Some(r) = &s.review {
             return match self {
@@ -606,8 +686,11 @@ impl Action {
     /// opened the PR, and typed into a first turn they would read as your own
     /// instruction. The agent still reads them when it opens the PR, so this narrows
     /// that and does not close it.
-    pub fn line(&self, agent: Agent, number: u64) -> String {
-        let fill = |s: &str| s.trim().replace("{pr}", &number.to_string());
+    pub fn line(&self, agent: Agent, number: Option<u64>) -> String {
+        let fill = |s: &str| match number {
+            Some(n) => s.trim().replace("{pr}", &n.to_string()),
+            None => s.trim().to_string(),
+        };
         let Some(skill) = &self.skill else {
             return fill(&self.prompt);
         };
@@ -627,8 +710,19 @@ impl Action {
         } else {
             &self.prompt
         };
+        let clock = when.iter().any(|t| t.kind.is_clock());
         if text.contains("{story}") {
-            return Err("{story} has no value for these triggers; use {pr}".into());
+            return Err(if clock {
+                "{story} has no value for a rule on the clock".into()
+            } else {
+                "{story} has no value for these triggers; use {pr}".into()
+            });
+        }
+        if clock && text.contains("{pr}") {
+            return Err("{pr} has no value for a rule on the clock".into());
+        }
+        if clock && self.place == Place::OwnWorktree {
+            return Err("a rule on the clock has no pull request, so no worktree of one".into());
         }
         let Some(skill) = &self.skill else {
             if self.prompt.trim().is_empty() {
@@ -646,6 +740,11 @@ impl Action {
         if let Some(own) = self.built_in() {
             if !BUILT_IN.contains(&own) {
                 return Err(format!("no skill called {own:?} can be run by a rule"));
+            }
+            if clock {
+                return Err(format!(
+                    "{own} needs a pull request, and the clock has none"
+                ));
             }
         }
         if self.rewrites() {
@@ -677,7 +776,7 @@ impl Rule {
     }
 
     /// The first condition that does not hold, in words.
-    pub fn refusal(&self, f: &Facts, s: &Subject) -> Option<String> {
+    pub fn refusal(&self, f: &Facts, s: Option<&Subject>) -> Option<String> {
         self.conditions
             .iter()
             .filter(|c| !c.off)
@@ -697,6 +796,16 @@ impl Rule {
                 "a rule holds at most {MAX_PARTS} triggers and conditions"
             ));
         }
+        let clocks = self.when.iter().filter(|t| t.kind.is_clock()).count();
+        if clocks != 0 && clocks != self.when.len() {
+            return Err("a rule listens to the clock or to pull requests, not to both".into());
+        }
+        for t in self.when.iter().filter(|t| t.kind.is_clock()) {
+            t.clock
+                .as_ref()
+                .ok_or("a clock trigger needs a time")?
+                .minutes(t.kind)?;
+        }
         if !(1..=10).contains(&self.at_most) {
             return Err("a rule runs between 1 and 10 times".into());
         }
@@ -712,6 +821,28 @@ impl Rule {
             }
         }
         self.action.check(&self.when)
+    }
+
+    /// Whether it listens to the clock, and so has no PR.
+    pub fn on_clock(&self) -> bool {
+        self.when.iter().any(|t| t.kind.is_clock())
+    }
+
+    /// The newest time today that has passed, over its clock triggers.
+    fn passed(&self, now: LocalTime) -> Option<(u16, Kind)> {
+        // `weekday` counts from Sunday, as the C library does.
+        let today = usize::from((now.weekday + 6) % 7);
+        self.when
+            .iter()
+            .filter(|t| !t.off)
+            .filter_map(|t| Some((t.kind, t.clock.as_ref()?)))
+            .filter(|(_, c)| c.days.get(today) == Some(&true))
+            .flat_map(|(k, c)| {
+                let all = c.minutes(k).unwrap_or_default();
+                all.into_iter().map(move |m| (m, k))
+            })
+            .filter(|(m, _)| *m <= now.minute)
+            .max_by_key(|(m, _)| *m)
     }
 }
 
@@ -744,7 +875,7 @@ impl Rules {
                 out.push(Fire {
                     rule: r.id,
                     on,
-                    subject: subject.clone(),
+                    subject: Some(subject.clone()),
                 });
             }
         }
@@ -821,7 +952,7 @@ impl Store {
         for runs in self.runs.values_mut() {
             let last = runs
                 .iter_mut()
-                .find(|r| r.number == n && matches!(r.outcome, Outcome::Started { .. }));
+                .find(|r| r.number == Some(n) && matches!(r.outcome, Outcome::Started { .. }));
             if let Some(Run {
                 outcome: Outcome::Started { red, green, .. },
                 ..
@@ -875,6 +1006,62 @@ impl Store {
         fires
     }
 
+    /// Look at the clock and answer what starts, and whether a run was noted.
+    ///
+    /// **A time that was missed does not start later.** `on_watch` says that the clock
+    /// was looked at a moment ago, so what passed since is on time, also a time that the
+    /// change to summer time skipped. Without it only the last [`LATE`] minutes are: the
+    /// app was closed or the computer slept, and the run says so. A slot only goes up, so a clock put back an hour repeats nothing.
+    pub fn saw_clock(
+        &mut self,
+        rules: &Rules,
+        now: LocalTime,
+        on_watch: bool,
+        at_ms: u64,
+    ) -> (Vec<Fire>, bool) {
+        let mut fires = Vec::new();
+        let mut missed = Vec::new();
+        for r in rules.rules.iter().filter(|r| r.on && r.on_clock()) {
+            // A rule nobody saved here, written into the file by hand, starts from now.
+            let done = self
+                .clock
+                .entry(r.id)
+                .or_insert_with(|| slot(now, now.minute));
+            let Some((m, on)) = r.passed(now).filter(|(m, _)| slot(now, *m) > *done) else {
+                continue;
+            };
+            *done = slot(now, m);
+            if on_watch || now.minute - m <= LATE {
+                fires.push(Fire {
+                    rule: r.id,
+                    on,
+                    subject: None,
+                });
+            } else {
+                missed.push((r.id, m));
+            }
+        }
+        let noted = !missed.is_empty();
+        for (rule, m) in missed {
+            let why = format!("the app did not run at {:02}:{:02}", m / 60, m % 60);
+            self.note(rule, None, Outcome::Skipped { why }, at_ms);
+        }
+        (fires, noted)
+    }
+
+    /// A save: a rule whose times changed, or that was switched on, starts from now.
+    /// Without this a rule made at ten for eight o'clock would start at once.
+    pub fn clock_from_now(&mut self, was: &Rules, rules: &Rules, now: LocalTime) {
+        for r in rules.rules.iter().filter(|r| r.on_clock()) {
+            let kept = was
+                .get(r.id)
+                .is_some_and(|w| w.on == r.on && w.when == r.when);
+            if !kept {
+                self.clock.insert(r.id, slot(now, now.minute));
+            }
+        }
+    }
+
     fn count(&self, rule: Uuid, number: u64) -> u32 {
         self.counts
             .get(&rule)
@@ -884,11 +1071,15 @@ impl Store {
     }
 
     /// Whether `rule` may start for this event: the attempt it would be, or why not.
+    /// The clock makes no attempts, which is 0.
     pub fn decide(&self, rule: &Rule, fire: &Fire, f: &Facts) -> Result<u32, Outcome> {
-        if let Some(why) = rule.refusal(f, &fire.subject) {
+        if let Some(why) = rule.refusal(f, fire.subject.as_ref()) {
             return Err(Outcome::Skipped { why });
         }
-        let ran = self.count(rule.id, fire.subject.number);
+        let Some(subject) = &fire.subject else {
+            return Ok(0);
+        };
+        let ran = self.count(rule.id, subject.number);
         if ran >= rule.at_most {
             let times = plural(ran.into(), "attempt");
             return Err(if fire.on == Kind::PrChecksRed {
@@ -922,7 +1113,7 @@ impl Store {
         }
     }
 
-    pub fn note(&mut self, rule: Uuid, number: u64, outcome: Outcome, at_ms: u64) {
+    pub fn note(&mut self, rule: Uuid, number: Option<u64>, outcome: Outcome, at_ms: u64) {
         let runs = self.runs.entry(rule).or_default();
         runs.insert(
             0,
@@ -963,7 +1154,7 @@ impl Store {
     }
 
     /// The sessions `rule` started for `number`, the newest first.
-    pub fn sessions_of(&self, rule: Uuid, number: u64) -> Vec<Uuid> {
+    pub fn sessions_of(&self, rule: Uuid, number: Option<u64>) -> Vec<Uuid> {
         self.runs
             .get(&rule)
             .into_iter()
@@ -980,6 +1171,7 @@ impl Store {
     pub fn keep_only(&mut self, rules: &Rules) {
         self.runs.retain(|id, _| rules.get(*id).is_some());
         self.counts.retain(|id, _| rules.get(*id).is_some());
+        self.clock.retain(|id, _| rules.get(*id).is_some());
         self.forget_taken();
     }
 }
@@ -1020,8 +1212,8 @@ pub struct RunView {
     pub rule: Uuid,
     #[cfg_attr(any(test, feature = "test-util"), ts(type = "number"))]
     pub at_ms: u64,
-    #[cfg_attr(any(test, feature = "test-util"), ts(type = "number"))]
-    pub number: u64,
+    #[cfg_attr(any(test, feature = "test-util"), ts(type = "number | null"))]
+    pub number: Option<u64>,
     pub state: RunState,
     pub text: String,
     /// The session, while there is one to open.
@@ -1071,7 +1263,7 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
                 } => {
                     let is = now(*session);
                     let (state, text) = match is.filter(|_| spoken.insert(*session)) {
-                        // Attempt 0 is a press on Run now, which counts for nothing.
+                        // Attempt 0 is the clock, or a press on Run now. Neither counts.
                         Some(Now::Working) if r.at_most > 1 && *attempt > 0 => {
                             (RunState::Working, format!("Works on attempt {attempt}"))
                         }
@@ -1138,6 +1330,7 @@ mod tests {
         Trigger {
             kind,
             base: None,
+            clock: None,
             off: false,
         }
     }
@@ -1207,14 +1400,17 @@ mod tests {
     }
 
     fn said(fires: &[Fire]) -> Vec<(Kind, u64)> {
-        fires.iter().map(|f| (f.on, f.subject.number)).collect()
+        fires
+            .iter()
+            .map(|f| (f.on, f.subject.as_ref().map_or(0, |s| s.number)))
+            .collect()
     }
 
     fn of(s: Subject) -> Fire {
         Fire {
             rule: Uuid::nil(),
             on: Kind::PrChecksRed,
-            subject: s,
+            subject: Some(s),
         }
     }
 
@@ -1405,7 +1601,7 @@ mod tests {
             (Test::Again { is: true }, &asked, Some("you did not review it before")),
         ];
         for (test, subject, want) in table {
-            assert_eq!(test.refusal(&f, subject).as_deref(), want, "{test:?}");
+            assert_eq!(test.refusal(&f, Some(subject)).as_deref(), want, "{test:?}");
         }
     }
 
@@ -1433,7 +1629,7 @@ mod tests {
             red: true,
             green: false,
         };
-        s.note(one.id, 1, started, 1);
+        s.note(one.id, Some(1), started, 1);
         s.saw_prs(&r, &[pr(1, Checks::Passing, "b")]);
         assert_eq!(s.decide(&one, &fire, &Facts::default()), Ok(1));
         assert_eq!(view(&r, &s, |_| None).runs[0].text, "Checks are green");
@@ -1464,7 +1660,7 @@ mod tests {
                 red: false,
                 green: false,
             };
-            s.note(id, 7, started, attempt.into());
+            s.note(id, Some(7), started, attempt.into());
         }
         let texts = |now: Option<Now>| -> Vec<(String, bool)> {
             view(&r, &s, |_| now)
@@ -1492,7 +1688,7 @@ mod tests {
             red: false,
             green: false,
         };
-        s.note(id, 7, started, 0);
+        s.note(id, Some(7), started, 0);
         s.never_began(Uuid::new_v4());
         assert!(
             s.started(session),
@@ -1528,12 +1724,17 @@ mod tests {
         let r = rules(&[Kind::PrOpened]);
         let mut s = Store::default();
         for n in 0..30 {
-            s.note(r.rules[0].id, n, Outcome::Skipped { why: "x".into() }, n);
+            s.note(
+                r.rules[0].id,
+                Some(n),
+                Outcome::Skipped { why: "x".into() },
+                n,
+            );
         }
         let numbers: Vec<u64> = view(&r, &s, |_| None)
             .runs
             .iter()
-            .map(|v| v.number)
+            .filter_map(|v| v.number)
             .collect();
         assert_eq!((numbers.len(), numbers[0]), (MAX_RUNS, 29));
         s.keep_only(&Rules::default());
@@ -1543,20 +1744,23 @@ mod tests {
     #[test]
     fn the_first_line_is_what_each_agent_types() {
         assert_eq!(
-            action("orchd:fix-pr").line(Agent::Claude, 7),
+            action("orchd:fix-pr").line(Agent::Claude, Some(7)),
             "/orchd:fix-pr 7"
         );
         assert_eq!(
-            action("orchd:fix-pr").line(Agent::Codex, 7),
+            action("orchd:fix-pr").line(Agent::Codex, Some(7)),
             "orchd:fix-pr 7"
         );
-        assert_eq!(action("git:tidy").line(Agent::Claude, 7), "/git:tidy 7");
+        assert_eq!(
+            action("git:tidy").line(Agent::Claude, Some(7)),
+            "/git:tidy 7"
+        );
         let prompt = Action {
             skill: None,
             prompt: "look at #{pr} {x}".into(),
             ..action("x")
         };
-        assert_eq!(prompt.line(Agent::Codex, 7), "look at #7 {x}");
+        assert_eq!(prompt.line(Agent::Codex, Some(7)), "look at #7 {x}");
     }
 
     #[test]
@@ -1611,5 +1815,184 @@ mod tests {
         let back = serde_json::to_value(&r).unwrap();
         assert_eq!(back["if"][0]["type"], "usage.claude");
         assert_eq!(back["do"]["in"], "own-worktree");
+    }
+
+    fn at(day: u32, weekday: u8, hhmm: &str) -> LocalTime {
+        LocalTime {
+            day,
+            weekday,
+            minute: minute(hhmm).unwrap(),
+            second: 0,
+        }
+    }
+
+    /// A rule on the clock, on weekdays.
+    fn clock_rule(kind: Kind, from: &str, to: &str, hours: u16) -> Rule {
+        let mut r = rule(&[kind], vec![]);
+        r.when[0].clock = Some(Schedule {
+            days: [true, true, true, true, true, false, false],
+            from: from.into(),
+            to: to.into(),
+            hours,
+        });
+        r.action = Action {
+            skill: None,
+            args: String::new(),
+            prompt: "look".into(),
+            place: Place::NewWorktree,
+            ..r.action
+        };
+        r
+    }
+
+    fn one(r: Rule) -> Rules {
+        Rules {
+            rules: vec![r],
+            ..Rules::default()
+        }
+    }
+
+    /// The kinds that start, with the clock looked at a minute ago or not.
+    fn look(s: &mut Store, r: &Rules, now: LocalTime, on_watch: bool) -> Vec<Kind> {
+        let (fires, _) = s.saw_clock(r, now, on_watch, 0);
+        fires.iter().map(|f| f.on).collect()
+    }
+
+    /// A new rule waits for its next time and starts there once, also after a restart.
+    #[test]
+    fn a_time_starts_once() {
+        let r = one(clock_rule(Kind::ClockAt, "08:00", "", 0));
+        r.check().unwrap();
+        let mut s = Store::default();
+        // Made at ten on Monday, for eight.
+        s.clock_from_now(&Rules::default(), &r, at(10, 1, "10:00"));
+        assert!(look(&mut s, &r, at(10, 1, "10:01"), true).is_empty());
+        assert!(look(&mut s, &r, at(11, 2, "07:59"), true).is_empty());
+        assert_eq!(look(&mut s, &r, at(11, 2, "08:00"), true), [Kind::ClockAt]);
+        let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert!(look(&mut s, &r, at(11, 2, "08:00"), false).is_empty());
+        // The clock went back an hour.
+        assert!(look(&mut s, &r, at(11, 2, "07:30"), true).is_empty());
+        assert!(look(&mut s, &r, at(11, 2, "08:10"), true).is_empty());
+        // Saturday and Sunday are not its days, and the next year counts on.
+        assert!(look(&mut s, &r, at(15, 6, "08:00"), true).is_empty());
+        assert!(look(&mut s, &r, at(16, 0, "08:00"), true).is_empty());
+        let next = at(2_027_000, 1, "08:00");
+        assert_eq!(look(&mut s, &r, next, true), [Kind::ClockAt]);
+    }
+
+    /// Closed at eight: it does not start later, and the run says why, once.
+    #[test]
+    fn a_missed_time_does_not_start_later() {
+        let r = one(clock_rule(Kind::ClockAt, "08:00", "", 0));
+        let mut s = Store::default();
+        s.clock_from_now(&Rules::default(), &r, at(10, 1, "10:00"));
+        assert!(look(&mut s, &r, at(11, 2, "15:20"), false).is_empty());
+        assert!(look(&mut s, &r, at(11, 2, "15:21"), true).is_empty());
+        let runs = view(&r, &s, |_| None).runs;
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].text, "Skipped, the app did not run at 08:00");
+        // A restart over the minute is not a miss, and nor is an hour the change to
+        // summer time skipped while the app was running.
+        assert_eq!(look(&mut s, &r, at(12, 3, "08:01"), false).len(), 1);
+        assert_eq!(look(&mut s, &r, at(13, 4, "08:30"), true).len(), 1);
+    }
+
+    #[test]
+    fn every_few_hours_ends_at_the_last_time() {
+        let r = one(clock_rule(Kind::ClockEvery, "09:00", "14:00", 2));
+        r.check().unwrap();
+        let mut s = Store::default();
+        s.clock_from_now(&Rules::default(), &r, at(10, 1, "08:00"));
+        let mut got = vec![];
+        for m in minute("08:00").unwrap()..minute("23:59").unwrap() {
+            let now = LocalTime {
+                minute: m,
+                ..at(10, 1, "08:00")
+            };
+            got.extend(look(&mut s, &r, now, true).iter().map(|_| m / 60));
+        }
+        assert_eq!(got, [9, 11, 13]);
+    }
+
+    #[test]
+    fn a_rule_that_changed_or_was_switched_on_starts_from_now_and_others_do_not() {
+        let on = one(clock_rule(Kind::ClockAt, "08:00", "", 0));
+        let mut off = on.clone();
+        off.rules[0].on = false;
+        let mut s = Store::default();
+        s.clock_from_now(&Rules::default(), &off, at(10, 1, "07:00"));
+        assert!(
+            look(&mut s, &off, at(10, 1, "08:00"), true).is_empty(),
+            "it is off"
+        );
+        s.clock_from_now(&off, &on, at(10, 1, "10:00"));
+        assert!(look(&mut s, &on, at(10, 1, "10:00"), true).is_empty());
+        // Another name is no other time: a start that is due stays due.
+        let mut named = on.clone();
+        named.rules[0].name = "other".into();
+        s.clock_from_now(&on, &named, at(11, 2, "08:00"));
+        assert_eq!(look(&mut s, &named, at(11, 2, "08:00"), true).len(), 1);
+    }
+
+    #[test]
+    fn a_clock_rule_takes_nothing_that_needs_a_pull_request() {
+        let ok = clock_rule(Kind::ClockAt, "08:00", "", 0);
+        let no = |f: &dyn Fn(&mut Rule), want: &str| {
+            let mut r = ok.clone();
+            f(&mut r);
+            let why = r.check().unwrap_err();
+            assert!(why.contains(want), "{why}");
+        };
+        no(&|r| r.when.push(when(Kind::PrOpened)), "not to both");
+        no(&|r| r.when[0].clock = None, "needs a time");
+        no(
+            &|r| r.when[0].clock.as_mut().unwrap().days = [false; 7],
+            "a day",
+        );
+        no(
+            &|r| r.when[0].clock.as_mut().unwrap().from = "25:00".into(),
+            "08:00",
+        );
+        no(&|r| r.when[0].kind = Kind::ClockEvery, "08:00");
+        no(&|r| r.action.prompt = "read {pr}".into(), "{pr}");
+        no(&|r| r.action.place = Place::OwnWorktree, "no worktree");
+        no(
+            &|r| r.action.skill = Some("orchd:review".into()),
+            "needs a pull request",
+        );
+        let asks = |test| move |r: &mut Rule| r.conditions.push(Condition { test, off: false });
+        no(&|r| asks(Test::SessionNone)(r), "does not fit");
+        no(&|r| asks(Test::Draft { is: true })(r), "does not fit");
+        let mut every = clock_rule(Kind::ClockEvery, "09:00", "09:00", 2);
+        assert!(every.check().is_err(), "it ends before it begins");
+        every.when[0].clock.as_mut().unwrap().to = "17:00".into();
+        every.when[0].clock.as_mut().unwrap().hours = 0;
+        assert!(
+            every.check().is_err(),
+            "no hours between is a start each minute"
+        );
+    }
+
+    /// The conditions hold for the clock too, and "Run at most" does not.
+    #[test]
+    fn the_clock_asks_the_conditions_and_makes_no_attempts() {
+        let mut r = clock_rule(Kind::ClockAt, "08:00", "", 0);
+        r.conditions = vec![Condition {
+            test: Test::MainFree,
+            off: false,
+        }];
+        let fire = Fire {
+            rule: r.id,
+            on: Kind::ClockAt,
+            subject: None,
+        };
+        let s = Store::default();
+        let free = Facts {
+            main_free: true,
+            ..Facts::default()
+        };
+        assert_eq!(s.decide(&r, &fire, &free), Ok(0));
+        assert!(s.decide(&r, &fire, &Facts::default()).is_err());
     }
 }

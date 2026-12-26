@@ -822,8 +822,14 @@ impl Inner {
     /// that only lives in memory is gone at the next start.
     pub fn set_trigger_rules(&mut self, next: crate::trigger::Rules) -> anyhow::Result<()> {
         crate::store::save_trigger_rules(&next)?;
-        self.trigger_rules = Durable::new(next);
-        self.with_triggers("rules saved", |s, rules| s.keep_only(rules));
+        let was = std::mem::replace(&mut self.trigger_rules, Durable::new(next));
+        let now = crate::proc::local_time();
+        self.with_triggers("rules saved", |s, rules| {
+            s.keep_only(rules);
+            if let Some(now) = now {
+                s.clock_from_now(&was, rules, now);
+            }
+        });
         Ok(())
     }
 

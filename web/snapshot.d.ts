@@ -590,7 +590,8 @@ fork: string | null, };
 
 export type Rule = { id: string, name: string, on: boolean, when: Array<RuleTrigger>, if: Array<RuleCondition>, do: RuleAction, 
 /**
- * Starts for one PR. Checks that go from red to green begin the count again.
+ * Starts for one PR. Checks that go from red to green begin the count again. Says
+ * nothing about a rule on the clock.
  */
 at_most: number, };
 
@@ -629,13 +630,30 @@ export type RulePlace = "own-worktree" | "new-worktree" | "main";
 /**
  * One run as the page draws it.
  */
-export type RuleRun = { id: string, rule: string, at_ms: number, number: number, state: RuleRunState, text: string, 
+export type RuleRun = { id: string, rule: string, at_ms: number, number: number | null, state: RuleRunState, text: string, 
 /**
  * The session, while there is one to open.
  */
 session: string | null, };
 
 export type RuleRunState = "working" | "waiting" | "done" | "skipped" | "failed";
+
+/**
+ * When a clock trigger starts, on the clock of this computer.
+ */
+export type RuleSchedule = { 
+/**
+ * From Monday to Sunday.
+ */
+days: [boolean, boolean, boolean, boolean, boolean, boolean, boolean], 
+/**
+ * `HH:MM`: the time, or the first of them.
+ */
+from: string, 
+/**
+ * The last time a [`Kind::ClockEvery`] may start.
+ */
+to: string, hours: number, };
 
 /**
  * What must be true. The name before the dot says what it can be asked of.
@@ -646,7 +664,11 @@ export type RuleTrigger = { type: TriggerKind,
 /**
  * The branch the PR wants to merge into; unset is any.
  */
-base: string | null, off: boolean, };
+base: string | null, 
+/**
+ * Set on the clock kinds and only there.
+ */
+clock: RuleSchedule | null, off: boolean, };
 
 /**
  * `automations.json`: the rules, apart from `config.json` so a mistake in one
@@ -1026,7 +1048,7 @@ covers: TurnReason, } | { "state": "error", message: string, } | { "state": "exi
 /**
  * What a rule listens for.
  */
-export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.conflict" | "pr.merged" | "review.requested";
+export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.conflict" | "pr.merged" | "review.requested" | "clock.at" | "clock.every";
 
 /**
  * Why a session is waiting on you.

@@ -1,5 +1,5 @@
 // The automations page: rules that start an agent when a pull request or a review
-// changes. A table of the rules, an editor for one, and that rule's last runs.
+// changes, or at a time. A table of the rules, an editor for one, and that rule's last runs.
 //
 // **A page beside the rail, not a tab in Settings.** The rail stays up because the
 // sessions the rules start are in it. The rules are the active checkout's.
@@ -14,6 +14,7 @@ import { $, activeCheckout, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLege
 /** @typedef {import('../snapshot').RuleRun} Run */
 /** @typedef {import('../snapshot').RuleTrigger} Trigger */
 /** @typedef {import('../snapshot').RuleCondition} Condition */
+/** @typedef {import('../snapshot').RuleSchedule} Schedule */
 /** @typedef {import('../snapshot').RuleChoices} Choices */
 /** @typedef {import('../snapshot').TriggerKind} Kind */
 /** @typedef {'when' | 'if' | 'do'} Part */
@@ -55,7 +56,28 @@ const trigger = (kind, glyph, name, about) => ({
   glyph, name, about,
   say: (t) => name + into(t),
   fields: [BASE],
-  make: () => ({ type: kind, base: null, off: false }),
+  make: () => ({ type: kind, base: null, clock: null, off: false }),
+});
+
+const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function daysSay(/** @type {boolean[]} */ days) {
+  const on = WEEK.filter((_, i) => days[i]);
+  const set = days.map(Number).join('');
+  if (set === '1111111') return 'every day';
+  if (set === '1111100') return 'on weekdays';
+  if (set === '0000011') return 'in the weekend';
+  return on.length ? `on ${on.join(', ')}` : 'on no day';
+}
+
+/** @type {(kind: Kind, name: string, about: string, start: object, fields: Field[], say: (c: Schedule) => string) => Def} */
+const clock = (kind, name, about, start, fields, say) => ({
+  group: 'Clock', glyph: 'clock', name, about, fields,
+  say: (t) => `${say(t.clock)} ${daysSay(t.clock.days)}`,
+  make: () => ({
+    type: kind, base: null, off: false,
+    clock: { days: WEEK.map((_, i) => i < 5), from: '08:00', to: '', hours: 0, ...start },
+  }),
 });
 
 /** @type {Record<Kind, Def>} */
@@ -66,6 +88,12 @@ const TRIGGERS = {
   'pr.conflict': trigger('pr.conflict', 'conflict', 'A conflict appears', 'The pull request no longer merges'),
   'pr.merged': trigger('pr.merged', 'merge', 'A pull request merges', 'One with a worktree or a session here'),
   'review.requested': trigger('review.requested', 'eye', 'My review is requested', 'By name or through a team'),
+  'clock.at': clock('clock.at', 'At a time', 'Once a day, on the days you choose', {},
+    [{ label: 'Time', key: 'from' }], (c) => `At ${c.from}`),
+  'clock.every': clock('clock.every', 'Every few hours', 'Between two times, on the days you choose',
+    { from: '09:00', to: '17:00', hours: 2 },
+    [{ label: 'Hours between', key: 'hours', number: [1, 12] }, { label: 'From', key: 'from' }, { label: 'Until', key: 'to' }],
+    (c) => `Every ${c.hours === 1 ? 'hour' : `${c.hours} hours`} from ${c.from} to ${c.to}`),
 };
 
 const LESS_MORE = /** @type {[any, string][]} */ ([['less', 'less than'], ['more', 'more than']]);
@@ -175,8 +203,51 @@ const dirty = () => !!state.draft && same(state.draft) !== state.was;
 /** What a rule listens to, by its first trigger that is on. */
 const kindOf = (/** @type {Rule} */ r) => (r.when.find((t) => !t.off) ?? r.when[0])?.type;
 
-/** Whether a condition of `group` can be asked of every trigger. */
-function fits(/** @type {Rule} */ r, /** @type {string} */ group) {
+const isClock = (/** @type {Trigger} */ t) => TRIGGERS[t.type].group === 'Clock';
+/** Whether a rule listens to the clock, and so has no pull request. */
+const onClock = (/** @type {Rule} */ r) => r.when.some(isClock);
+
+const minuteOf = (/** @type {string} */ hhmm) => {
+  const [, h, m] = /^(\d{1,2}):(\d{1,2})$/.exec(hhmm) ?? [];
+  return h && m && Number(h) < 24 && Number(m) < 60 ? Number(h) * 60 + Number(m) : null;
+};
+
+/** The next `n` times a rule on the clock starts. For the eye: the daemon decides, in
+ *  `Schedule::minutes`. @returns {Date[]} */
+function nextStarts(/** @type {Rule} */ r, /** @type {number} */ n) {
+  const now = new Date();
+  const out = new Set();
+  // Eight days hold a week and the rest of today.
+  for (let d = 0; d < 8; d++) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
+    for (const t of r.when) {
+      const c = t.clock;
+      if (t.off || !c?.days[(day.getDay() + 6) % 7]) continue;
+      const from = minuteOf(c.from);
+      const to = t.type === 'clock.at' ? from : minuteOf(c.to);
+      if (from === null || to === null) continue;
+      for (let m = from; m <= to; m += Math.max(1, c.hours) * 60) {
+        const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, m);
+        if (at > now) out.add(at.getTime());
+      }
+    }
+  }
+  return [...out].sort((a, b) => a - b).slice(0, n).map((ms) => new Date(ms));
+}
+
+const hhmm = (/** @type {Date} */ at) => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** The day of a start that is to come. */
+function dayOf(/** @type {Date} */ at) {
+  const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY);
+  if (days < 2) return days ? 'Tomorrow' : 'Today';
+  return `${at.toLocaleDateString('en', { weekday: 'short' })} ${at.getDate()}`;
+}
+
+/** Whether the condition `key` can be asked of every trigger. */
+function fits(/** @type {Rule} */ r, /** @type {string} */ key) {
+  const group = TESTS[key]?.group;
+  if (key === 'session.none') return !onClock(r);
   if (group !== 'Pull requests' && group !== 'Reviews') return true;
   return r.when.every((t) => t.off || TRIGGERS[t.type].group === group);
 }
@@ -373,7 +444,7 @@ const DAY = 86_400_000;
 function when(/** @type {number} */ ms) {
   const at = new Date(ms);
   const midnight = new Date().setHours(0, 0, 0, 0);
-  if (ms >= midnight) return at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (ms >= midnight) return hhmm(at);
   if (ms >= midnight - DAY) return 'Yesterday';
   if (ms >= midnight - 6 * DAY) return at.toLocaleDateString('en', { weekday: 'long' });
   return at.toLocaleDateString('en', { day: 'numeric', month: 'short' });
@@ -393,12 +464,12 @@ function drawList() {
     $('autolist').replaceChildren(emptyState({
       glyph: [GLYPH.bolt ?? ''],
       title: 'No rules yet',
-      text: 'A rule starts an agent when a pull request or a review changes.',
+      text: 'A rule starts an agent when a pull request or a review changes, or at a time.',
       action: { label: 'New rule', run: newRule },
     }));
     return;
   }
-  const groups = new Map(/** @type {[string, Rule[]][]} */ ([['Pull requests', []], ['Reviews', []]]));
+  const groups = new Map(/** @type {[string, Rule[]][]} */ ([['Pull requests', []], ['Reviews', []], ['Clock', []]]));
   for (const r of now.rules) {
     const kind = kindOf(r);
     groups.get(kind ? TRIGGERS[kind].group : 'Pull requests')?.push(r);
@@ -431,14 +502,18 @@ function ruleRow(/** @type {Rule} */ r) {
 
 function lastRun(/** @type {Rule} */ r) {
   const run = runsOf(r.id)[0];
-  if (!run) return el('span', 'autolast none', 'Did not run yet');
+  if (!run) {
+    const [next] = r.on ? nextStarts(r, 1) : [];
+    return el('span', 'autolast none', next ? `Next: ${dayOf(next)} ${hhmm(next)}` : 'Did not run yet');
+  }
   const b = el(run.session ? 'button' : 'span', 'autolast');
   if (run.session) {
     b.title = 'Open the session';
     b.onclick = (e) => { e.stopPropagation(); openSession(run); };
   }
   const text = el('span', 'autoran');
-  text.append(el('span', 'autonum', `#${run.number}`), ` ${run.text}`);
+  if (run.number === null) text.append(run.text);
+  else text.append(el('span', 'autonum', `#${run.number}`), ` ${run.text}`);
   text.title = run.text;
   b.append(el('span', `autodot ${run.state}`), text, el('span', 'autoat', when(run.at_ms)));
   return b;
@@ -449,7 +524,7 @@ function ruleMenu(/** @type {MouseEvent} */ e, /** @type {Rule} */ r, /** @type 
   openMenu(e, [
     ...(inEditor ? [] : /** @type {import('./core.js').MenuItem[]} */ ([
       ['Edit', null, () => edit(r)],
-      ['Run now', null, targets(r)],
+      ['Run now', null, onClock(r) ? () => void runNow(r, null) : targets(r)],
     ])),
     ['Duplicate', null, () => void leave(() => void duplicate(r))],
     ['Delete', 'danger', () => void remove(r)],
@@ -471,10 +546,11 @@ function targets(/** @type {Rule} */ r) {
   return found.slice(0, 30).map((p) => [`#${p.number}  ${p.title}`, null, () => void runNow(r, p.number)]);
 }
 
-async function runNow(/** @type {Rule} */ r, /** @type {number} */ number) {
+/** `number` is null for a rule on the clock. */
+async function runNow(/** @type {Rule} */ r, /** @type {number | null} */ number) {
   const at = activeCheckout();
   try {
-    toast(`${r.name} starts for #${number}`);
+    toast(`${r.name} starts${number === null ? '' : ` for #${number}`}`);
     await callOn(at, `/api/automations/rule/${r.id}/run`, { number });
   } catch (e) {
     toast(reason(e), true);
@@ -582,7 +658,9 @@ function drawActs() {
     const run = button('Run now', () => {});
     run.onclick = (e) => {
       if (dirty()) return void toast('save the rule first', true);
-      const rows = targets(known);
+      const now = saved(d.id) ?? known;
+      if (onClock(now)) return void runNow(now, null);
+      const rows = targets(now);
       if (rows) openMenu(e, rows);
       else toast('there is nothing open to run it for', true);
     };
@@ -618,7 +696,7 @@ function cardOf(/** @type {Rule} */ d, /** @type {Part} */ part, /** @type {numb
   }
   const c = /** @type {Trigger | Condition} */ (d[part][i]);
   const def = /** @type {Def} */ (part === 'when' ? TRIGGERS[/** @type {Kind} */ (c.type)] : TESTS[c.type]);
-  const bad = part === 'if' && !c.off && !fits(d, def.group);
+  const bad = part === 'if' && !c.off && !fits(d, c.type);
   return { glyph: def.glyph, name: def.name, text: def.say(c), sub: c.off ? 'Disabled' : bad ? 'Does not fit these triggers' : '', bad, off: c.off };
 }
 
@@ -648,6 +726,26 @@ function drawCards() {
     add.onclick = () => openAdd(part);
     out.push(add);
   }
+  out.push(onClock(d) ? startsBox(d) : limitBox(d));
+  $('autocards').replaceChildren(...out);
+}
+
+/** What the clock triggers come to, so you see a wrong day before you save it. */
+function startsBox(/** @type {Rule} */ d) {
+  const box = el('div', 'autonext');
+  box.id = 'autonext';
+  const next = nextStarts(d, 5);
+  const list = el('div', 'autotimes');
+  list.append(...next.map((at) => {
+    const t = el('div');
+    t.append(el('span', 'autoname', hhmm(at)), el('span', 'autosub', dayOf(at)));
+    return t;
+  }));
+  box.append(el('h2', null, 'Next starts'), next.length ? list : el('p', 'autohint', 'No start. Choose a day and a time like 08:00.'));
+  return box;
+}
+
+function limitBox(/** @type {Rule} */ d) {
   const most = el('select', 'autoin');
   most.id = 'autolimit';
   most.setAttribute('aria-label', 'Run at most');
@@ -660,8 +758,7 @@ function drawCards() {
   most.onchange = () => { d.at_most = Number(most.value); moved(); };
   const lim = el('div', 'autolim');
   lim.append('Run at most', most, 'for each pull request');
-  out.push(lim);
-  $('autocards').replaceChildren(...out);
+  return lim;
 }
 
 function card(/** @type {Rule} */ d, /** @type {Part} */ part, /** @type {number} */ i) {
@@ -750,9 +847,9 @@ function runRow(/** @type {Run} */ run) {
   const b = el(run.session ? 'button' : 'div', 'autorun');
   if (run.session) b.onclick = () => openSession(run);
   b.append(
-    el('span', `autodot ${run.state}`), el('span', 'autoname', `#${run.number}`),
+    el('span', `autodot ${run.state}`), el('span', 'autoname', run.number === null ? run.text : `#${run.number}`),
     el('span', 'autoat', when(run.at_ms)),
-    el('span', 'autowhy', run.text + (run.session ? ' · Open session' : '')),
+    el('span', 'autowhy', [run.number === null ? '' : run.text, run.session ? 'Open session' : ''].filter(Boolean).join(' · ')),
   );
   return b;
 }
@@ -812,6 +909,7 @@ function drawSettings(d, at, side) {
     if (sub) sub.textContent = now.sub;
     const line = document.getElementById('autoline');
     if (line) line.textContent = firstLine(d);
+    if (at.part === 'when' && onClock(d)) document.getElementById('autonext')?.replaceWith(startsBox(d));
     moved();
   };
   const head = el('div', 'autosidehead');
@@ -827,12 +925,32 @@ function drawSettings(d, at, side) {
       const field = f === BASE
         ? { ...f, options: /** @type {[any, string][]} */ ([[null, 'any branch'], ...bases.map((b) => [b, b])]) }
         : f;
-      form.append(...control(`autof-${f.key}`, it, field, again));
+      form.append(...control(`autof-${f.key}`, it.clock ?? it, field, again));
     }
+    if (it.clock) form.append(...dayFields(it.clock, again));
     if (it.type.startsWith('usage.')) form.append(...usageNow(it.type === 'usage.claude' ? 'claude' : 'codex'));
     if (at.part === 'if') form.append(el('p', 'autohint', 'If this is not true, the rule does not start.'));
   }
   side.replaceChildren(head, form);
+}
+
+function dayFields(/** @type {Schedule} */ c, /** @type {() => void} */ again) {
+  const row = el('div', 'autodays');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', 'Days');
+  row.append(...WEEK.map((name, i) => {
+    const b = el('button', null, name.slice(0, 2));
+    b.type = 'button';
+    b.setAttribute('aria-label', name);
+    const show = () => b.setAttribute('aria-pressed', String(c.days[i]));
+    b.onclick = () => { c.days[i] = !c.days[i]; show(); again(); };
+    show();
+    return b;
+  }));
+  return [
+    el('p', 'autohint', 'Days'), row,
+    el('p', 'autohint', 'On the clock of this computer. If the app is closed at that time, the rule does not start later.'),
+  ];
 }
 
 function usageNow(/** @type {'claude' | 'codex'} */ agent) {
@@ -872,13 +990,15 @@ function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
      they can work. */
   const pushes = !!a.skill && !!BUILT_IN[a.skill]?.mine;
   /** @type {[any, string][]} */
-  const places = [['own-worktree', 'its own worktree'], ...(pushes ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
+  const places = onClock(d) ? [['new-worktree', 'a new worktree'], ['main', 'main']] : [['own-worktree', 'its own worktree'], ...(pushes ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
   out.push(...control('autof-in', a, { label: 'Runs in', key: 'in', options: places }, again));
   const line = el('p', 'autohint', 'First line in the session:');
   const code = el('code', 'autoline', firstLine(d));
   code.id = 'autoline';
   line.append(code);
-  out.push(line, el('p', 'autohint', '{pr} becomes the number of the pull request.'));
+  out.push(line, el('p', 'autohint', onClock(d)
+    ? 'It does not start while its last session works or waits on you.'
+    : '{pr} becomes the number of the pull request.'));
   if (own) out.push(el('p', 'autohint', 'Codex runs only the built-in skills. The skill must be on the branch the session runs on.'));
   if (pushes) out.push(el('p', 'autohint', 'This skill pushes to the pull request without asking you.'));
   return out;
@@ -892,12 +1012,16 @@ function offers(/** @type {Part} */ part) {
   const d = state.draft;
   if (!d) return [];
   const of = (/** @type {[string, Def][]} */ defs) => defs.map(([key, x]) => ({ key, group: x.group, glyph: x.glyph, name: x.name, about: x.about }));
-  if (part === 'when') return of(Object.entries(TRIGGERS));
+  // The clock has no pull request, so a rule listens to the one or the other.
+  if (part === 'when') {
+    return of(Object.entries(TRIGGERS).filter(([, x]) => !d.when.length || (x.group === 'Clock') === onClock(d)));
+  }
   // Only what fits: a condition about a review means nothing for your own PR.
-  if (part === 'if') return of(Object.entries(TESTS).filter(([, x]) => fits(d, x.group)));
+  if (part === 'if') return of(Object.entries(TESTS).filter(([key]) => fits(d, key)));
+  const timed = onClock(d);
   const open = d.when.every((t) => t.off || (t.type !== 'pr.merged' && t.type !== 'review.requested'));
   return /** @type {Offer[]} */ ([
-    ...Object.entries(BUILT_IN).filter(([, b]) => open || !b.mine)
+    ...Object.entries(BUILT_IN).filter(([, b]) => !timed && (open || !b.mine))
       .map(([key, b]) => ({ key, group: 'Built in', glyph: 'run', name: key.replace(/^orchd:/, ''), about: b.about })),
     ...(state.choices?.skills ?? []).map((s) => ({ key: s.name, group: s.owner === 'project' ? 'This project' : 'Yours', glyph: 'run', name: s.name, about: s.about })),
     { key: '', group: 'No skill', glyph: 'pen', name: 'Type a prompt', about: 'Start a session with your own words' },
@@ -979,11 +1103,15 @@ function take(/** @type {Part} */ part, /** @type {string} */ key) {
     d.do = {
       agent: key && !BUILT_IN[key] ? 'claude' : d.do.agent,
       skill: key || null,
-      args: key ? '{pr}' : '',
-      prompt: key ? '' : 'Read pull request {pr} and report',
+      args: key && !onClock(d) ? '{pr}' : '',
+      prompt: key ? '' : onClock(d) ? 'Check main for failing checks and report' : 'Read pull request {pr} and report',
       in: mine ? 'own-worktree' : d.do.in,
     };
-  } else if (part === 'when') d.when.push(TRIGGERS[/** @type {Kind} */ (key)].make());
+  } else if (part === 'when') {
+    d.when.push(TRIGGERS[/** @type {Kind} */ (key)].make());
+    // A place the other kind of rule has.
+    if (onClock(d) && d.do.in === 'own-worktree') d.do.in = 'new-worktree';
+  }
   else d.if.push(TESTS[key]?.make());
   closeAdd();
   pickCard({ part, i: part === 'do' ? 0 : d[part].length - 1 });

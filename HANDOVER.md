@@ -7,24 +7,26 @@ when the list under *Open* is empty.
 
 A page beside the gear with rules. A rule has triggers ("When", one is enough),
 conditions ("And if", all must be true) and exactly one action ("Then do", a skill or
-a prompt). Step 1 is built: pull requests and reviews.
+a prompt). Built: pull requests, reviews and the clock.
 
 - Approved proposal: https://claude.ai/artifact/MUTk2rARaZ3wNCnksPLUin
 - Clickable mock-up: https://claude.ai/artifact/7fHbX6ec7YytEFsp9dPRZm
+- Approved proposal for the clock: https://claude.ai/artifact/4UNeVXKKe6a5NeWQYF3Mg6
 
-Both links are private to the owner of the account.
+The links are private to the owner of the account.
 
 ## Where the code is
 
 | Part | File |
 | --- | --- |
 | Rules, changes between polls, conditions, runs | `crates/orchd/src/trigger.rs` |
+| The minute ticker | `start_clock` in `crates/orchd-serve/src/lib.rs` |
 | Facts for the conditions, and the start | `crates/orchd/src/trigger_run.rs` |
 | Routes | `crates/orchd/src/trigger_api.rs` |
 | Claude and Codex usage | `crates/orchd-repo/src/usage.rs` |
 | The status line that delivers the Claude usage | `orch status-line`, in `crates/orchd-serve/src/bin/orch.rs` |
 | The page | `web/js/automations.js`, `#autopage` in `web/index.html`, "automations" in `web/app.css` |
-| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, and a section in `tools/e2e/page.mjs` |
+| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, and a section in `tools/e2e/page.mjs` |
 
 ## Decided by the user
 
@@ -48,6 +50,18 @@ Both links are private to the owner of the account.
 - Claude Code gives its usage only to a status line, so every session here gets
   `orch status-line`. That command then runs the status line you configured yourself.
 
+## The clock, approved by the user on 2026-12-26
+
+- Two triggers: "At a time" and "Every few hours", each on chosen days. At least one hour
+  between two starts.
+- A rule listens to the clock or to pull requests, not to both. So `{pr}`, the skills that
+  need a pull request, and the conditions about one are refused on the clock.
+- A time that passed while the app was closed does not start later. The run is "skipped"
+  and says the time.
+- A new session each time, in a new worktree or in main. Never the last one again.
+- It does not start while its last session works or waits on you. The run is "skipped".
+- "Run at most" does not count here. A new or changed rule starts from now.
+
 ## Running the gates on the development machine
 
 - `app-check` starts the real `claude` when mise provides one, and then times out on
@@ -64,4 +78,5 @@ Both links are private to the owner of the account.
    "Works on it" until you answer the agent's question in its session.
 2. When a sleeping session cannot be resumed at all, its run says "Finished".
 3. The page was seen in Chrome only, not in the webview of the app.
-4. Step 2, a clock trigger. Step 3, stories. See `TODO.md`.
+4. The clock was proven in flow 63 with the stand-in agent, not with a real one.
+5. Step 3, stories. See `TODO.md`.

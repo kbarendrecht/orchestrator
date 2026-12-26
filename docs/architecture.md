@@ -150,8 +150,8 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
                   archive, revive, removal
   spare.rs        the pool of one: a worktree cut before anybody asks for one
   triage.rs       the handle-review spawn, and the gates a worktree must pass
-  trigger.rs      automations: the rules, what changed between two polls, whether the
-                  conditions hold, and the last runs
+  trigger.rs      automations: the rules, what changed between two polls or passed on
+                  the clock, whether the conditions hold, and the last runs
   trigger_run.rs  carrying one out: the facts the conditions ask for, and the start
   trigger_api.rs  the automations page's routes
   fix_pr.rs       automation state, the fix-pr guard table, a run's verdict

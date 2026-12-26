@@ -363,12 +363,24 @@ pub fn run_bounded_with_input(
     })
 }
 
-/// The computer's own clock: the day of the week, Sunday 0, and the minute of the
-/// day. `None` when the C library will not say.
+/// The computer's own clock, now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalTime {
+    /// The year and the day in it, `2026359`: later is more.
+    pub day: u32,
+    /// Sunday 0.
+    pub weekday: u8,
+    /// Of the day.
+    pub minute: u16,
+    /// Of the minute; a leap second is 60.
+    pub second: u8,
+}
+
+/// The computer's own clock. `None` when the C library will not say.
 ///
 /// A libc call, because `std` has no time zones and one question does not justify a
 /// date crate.
-pub fn local_clock() -> Option<(u8, u16)> {
+pub fn local_time() -> Option<LocalTime> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
@@ -383,10 +395,12 @@ pub fn local_clock() -> Option<(u8, u16)> {
         }
         out.assume_init()
     };
-    Some((
-        u8::try_from(tm.tm_wday).ok()?,
-        u16::try_from(tm.tm_hour * 60 + tm.tm_min).ok()?,
-    ))
+    Some(LocalTime {
+        day: u32::try_from((tm.tm_year + 1900) * 1000 + tm.tm_yday).ok()?,
+        weekday: u8::try_from(tm.tm_wday).ok()?,
+        minute: u16::try_from(tm.tm_hour * 60 + tm.tm_min).ok()?,
+        second: u8::try_from(tm.tm_sec).ok()?,
+    })
 }
 
 #[cfg(test)]
