@@ -2086,6 +2086,8 @@ pub(crate) fn watch_session_exit(app: Arc<AppState>, id: SessionId, handle: Arc<
             }
             match inner.sessions.get_mut(&id) {
                 Some(s) => {
+                    // It died before its prompt, with a line it was woken for unread.
+                    let unread = matches!(s.state, State::Starting) && !s.inbox.is_empty();
                     if s.state.is_live() {
                         s.set_state(State::Exited);
                     }
@@ -2144,6 +2146,8 @@ pub(crate) fn watch_session_exit(app: Arc<AppState>, id: SessionId, handle: Arc<
                         if inner.triggers.started(id) {
                             inner.with_triggers("a session never began", |s, _| s.never_began(id));
                         }
+                    } else if unread && inner.triggers.started(id) {
+                        inner.with_triggers("a session did not wake", |s, _| s.never_woke(id));
                     }
                     Some(ws)
                 }

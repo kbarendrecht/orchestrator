@@ -87,6 +87,21 @@ export async function run(t) {
   assert.equal(fourth.state, 'failed')
   assert.match(fourth.text, /Still red after 3/)
 
+  // Green begins the count again. Asleep and with no way back, the run says so.
+  set(1, 'SUCCESS', 'e')
+  await until('green to be seen', async () => (await t.pollPrs()).prs.find((p) => p.number === 1)?.checks === 'passing')
+  await t.settled(first.session)
+  await t.api('POST', `/api/session/${first.session}/sleep`)
+  await until('it to sleep again', async () => {
+    const s = await t.session(first.session)
+    return s?.asleep && !s.alive
+  })
+  t.dieOnResume(0, 9)
+  set(1, 'FAILURE', 'f')
+  await ran(1, 5)
+  await until('the run to fail', async () => (await runs()).find((r) => r.number === 1)?.text === 'Its session could not be resumed', { context })
+  t.dieOnResume(0, 0)
+
   // Yours, on the branch: nothing is typed and nothing starts.
   const { session: mine } = await t.api('POST', '/api/pr/2/open', { where: 'worktree' })
   await t.settled(mine)

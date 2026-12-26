@@ -1153,6 +1153,21 @@ impl Store {
         }
     }
 
+    /// `session` slept and cannot be resumed, so the line it was woken for was never
+    /// read. Its newest run only: the ones before it had their turn.
+    pub fn never_woke(&mut self, session: Uuid) {
+        for runs in self.runs.values_mut() {
+            let last = runs
+                .iter_mut()
+                .find(|r| matches!(r.outcome, Outcome::Started { session: s, .. } if s == session));
+            if let Some(run) = last {
+                run.outcome = Outcome::Failed {
+                    why: "Its session could not be resumed".into(),
+                };
+            }
+        }
+    }
+
     /// The sessions `rule` started for `number`, the newest first.
     pub fn sessions_of(&self, rule: Uuid, number: Option<u64>) -> Vec<Uuid> {
         self.runs
@@ -1736,6 +1751,29 @@ mod tests {
         );
         s.never_began(session);
         assert_eq!(view(&r, &s, |_| None).runs[0].state, RunState::Failed);
+    }
+
+    #[test]
+    fn a_session_that_did_not_wake_fails_only_its_newest_run() {
+        let r = rules(&[Kind::PrOpened]);
+        let (id, session) = (r.rules[0].id, Uuid::new_v4());
+        let mut s = Store::default();
+        for attempt in 1..=2 {
+            let started = Outcome::Started {
+                session,
+                attempt,
+                red: false,
+                green: false,
+            };
+            s.note(id, Some(7), started, 0);
+        }
+        s.never_woke(session);
+        let texts: Vec<String> = view(&r, &s, |_| None)
+            .runs
+            .into_iter()
+            .map(|v| v.text)
+            .collect();
+        assert_eq!(texts, ["Its session could not be resumed", "Finished"]);
     }
 
     /// A sleeper that was given a line, and had not read it, was called finished.

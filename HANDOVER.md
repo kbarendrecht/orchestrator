@@ -73,12 +73,12 @@ The links are private to the owner of the account.
 
 1. Proven with a real Claude session (2.1.355) on 2026-12-26: the start, the usage from
    the status line, a condition on it, the second attempt, and the wake for the third.
-   Also a project's own skill, `orchd:review`, and a prompt on Codex 0.166.0. A skill
-   on Codex is not proven. In a repo the agent does not trust yet, the run stays on
-   "Works on it" until you answer the agent's question in its session.
-2. When a sleeping session cannot be resumed at all, its run says "Finished".
-3. The page was seen in Chrome only, not in the webview of the app.
-4. The clock was proven with a real Claude session (2.1.355) on 2026-12-26: the start at
+   Also the skill `orchd:review` on Claude and on Codex 0.166.0, and a prompt on Codex.
+   In a repo the agent does not trust yet, the run stays on "Works on it" until you
+   answer the agent's question in its session.
+2. The page was driven in the real app window on Linux (WebKitGTK) on 2026-12-26: open,
+   edit, save, and the picker. Not on macOS.
+3. The clock was proven with a real Claude session (2.1.355) on 2026-12-26: the start at
    the minute, a new session the next time, the skip while the last one works, and a
    missed time. The same with a real Codex (0.166.0).
-5. Step 3, stories. See `TODO.md`.
+4. Step 3, stories. See `TODO.md`.

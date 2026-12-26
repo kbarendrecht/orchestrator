@@ -195,7 +195,19 @@ async fn wake(app: &Arc<AppState>, owed: Vec<Uuid>) {
             }
             /* Cleared rather than left for the next unfold, which would only fail
             the same way. The conversation stays in the archive, resumable by hand. */
-            app.with_session(id, |s| s.asleep = false).await;
+            let unread = app
+                .with_session(id, |s| {
+                    s.asleep = false;
+                    !s.inbox.is_empty()
+                })
+                .await
+                .unwrap_or(false);
+            if unread {
+                app.inner
+                    .write()
+                    .await
+                    .with_triggers("a session did not wake", |s, _| s.never_woke(id));
+            }
             app.notify().await;
             tracing::warn!(session = %id, "could not resume a session the fold quit: {}", e);
         }
