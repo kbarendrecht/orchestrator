@@ -1809,7 +1809,10 @@ try {
       null, { timeout: 5000 }).then(() => true, () => false)
     check(rowShown && JSON.stringify(await linkedPrs()) === '[5]',
       `the PRs tab links #5 and lists it, got ${JSON.stringify(await linkedPrs())}`)
-    check((await prsTab.textContent())?.trim() === 'PRs1', `and the tab counts it, got ${await prsTab.textContent()}`)
+    // Waited for: the row and the tab are two paints, and one read between them failed CI.
+    const counted = await until('the PRs tab to count it', async () =>
+      (await prsTab.textContent())?.trim() === 'PRs1', { timeout: 5000 }).then(() => true, () => false)
+    check(counted, `and the tab counts it, got ${await prsTab.textContent()}`)
     const prRow = page.locator('#prtabpane .pr-row', { hasText: '#5' })
     await prRow.hover()
     await prRow.locator('.pr-x').click()

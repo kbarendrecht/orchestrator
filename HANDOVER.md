@@ -100,6 +100,10 @@ The links are private to the owner of the account.
 3. The clock was proven with a real Claude session (2.1.355) on 2026-12-26: the start at
    the minute, a new session the next time, the skip while the last one works, and a
    missed time. The same with a real Codex (0.166.0).
-4. Stories were proven against a stand-in only. Not yet with a real Shortcut: whether
-   `stories/search` gives every story of a large workspace, and what a token without
-   rights answers.
+4. Stories were read from a real Shortcut on 2026-12-26, with a fake agent: the epics and
+   states to choose from, the baseline of every state, one run for a new story, for one of
+   yours and for an epic over its number. A list comes whole, also one of 615 stories, and
+   that one is 1 MB for each look. The new story was one held back from the first look; none
+   was made. A real Claude session (2.1.355) ran on stories from the stand-in: two new
+   ones, one after the other, each in its own worktree and branch, and one for an epic.
+   Not yet seen: a real story that moves to a state.
