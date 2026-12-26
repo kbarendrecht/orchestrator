@@ -114,6 +114,8 @@ crates/orchd-repo/    one checkout, described. No session state lives here.
   diff.rs         numstat, hunk parsing, word-level LCS
   overlap.rs      files two workspaces both changed, and whether git can merge them, or a tree with upstream
   patch.rs        what git says changed: the numstat parser and the dirty list
+  tracker/        the Tracker seam, reads only: trait + dispatch (mod.rs), and
+                  shortcut.rs, the one tracker the daemon can read itself
   skills.rs       the vendored skills in skills/: a plugin dir for Claude Code's
                   --plugin-dir, the same set as instructions for Codex
   reviews.rs      review queue: the built-in GitHub search, or reviews_command
@@ -153,6 +155,7 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   trigger.rs      automations: the rules, what changed between two polls or passed on
                   the clock, whether the conditions hold, and the last runs
   trigger_run.rs  carrying one out: the facts the conditions ask for, and the start
+  trigger_look.rs asking the tracker, for the rules about stories
   trigger_api.rs  the automations page's routes
   fix_pr.rs       automation state, the fix-pr guard table, a run's verdict
   refine.rs       a session's refinement: rounds of questions the agent writes and the

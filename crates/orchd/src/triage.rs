@@ -487,7 +487,7 @@ async fn start_with_prompt(
             ),
         ],
         prompt: by
-            .map(|a| a.line(a.agent, Some(pr)))
+            .map(|a| a.line(a.agent, Some(pr), None))
             .or_else(|| own_line(app, command, pr)),
     };
     // Its own id: this is the `handle-review` pane, the one run with no record of the
@@ -582,7 +582,7 @@ pub async fn spawn_review_for(
             ),
         ],
         prompt: by
-            .map(|a| a.line(a.agent, Some(pr)))
+            .map(|a| a.line(a.agent, Some(pr), None))
             .or_else(|| settings.review_line(pr)),
     };
     crate::spawn::spawn_run(app, &name, pr, uuid::Uuid::new_v4(), spec).await

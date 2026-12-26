@@ -14,7 +14,10 @@ use crate::agent::Agent;
 use crate::locate::PrPlace;
 use crate::model::{Pass, Session, SessionId, State, TurnReason, MAIN};
 use crate::state::{now_ms, AppState, Inner};
-use crate::trigger::{now_of, Action, Facts, Fire, Kind, Now, Outcome, Place, Rule, Subject, Test};
+use crate::tracker::Story;
+use crate::trigger::{
+    now_of, Action, Facts, Fire, Kind, Now, Outcome, Place, Rule, Source, Subject, Test, Tracked,
+};
 
 /// Run what a poll matched, off the poller: a start cuts a worktree.
 pub fn start_all(app: &Arc<AppState>, fires: Vec<Fire>) {
@@ -29,32 +32,55 @@ pub fn start_all(app: &Arc<AppState>, fires: Vec<Fire>) {
     });
 }
 
-async fn run(app: &Arc<AppState>, fire: Fire) {
+/// Start what waits for its turn, one for each rule that has nothing at work.
+pub async fn take_turns(app: &Arc<AppState>) {
+    let queued = app.inner.read().await.triggers.queued();
+    for id in queued {
+        loop {
+            let next = {
+                let inner = app.inner.read().await;
+                match inner.trigger_rules.get(id) {
+                    Some(rule) if !busy(&inner, rule) => inner.triggers.next_waiting(id),
+                    _ => None,
+                }
+            };
+            let Some(fire) = next else { break };
+            // One that was skipped or failed leaves the turn to the next.
+            if !run(app, fire).await {
+                break;
+            }
+        }
+    }
+}
+
+/// Decide about one event and carry it out. `false` when it has to wait longer.
+async fn run(app: &Arc<AppState>, fire: Fire) -> bool {
     // One at a time, so "fewer than 3 agents work" sees the one before this.
     let _turn = app.rule_turn.lock().await;
     let n = fire.subject.as_ref().map(|s| s.number);
     let Some(rule) = app.inner.read().await.trigger_rules.get(fire.rule).cloned() else {
-        return;
+        return false;
     };
     // Switched off while the one before it was starting.
     if !rule.on {
-        return;
+        return false;
     }
-    let facts = facts(app, &rule, fire.subject.as_ref()).await;
+    let key = fire.key();
+    let facts = facts(app, &rule, &fire).await;
     let decided = app
         .inner
         .write()
         .await
         .with_triggers("a rule decided", |s, _| {
             let attempt = s.decide(&rule, &fire, &facts)?;
-            if let Some(n) = n {
-                s.counted(rule.id, n);
+            if let Some(key) = &key {
+                s.counted(rule.id, key);
             }
             Ok(attempt)
         });
     let outcome = match decided {
         Err(outcome) => outcome,
-        Ok(attempt) => match start(app, &rule, fire.subject.as_ref(), false).await {
+        Ok(attempt) => match start(app, &rule, &fire, false).await {
             Ok(session) => Outcome::Started {
                 session,
                 attempt,
@@ -62,11 +88,17 @@ async fn run(app: &Arc<AppState>, fire: Fire) {
                 green: false,
             },
             Err(e) => {
-                if let Some(n) = n {
+                if let Some(key) = &key {
                     app.inner
                         .write()
                         .await
-                        .with_triggers("a rule did not start", |s, _| s.uncount(rule.id, n));
+                        .with_triggers("a rule did not start", |s, _| s.uncount(rule.id, key));
+                }
+                // Memory comes back. Without this one full moment failed a whole queue.
+                let full = e.downcast_ref::<crate::headroom::NoRoom>().is_some();
+                if full && fire.waited.is_some() {
+                    tracing::debug!(rule = %rule.name, "a turn waits: {e}");
+                    return false;
                 }
                 match e.downcast_ref::<InUse>() {
                     Some(_) => Outcome::Skipped { why: e.to_string() },
@@ -77,36 +109,89 @@ async fn run(app: &Arc<AppState>, fire: Fire) {
             }
         },
     };
-    tracing::info!(rule = %rule.name, pr = ?n, ?outcome, "an automation rule ran");
-    app.inner
-        .write()
-        .await
-        .with_triggers("a rule ran", |s, _| s.note(rule.id, n, outcome, now_ms()));
+    tracing::info!(rule = %rule.name, about = ?key, ?outcome, "an automation rule ran");
+    app.inner.write().await.with_triggers("a rule ran", |s, _| {
+        if let Some(waited) = fire.waited {
+            s.drop_run(rule.id, waited);
+        }
+        s.note(rule.id, n, fire.tracked, outcome, now_ms());
+    });
     app.notify().await;
+    true
 }
 
-/// Start `rule` because somebody pressed Run now, for `number` unless it is on the
-/// clock: no conditions and no limit, and a session you have open on the branch is
-/// given the line, as every press does.
-pub async fn run_now(app: &Arc<AppState>, rule: &Rule, number: Option<u64>) -> Result<SessionId> {
-    let number = number.filter(|_| !rule.on_clock());
-    let subject = match number {
-        None if rule.on_clock() => None,
-        None => bail!("choose a pull request to run it for"),
-        Some(n) => Some(in_last_poll(app, n).await?),
+/// What a press on Run now is for. Nothing, for a rule on the clock or on an epic.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct Pick {
+    /// A PR or a review.
+    #[serde(default)]
+    pub number: Option<u64>,
+    /// A story, by its key.
+    #[serde(default)]
+    pub story: Option<String>,
+    /// A run that did not start: the press is for what that one was about.
+    #[serde(default)]
+    pub run: Option<uuid::Uuid>,
+}
+
+/// Start `rule` because somebody pressed Run now: no conditions and no limit, and a
+/// session you have open on the branch is given the line, as every press does.
+pub async fn run_now(app: &Arc<AppState>, rule: &Rule, pick: Pick) -> Result<SessionId> {
+    let old = {
+        let inner = app.inner.read().await;
+        let runs = inner.triggers.runs.get(&rule.id).into_iter().flatten();
+        runs.clone().find(|r| Some(r.id) == pick.run).cloned()
+    };
+    if pick.run.is_some() && old.is_none() {
+        bail!("that run is no longer in the list");
+    }
+    let (number, tracked) = old.map_or((pick.number, None), |r| (r.number, r.tracked));
+    let (mut subject, mut about) = (None, None);
+    match rule.source() {
+        Source::Clock => {}
+        Source::Prs => {
+            let n = number.context("choose a pull request to run it for")?;
+            subject = Some(in_last_poll(app, n).await?);
+        }
+        Source::Stories => {
+            about = match (tracked, pick.story) {
+                (Some(Tracked::Story(s)), _) => Some(Tracked::Story(s)),
+                (_, Some(key)) => {
+                    let all = crate::trigger_look::stories_of(app, rule).await?;
+                    let found = all.into_iter().find(|s| s.key == key);
+                    Some(Tracked::Story(found.with_context(|| {
+                        format!("{key} is not in what this rule watches")
+                    })?))
+                }
+                _ => bail!("choose a story to run it for"),
+            };
+        }
+        // As it is now, also for a run from last week.
+        Source::Epic => about = Some(crate::trigger_look::epic_of(app, rule).await?),
+    }
+    let on = rule.when.first().context("the rule has no trigger")?.kind;
+    let fire = Fire {
+        rule: rule.id,
+        on,
+        subject,
+        tracked: about,
+        waited: None,
     };
     let _turn = app.rule_turn.lock().await;
-    let session = start(app, rule, subject.as_ref(), true).await?;
+    let session = start(app, rule, &fire, true).await?;
     let outcome = Outcome::Started {
         session,
         attempt: 0,
         red: false,
         green: false,
     };
-    app.inner
-        .write()
-        .await
-        .with_triggers("run now", |s, _| s.note(rule.id, number, outcome, now_ms()));
+    let number = fire.subject.as_ref().map(|s| s.number);
+    app.inner.write().await.with_triggers("run now", |s, _| {
+        if let Some(run) = pick.run {
+            s.drop_run(rule.id, run);
+        }
+        s.note(rule.id, number, fire.tracked, outcome, now_ms());
+    });
     app.notify().await;
     Ok(session)
 }
@@ -133,18 +218,46 @@ fn about(s: &Session, subject: &Subject) -> bool {
         || s.workspace == crate::triage::review_tree(n)
 }
 
+/// Whether `s` is about this story: in the worktree of its name, or on a branch that
+/// names it.
+fn about_story(s: &Session, story: &Story) -> bool {
+    s.workspace == story.key || s.branch.as_deref().is_some_and(|b| names(b, &story.key))
+}
+
+/// Whether `text` has `key` as a word, so `sc-43` is not in `fix/sc-431`.
+fn names(text: &str, key: &str) -> bool {
+    let (text, key) = (text.to_ascii_lowercase(), key.to_ascii_lowercase());
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    text.match_indices(&key).any(|(at, _)| {
+        let before = text.get(..at).and_then(|t| t.chars().next_back());
+        let after = text.get(at + key.len()..).and_then(|t| t.chars().next());
+        !word(before) && !word(after)
+    })
+}
+
 fn open(s: &Session) -> bool {
     s.state.is_live() || s.asleep
 }
 
-/// The sessions `rule` started for this PR that are still its own, the newest first.
-fn its_own(inner: &Inner, rule: &Rule, number: Option<u64>) -> Vec<SessionId> {
-    let mut ids = inner.triggers.sessions_of(rule.id, number);
+/// The sessions `rule` started for the PR or story of `fire` that are still its own, the
+/// newest first. All of them without a `fire`.
+fn its_own(inner: &Inner, rule: &Rule, fire: Option<&Fire>) -> Vec<SessionId> {
+    let mut ids = inner.triggers.sessions_of(rule.id, fire);
     ids.retain(|id| !inner.triggers.taken.contains(id));
     ids
 }
 
-async fn facts(app: &Arc<AppState>, rule: &Rule, subject: Option<&Subject>) -> Facts {
+/// Whether the last session of `rule` works or waits on you. One you typed into is yours
+/// and holds nothing up.
+fn busy(inner: &Inner, rule: &Rule) -> bool {
+    its_own(inner, rule, None)
+        .iter()
+        .filter_map(|id| inner.sessions.get(id))
+        .find(|s| open(s))
+        .is_some_and(|s| matches!(now_of(s), Some(Now::Working | Now::Waking | Now::Waiting)))
+}
+
+async fn facts(app: &Arc<AppState>, rule: &Rule, fire: &Fire) -> Facts {
     let asks = |f: fn(&Test) -> bool| rule.conditions.iter().any(|c| !c.off && f(&c.test));
     let now = now_ms() / 1000;
     let codex = if asks(|t| matches!(t, Test::UsageCodex { .. })) {
@@ -157,16 +270,24 @@ async fn facts(app: &Arc<AppState>, rule: &Rule, subject: Option<&Subject>) -> F
     };
     let main = app.occupancy(MAIN).await;
     let inner = app.inner.read().await;
-    let own = its_own(&inner, rule, subject.map(|s| s.number));
+    let own = its_own(&inner, rule, Some(fire));
+    let story = match &fire.tracked {
+        Some(Tracked::Story(story)) => Some(story.clone()),
+        _ => None,
+    };
+    let about = |s: &Session| match (&fire.subject, &story) {
+        (Some(subject), _) => about(s, subject),
+        (_, Some(story)) => about_story(s, story),
+        _ => false,
+    };
     Facts {
         claude: inner.triggers.claude.map(|r| r.at(now)),
         codex: codex.map(|r| r.at(now)),
-        open: subject.is_some_and(|subject| {
-            inner
-                .sessions
-                .values()
-                .any(|s| open(s) && about(s, subject) && !own.contains(&s.id))
-        }),
+        open: inner
+            .sessions
+            .values()
+            .any(|s| open(s) && about(s) && !own.contains(&s.id)),
+        story,
         working: inner
             .sessions
             .values()
@@ -191,15 +312,16 @@ impl std::fmt::Display for InUse {
 
 impl std::error::Error for InUse {}
 
-async fn start(
-    app: &Arc<AppState>,
-    rule: &Rule,
-    subject: Option<&Subject>,
-    pressed: bool,
-) -> Result<SessionId> {
+async fn start(app: &Arc<AppState>, rule: &Rule, fire: &Fire, pressed: bool) -> Result<SessionId> {
     let act = &rule.action;
-    let Some(subject) = subject else {
-        return on_the_clock(app, rule, pressed).await;
+    let Some(subject) = &fire.subject else {
+        return match &fire.tracked {
+            Some(Tracked::Story(story)) if act.place == Place::OwnWorktree => {
+                for_a_story(app, rule, story, fire, pressed).await
+            }
+            Some(_) => apart(app, rule, fire).await,
+            None => on_the_clock(app, rule, fire, pressed).await,
+        };
     };
     let n = subject.number;
     // It amends and force-pushes, so this is asked before a session is.
@@ -207,7 +329,7 @@ async fn start(
         crate::triage::may_push(app, n).await?;
     }
     if act.place != Place::OwnWorktree {
-        return apart(app, rule, Some(n)).await;
+        return apart(app, rule, fire).await;
     }
 
     let reviews = subject.is_review() || act.built_in() == Some(Pass::REVIEW);
@@ -225,7 +347,7 @@ async fn start(
         };
         (tree, Some(located))
     };
-    if let Some(id) = hand_over(app, rule, &tree, n, pressed).await? {
+    if let Some(id) = hand_over(app, rule, &tree, fire, pressed).await? {
         return Ok(id);
     }
 
@@ -252,13 +374,13 @@ async fn start(
                 .await
                 .context("the worktree is gone")?;
             skill_is_in(act, &path)?;
-            fresh(app, rule, Some(&name), Some(n)).await
+            fresh(app, rule, Some(&name), None, fire).await
         }
     }
 }
 
 /// A session in main, or in a worktree cut for it.
-async fn apart(app: &Arc<AppState>, rule: &Rule, n: Option<u64>) -> Result<SessionId> {
+async fn apart(app: &Arc<AppState>, rule: &Rule, fire: &Fire) -> Result<SessionId> {
     let at = (rule.action.place == Place::Main).then_some(MAIN);
     if at.is_some() {
         crate::lifecycle::refuse_if_occupied(app, MAIN, None)
@@ -266,27 +388,48 @@ async fn apart(app: &Arc<AppState>, rule: &Rule, n: Option<u64>) -> Result<Sessi
             .map_err(|_| InUse("main is in use"))?;
     }
     skill_is_in(&rule.action, &app.cfg.main_checkout)?;
-    fresh(app, rule, at, n).await
+    fresh(app, rule, at, None, fire).await
 }
 
-/// Start a rule that has no PR.
+/// A session in the worktree with the story's name, cut when it is not there. **The name
+/// is what links the work**: the branch gets it, and a tracker looks for it there.
+async fn for_a_story(
+    app: &Arc<AppState>,
+    rule: &Rule,
+    story: &Story,
+    fire: &Fire,
+    pressed: bool,
+) -> Result<SessionId> {
+    let tree = story.key.as_str();
+    if let Some(id) = hand_over(app, rule, tree, fire, pressed).await? {
+        return Ok(id);
+    }
+    let path = app.workspace_path(tree).await;
+    skill_is_in(
+        &rule.action,
+        path.as_deref().unwrap_or(&app.cfg.main_checkout),
+    )?;
+    let (at, name) = match path {
+        Some(_) => (Some(tree), None),
+        None => (None, Some(tree)),
+    };
+    fresh(app, rule, at, name, fire).await
+}
+
+/// Start a rule at its time.
 ///
 /// **Not while its last session works or waits on you**, or a rule every two hours
-/// piles up agents behind one question. One you typed into is yours and holds nothing
-/// up.
-async fn on_the_clock(app: &Arc<AppState>, rule: &Rule, pressed: bool) -> Result<SessionId> {
-    let busy = {
-        let inner = app.inner.read().await;
-        its_own(&inner, rule, None)
-            .iter()
-            .filter_map(|id| inner.sessions.get(id))
-            .find(|s| open(s))
-            .is_some_and(|s| matches!(now_of(s), Some(Now::Working | Now::Waking | Now::Waiting)))
-    };
-    if busy && !pressed {
+/// piles up agents behind one question.
+async fn on_the_clock(
+    app: &Arc<AppState>,
+    rule: &Rule,
+    fire: &Fire,
+    pressed: bool,
+) -> Result<SessionId> {
+    if !pressed && busy(&*app.inner.read().await, rule) {
         bail!(InUse("its last session is not done"));
     }
-    apart(app, rule, None).await
+    apart(app, rule, fire).await
 }
 
 /// Give the line to the session in `tree`, when there is one that may have it.
@@ -295,12 +438,12 @@ async fn hand_over(
     app: &Arc<AppState>,
     rule: &Rule,
     tree: &str,
-    n: u64,
+    fire: &Fire,
     pressed: bool,
 ) -> Result<Option<SessionId>> {
     let found = {
         let inner = app.inner.read().await;
-        let own = its_own(&inner, rule, Some(n));
+        let own = its_own(&inner, rule, Some(fire));
         inner
             .sessions
             .values()
@@ -320,7 +463,7 @@ async fn hand_over(
     if awake && !pressed && !at_prompt(&state) {
         bail!(InUse("its last session is not done"));
     }
-    let line = line_for(act, agent, n)?;
+    let line = line_for(act, agent, fire)?;
     if awake {
         app.type_user_turn(id, &line).await?;
         // Working from the moment it is typed, as `triage::hand_to_live_session` does.
@@ -339,14 +482,15 @@ fn at_prompt(state: &State) -> bool {
         && *reason != TurnReason::Ready)
 }
 
-fn line_for(act: &Action, agent: Agent, n: u64) -> Result<String> {
+fn line_for(act: &Action, agent: Agent, fire: &Fire) -> Result<String> {
     if !act.runs_on(agent) {
         bail!(
             "the session on the branch is {agent}, which cannot run {}",
             act.skill.as_deref().unwrap_or_default()
         );
     }
-    Ok(act.line(agent, Some(n)))
+    let n = fire.subject.as_ref().map(|s| s.number);
+    Ok(act.line(agent, n, fire.tracked.as_ref()))
 }
 
 /// A skill can be missing on the branch of a PR, and Claude Code would answer the
@@ -362,25 +506,31 @@ fn skill_is_in(act: &Action, tree: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// A session of its own for the line, named after the rule.
+/// A session of its own for the line, named after the rule: in `workspace`, or in a new
+/// worktree that gets `tree` as its name when it has to have one.
 async fn fresh(
     app: &Arc<AppState>,
     rule: &Rule,
     workspace: Option<&str>,
-    n: Option<u64>,
+    tree: Option<&str>,
+    fire: &Fire,
 ) -> Result<SessionId> {
     let agent = crate::spawn::run_agent(app, Some(&rule.action)).await?;
     let (id, _, _) = crate::api::spawn_here(
         app,
         agent,
         workspace,
-        None,
-        Some(rule.action.line(agent, n)),
+        tree,
+        Some(line_for(&rule.action, agent, fire)?),
         crate::agent::Launch::default(),
     )
     .await
     .map_err(|e| e.0)?;
-    let of = n.map(|n| format!(" #{n}")).unwrap_or_default();
+    let of = match (&fire.subject, &fire.tracked) {
+        (Some(s), _) => format!(" #{}", s.number),
+        (_, Some(Tracked::Story(story))) => format!(" {}", story.key),
+        _ => String::new(),
+    };
     let name: String = format!("{}{of}", rule.name.trim())
         .chars()
         .take(80)
@@ -399,5 +549,18 @@ pub async fn typed_into(app: &Arc<AppState>, id: SessionId) {
     let mut inner = app.inner.write().await;
     if inner.triggers.started(id) && !inner.triggers.taken.contains(&id) {
         inner.with_triggers("typed into", |s, _| s.taken.insert(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_branch_names_a_story_only_as_a_whole_word() {
+        assert!(names("fix/SC-43-total", "sc-43"));
+        assert!(names("worktree-sc-43", "sc-43"));
+        assert!(!names("fix/sc-431", "sc-43"));
+        assert!(!names("disc-43", "sc-43"));
     }
 }

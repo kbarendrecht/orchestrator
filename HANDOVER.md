@@ -7,11 +7,12 @@ when the list under *Open* is empty.
 
 A page beside the gear with rules. A rule has triggers ("When", one is enough),
 conditions ("And if", all must be true) and exactly one action ("Then do", a skill or
-a prompt). Built: pull requests, reviews and the clock.
+a prompt). Built: pull requests, reviews, the clock and stories.
 
 - Approved proposal: https://claude.ai/artifact/MUTk2rARaZ3wNCnksPLUin
 - Clickable mock-up: https://claude.ai/artifact/7fHbX6ec7YytEFsp9dPRZm
 - Approved proposal for the clock: https://claude.ai/artifact/4UNeVXKKe6a5NeWQYF3Mg6
+- Approved proposal for stories: https://claude.ai/artifact/Wmy4uM3ER6TiXkdvTGNByD
 
 The links are private to the owner of the account.
 
@@ -21,12 +22,14 @@ The links are private to the owner of the account.
 | --- | --- |
 | Rules, changes between polls, conditions, runs | `crates/orchd/src/trigger.rs` |
 | The minute ticker | `start_clock` in `crates/orchd-serve/src/lib.rs` |
-| Facts for the conditions, and the start | `crates/orchd/src/trigger_run.rs` |
+| The look at the tracker each minute | `start_tracker_poller` there, and `crates/orchd/src/trigger_look.rs` |
+| The tracker seam, and Shortcut behind it | `crates/orchd-repo/src/tracker/` |
+| Facts for the conditions, the start, and the turns of what waits | `crates/orchd/src/trigger_run.rs` |
 | Routes | `crates/orchd/src/trigger_api.rs` |
 | Claude and Codex usage | `crates/orchd-repo/src/usage.rs` |
 | The status line that delivers the Claude usage | `orch status-line`, in `crates/orchd-serve/src/bin/orch.rs` |
 | The page | `web/js/automations.js`, `#autopage` in `web/index.html`, "automations" in `web/app.css` |
-| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, and a section in `tools/e2e/page.mjs` |
+| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, and a section in `tools/e2e/page.mjs` |
 
 ## Decided by the user
 
@@ -62,6 +65,22 @@ The links are private to the owner of the account.
 - It does not start while its last session works or waits on you. The run is "skipped".
 - "Run at most" does not count here. A new or changed rule starts from now.
 
+## Stories, approved by the user on 2026-12-26
+
+- Four triggers: a story is added to an epic, is assigned to you, moves to a state, or an
+  epic holds more than a number of open stories.
+- The first three start one run for each story. A rule works on one at a time and the
+  others wait for their turn, also through a restart.
+- The epic trigger is the batch: one run, with `{epic}` and `{stories}`. It starts again
+  only after the epic was at or under the number.
+- What came while the app was closed does not start later. The run is "skipped" and has a
+  "Run now". An added story is not reported: who wants that uses the epic trigger.
+- A story gets a worktree with its own name, `sc-4312`, so the branch names it.
+- The app knows only "a tracker". Shortcut is the one it can read now.
+- It looks once a minute, asks each epic or state once for all rules together, and asks
+  nothing without such a rule. It never writes to the tracker, and the title of a story
+  never goes into a prompt.
+
 ## Running the gates on the development machine
 
 - `app-check` starts the real `claude` when mise provides one, and then times out on
@@ -81,4 +100,6 @@ The links are private to the owner of the account.
 3. The clock was proven with a real Claude session (2.1.355) on 2026-12-26: the start at
    the minute, a new session the next time, the skip while the last one works, and a
    missed time. The same with a real Codex (0.166.0).
-4. Step 3, stories. See `TODO.md`.
+4. Stories were proven against a stand-in only. Not yet with a real Shortcut: whether
+   `stories/search` gives every story of a large workspace, and what a token without
+   rights answers.

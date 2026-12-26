@@ -263,12 +263,11 @@ this file, which churned it from every build; that feature is gone.
   picture on a card, since a sandboxed frame is where WebKitGTK may differ, a real
   session from a phone, and `mise run paint-check` with the tab up.
 
-- **Automations: rules that act on a change.** Built: pull request, review and clock
-  triggers, conditions, one action, and the runs of each rule, on a page beside
+- **Automations: rules that act on a change.** Built: pull request, review, clock
+  and story triggers, conditions, one action, and the runs of each rule, on a page beside
   the gear (`crates/orchd/src/trigger.rs`). [HANDOVER.md](HANDOVER.md) has what is
-  decided and what is not proven yet. Not built:
-  - **Stories.** The daemon would have to read the tracker, which today only the agent
-    does, over MCP. `story.rs` has one Shortcut call to copy the shape of.
+  decided and what is not proven yet. Stories are read from Shortcut only; another
+  tracker is a second `Reader` in `crates/orchd-repo/src/tracker/`.
   A merge fires only for a PR with a worktree or a session here, because those are the
   ones the poller asks the forge about.
 

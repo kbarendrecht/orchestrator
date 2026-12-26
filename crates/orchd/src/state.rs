@@ -117,7 +117,7 @@ pub struct AppState {
     pub here_ms: std::sync::atomic::AtomicU64,
     pub repos: Repos,
     /// The story link the tracker implies, set once at boot when it can be
-    /// found ([`crate::story`]). [`AppState::story_link`] reads it after Settings.
+    /// found ([`crate::tracker`]). [`AppState::story_link`] reads it after Settings.
     pub story_default: std::sync::OnceLock<crate::config::StoryLink>,
     /// Random per-start token embedded in the served SPA and required on the
     /// WebSocket and every mutating endpoint (§12).
@@ -310,6 +310,8 @@ pub struct AppState {
     pub review_refresh: Arc<Notify>,
     /// The same, for the PR poller.
     pub pr_refresh: Arc<Notify>,
+    /// The same, for the look at the tracker.
+    pub tracker_look: Arc<Notify>,
 }
 
 /// One poller's progress, as the page's refresh button and "as of" age read it.
@@ -522,6 +524,8 @@ pub struct Inner {
     pub trigger_rules: Durable<crate::trigger::Rules>,
     /// What those rules last saw, how often each ran and what became of it.
     pub triggers: Durable<crate::trigger::Store>,
+    /// Why the rules cannot read the tracker, from the last look.
+    pub tracker_trouble: Option<String>,
     /// What each session has staged and sent ([`crate::queue`]), keyed by session id.
     ///
     /// **Here rather than on the session**, because a resume rebuilds the session
@@ -1163,6 +1167,7 @@ impl AppState {
                 spare: Default::default(),
                 trigger_rules: Durable::default(),
                 triggers: Durable::default(),
+                tracker_trouble: None,
                 queues: Default::default(),
                 refinements: Default::default(),
                 refine_starts: HashMap::new(),
@@ -1207,6 +1212,7 @@ impl AppState {
             queue_told: std::sync::Mutex::new(HashMap::new()),
             review_refresh: Arc::new(Notify::new()),
             pr_refresh: Arc::new(Notify::new()),
+            tracker_look: Arc::new(Notify::new()),
         })
     }
 

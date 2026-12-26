@@ -671,6 +671,13 @@ try {
     await page.click('#autosave')
     await page.waitForFunction(() => document.getElementById('autosave')?.hidden)
     await page.click('#autoback')
+    // No tracker here, so no story to listen to, and the page says what is missing.
+    await page.click('#autoacts .autob')
+    check(await page.$('.autooffer[data-key="story.added"]') === null
+      && (await page.textContent('#autofound'))?.includes('tracker') === true,
+    'without a tracker a rule is not offered stories, and is told why')
+    await page.keyboard.press('Escape')
+    await page.click('#autoback')
     check((await page.textContent('#autolist'))?.includes('Next: ') === true, 'a clock rule that did not run says when it will')
     await page.keyboard.press('Escape')
     check(await hidden('#autopage'), 'Esc in the table closes the page')

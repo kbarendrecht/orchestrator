@@ -3,16 +3,19 @@
 //! All of them take the app token, which agents do not hold, so no session can write
 //! itself a rule. None belongs in `ASK_ROUTES`.
 
+use anyhow::Context;
 use axum::extract::{Path, State};
 use axum::Json;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::api::{refuse, ApiError, ApiResult};
 use crate::state::AppState;
-use crate::trigger::Rules;
+use crate::tracker::{self, Board, Named, Story};
+use crate::trigger::{Rule, Rules};
+use crate::trigger_run::Pick;
 use crate::usage::Reading;
 
 /// Save the rules. `revision` is the one the page edited, and an older one is
@@ -34,35 +37,49 @@ pub async fn save(
         inner.set_trigger_rules(next)?;
         revision
     };
+    // A rule about stories counts from now, and the first look is what now is.
+    app.tracker_look.notify_one();
     app.notify().await;
     Ok(Json(json!({ "revision": revision })))
 }
 
-#[derive(Deserialize)]
-pub struct RunBody {
-    /// The PR; a rule on the clock takes none.
-    #[serde(default)]
-    pub number: Option<u64>,
+async fn rule_of(app: &AppState, id: Uuid) -> Result<Rule, ApiError> {
+    let inner = app.inner.read().await;
+    let rule = inner.trigger_rules.get(id).cloned();
+    Ok(rule.context("that rule is gone")?)
 }
 
-/// Start a rule, for one PR or for none, without its conditions.
+/// The epics and the states a rule can watch.
+pub async fn board(State(app): State<Arc<AppState>>) -> ApiResult<Board> {
+    Ok(Json(crate::trigger_look::board(&app).await?))
+}
+
+/// The stories Run now can be pressed for, by key and name.
+pub async fn stories(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Vec<Named>> {
+    let rule = rule_of(&app, id).await?;
+    let all = crate::trigger_look::stories_of(&app, &rule).await?;
+    let named = |s: Story| Named {
+        id: s.key,
+        name: s.name,
+    };
+    Ok(Json(all.into_iter().map(named).collect()))
+}
+
+/// Start a rule without its conditions, for what [`Pick`] says.
 pub async fn run(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
-    Json(body): Json<RunBody>,
+    Json(pick): Json<Pick>,
 ) -> ApiResult<serde_json::Value> {
-    let rule = {
-        let inner = app.inner.read().await;
-        inner.trigger_rules.get(id).cloned()
-    };
-    let Some(rule) = rule else {
-        refuse!("that rule is gone");
-    };
+    let rule = rule_of(&app, id).await?;
     // Two presses would cut two worktrees.
-    let Some(_claim) = app.try_claim(format!("rule:{id}:{}", body.number.unwrap_or(0))) else {
+    let Some(_claim) = app.try_claim(format!("rule:{id}:{pick:?}")) else {
         refuse!("that rule is already starting");
     };
-    let session = crate::trigger_run::run_now(&app, &rule, body.number).await?;
+    let session = crate::trigger_run::run_now(&app, &rule, pick).await?;
     Ok(Json(json!({ "session": session })))
 }
 
@@ -80,6 +97,8 @@ pub struct Choices {
     pub codex: Option<Reading>,
     /// The base branches of the PRs and reviews in the last poll, and the checkout's.
     pub bases: Vec<String>,
+    /// Whether the app can read this project's tracker, so a rule can listen to stories.
+    pub stories: bool,
 }
 
 pub async fn choices(State(app): State<Arc<AppState>>) -> ApiResult<Choices> {
@@ -109,6 +128,7 @@ pub async fn choices(State(app): State<Arc<AppState>>) -> ApiResult<Choices> {
         claude: inner.triggers.claude,
         codex,
         bases,
+        stories: app.cfg.tracker.as_ref().is_some_and(tracker::readable),
     }))
 }
 

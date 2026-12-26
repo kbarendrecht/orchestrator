@@ -1,5 +1,5 @@
 // The automations page: rules that start an agent when a pull request or a review
-// changes, or at a time. A table of the rules, an editor for one, and that rule's last runs.
+// changes, a story arrives, or at a time. A table of the rules, an editor for one, and that rule's last runs.
 //
 // **A page beside the rail, not a tab in Settings.** The rail stays up because the
 // sessions the rules start are in it. The rules are the active checkout's.
@@ -17,9 +17,13 @@ import { $, activeCheckout, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLege
 /** @typedef {import('../snapshot').RuleSchedule} Schedule */
 /** @typedef {import('../snapshot').RuleChoices} Choices */
 /** @typedef {import('../snapshot').TriggerKind} Kind */
+/** @typedef {import('../snapshot').RuleWatch} Watch */
+/** @typedef {import('../repo').TrackerBoard} Board */
+/** @typedef {'pr' | 'clock' | 'story' | 'epic'} Source */
 /** @typedef {'when' | 'if' | 'do'} Part */
-/** @typedef {{ label: string, key: string, options?: [any, string][], number?: [number, number], long?: boolean }} Field
- *    One control of a card's settings. `options` is a select of value and word. */
+/** @typedef {{ label: string, key: string, options?: [any, string][], number?: [number, number], long?: boolean, pick?: keyof Board }} Field
+ *    One control of a card's settings. `options` is a select of value and word, and `pick`
+ *    one of what the tracker has. */
 /** @typedef {{ group: string, glyph: string, name: string, about: string, say: (c: any) => string, fields: Field[], make: () => any }} Def */
 
 /** 16px line icons, one path each. @type {Record<string, string>} */
@@ -36,6 +40,8 @@ const GLYPH = {
   branch: 'M2.5 4h11M4.5 8h7M6.5 12h3',
   tag: 'M2.5 2.5H8l5.5 5.5L8 13.5 2.5 8zM5.4 5.4v.1',
   user: 'M8 7.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2ZM3 13.7c.4-2.6 2.3-4 5-4s4.6 1.4 5 4',
+  story: 'M4 2.5h8v11L8 10.6 4 13.5z',
+  stack: 'M8 2.2 14 5.4 8 8.6 2 5.4zM2.6 8.4 8 11.2l5.4-2.8M2.6 11 8 13.8 13.4 11',
   run: 'M2.5 3h11v10h-11zM5 6.2 7 8l-2 1.8M8.5 10h2.5',
   pen: 'M3 13l.6-2.8L10.8 3 13 5.2 5.8 12.4z',
   ok: 'M3.5 8.5 6.5 11.5 12.5 4.8',
@@ -56,7 +62,7 @@ const trigger = (kind, glyph, name, about) => ({
   glyph, name, about,
   say: (t) => name + into(t),
   fields: [BASE],
-  make: () => ({ type: kind, base: null, clock: null, off: false }),
+  make: () => ({ type: kind, base: null, clock: null, watch: null, off: false }),
 });
 
 const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -75,10 +81,21 @@ const clock = (kind, name, about, start, fields, say) => ({
   group: 'Clock', glyph: 'clock', name, about, fields,
   say: (t) => `${say(t.clock)} ${daysSay(t.clock.days)}`,
   make: () => ({
-    type: kind, base: null, off: false,
+    type: kind, base: null, watch: null, off: false,
     clock: { days: WEEK.map((_, i) => i < 5), from: '08:00', to: '', hours: 0, ...start },
   }),
 });
+
+const watched = (/** @type {{ watch?: Watch | null }} */ c) => c.watch?.name || '…';
+
+/** @type {(kind: Kind, glyph: string, name: string, about: string, fields: Field[], say: (t: Trigger) => string) => Def} */
+const story = (kind, glyph, name, about, fields, say) => ({
+  group: 'Stories', glyph, name, about, fields, say,
+  make: () => ({ type: kind, base: null, clock: null, watch: fields.length ? { id: '', name: '', over: 10 } : null, off: false }),
+});
+
+/** @type {Field} */
+const EPIC = { label: 'Epic', key: 'watch', pick: 'epics' };
 
 /** @type {Record<Kind, Def>} */
 const TRIGGERS = {
@@ -94,7 +111,19 @@ const TRIGGERS = {
     { from: '09:00', to: '17:00', hours: 2 },
     [{ label: 'Hours between', key: 'hours', number: [1, 12] }, { label: 'From', key: 'from' }, { label: 'Until', key: 'to' }],
     (c) => `Every ${c.hours === 1 ? 'hour' : `${c.hours} hours`} from ${c.from} to ${c.to}`),
+  'story.added': story('story.added', 'story', 'A story is added to an epic', 'Starts for each story, one at a time', [EPIC],
+    (t) => `A story is added to ${watched(t)}`),
+  'story.assigned': story('story.assigned', 'user', 'A story is assigned to me', 'Starts for each story, one at a time', [],
+    () => 'A story is assigned to me'),
+  'story.state': story('story.state', 'story', 'A story moves to a state', 'Starts for each story, one at a time',
+    [{ label: 'State', key: 'watch', pick: 'states' }], (t) => `A story moves to ${watched(t)}`),
+  'epic.over': story('epic.over', 'stack', 'An epic holds more than some stories', 'Starts once, for all its open stories together',
+    [EPIC, { label: 'More open stories than', key: 'over', number: [0, 9999] }],
+    (t) => `${watched(t)} holds more than ${t.watch?.over} open stories`),
 };
+
+/** What a trigger is about. A rule listens to one of these. @type {(kind: Kind) => Source} */
+const sourceOf = (kind) => (kind.startsWith('clock.') ? 'clock' : kind.startsWith('story.') ? 'story' : kind.startsWith('epic.') ? 'epic' : 'pr');
 
 const LESS_MORE = /** @type {[any, string][]} */ ([['less', 'less than'], ['more', 'more than']]);
 const FEWER_MORE = /** @type {[any, string][]} */ ([['less', 'fewer than'], ['more', 'more than']]);
@@ -117,6 +146,8 @@ const CHANGES = /** @type {[any, string][]} */ ([[false, 'No reviewer asks'], [t
 const PREFIX = /** @type {[any, string][]} */ ([[true, 'starts with'], [false, 'does not start with']]);
 const AGAIN = /** @type {[any, string][]} */ ([[false, 'did not review'], [true, 'reviewed']]);
 const AUTHOR = /** @type {[any, string][]} */ ([[true, 'is'], [false, 'is not']]);
+const HAS = /** @type {[any, string][]} */ ([[true, 'has'], [false, 'does not have']]);
+const OWNER = /** @type {[any, string][]} */ ([['nobody', 'nobody'], ['me', 'me'], ['other', 'somebody else']]);
 
 /** @type {Record<string, Def>} */
 const TESTS = Object.fromEntries([
@@ -154,6 +185,15 @@ const TESTS = Object.fromEntries([
     [{ label: 'Hours', key: 'hours', number: [1, 9999] }], (c) => `It is open for more than ${c.hours} hours`),
   test('review.again', 'Reviews', 'eye', 'Second look', 'I reviewed it before', { is: false },
     [{ label: 'I', key: 'is', options: AGAIN }], (c) => `I ${word(AGAIN, c.is)} it before`),
+  test('story.type', 'Stories', 'tag', 'Story type', 'Bug, feature or chore', { is: true, kind: 'bug' },
+    [{ label: 'The story', key: 'is', options: AUTHOR }, { label: 'Type', key: 'kind', options: [['bug', 'a bug'], ['feature', 'a feature'], ['chore', 'a chore']] }],
+    (c) => `The story ${word(AUTHOR, c.is)} a ${c.kind}`),
+  test('story.label', 'Stories', 'tag', 'Label', 'Whether the story has one', { is: true, label: '' },
+    [{ label: 'The story', key: 'is', options: HAS }, { label: 'Label', key: 'label' }], (c) => `The story ${word(HAS, c.is)} the label ${c.label || '…'}`),
+  test('story.owner', 'Stories', 'user', 'Owner', 'Me, nobody or somebody else', { is: 'nobody' },
+    [{ label: 'The owner is', key: 'is', options: OWNER }], (c) => `The owner is ${word(OWNER, c.is)}`),
+  test('story.epic', 'Stories', 'stack', 'Epic', 'Which epic the story is in', { is: true, watch: { id: '', name: '', over: 0 } },
+    [{ label: 'The story', key: 'is', options: AUTHOR }, EPIC], (c) => `The story ${word(AUTHOR, c.is)} in ${watched(c)}`),
 ]);
 
 /** The daemon's own skills, and whether each needs an open pull request of yours. */
@@ -180,6 +220,9 @@ const state = {
   adding: null,
   /** @type {Choices | null} */
   choices: null,
+  /** The epics and states of the tracker, asked for when a card needs them, or why they
+   *  could not be read. @type {Board | string | null} */
+  board: null,
   saving: false,
   /** The session you opened from a rule's run, and the rule, for the way back.
    *  @type {{ session: string, at: string, rule: string } | null} */
@@ -203,9 +246,9 @@ const dirty = () => !!state.draft && same(state.draft) !== state.was;
 /** What a rule listens to, by its first trigger that is on. */
 const kindOf = (/** @type {Rule} */ r) => (r.when.find((t) => !t.off) ?? r.when[0])?.type;
 
-const isClock = (/** @type {Trigger} */ t) => TRIGGERS[t.type].group === 'Clock';
-/** Whether a rule listens to the clock, and so has no pull request. */
-const onClock = (/** @type {Rule} */ r) => r.when.some(isClock);
+/** What a rule listens to. All its triggers share one. @returns {Source} */
+const source = (/** @type {Rule} */ r) => (r.when[0] ? sourceOf(r.when[0].type) : 'pr');
+const onClock = (/** @type {Rule} */ r) => source(r) === 'clock';
 
 const minuteOf = (/** @type {string} */ hhmm) => {
   const [, h, m] = /^(\d{1,2}):(\d{1,2})$/.exec(hhmm) ?? [];
@@ -247,7 +290,8 @@ function dayOf(/** @type {Date} */ at) {
 /** Whether the condition `key` can be asked of every trigger. */
 function fits(/** @type {Rule} */ r, /** @type {string} */ key) {
   const group = TESTS[key]?.group;
-  if (key === 'session.none') return !onClock(r);
+  if (key === 'session.none') return source(r) === 'pr' || source(r) === 'story';
+  if (group === 'Stories') return source(r) === 'story';
   if (group !== 'Pull requests' && group !== 'Reviews') return true;
   return r.when.every((t) => t.off || TRIGGERS[t.type].group === group);
 }
@@ -336,10 +380,25 @@ async function loadChoices() {
     state.choices = got;
     // The settings on screen show the usage and the branches, unless you are in them.
     if (state.card && !$('autoside').contains(document.activeElement)) drawSide();
-    if (state.adding?.part === 'do') drawFound();
+    if (state.adding) drawFound();
   } catch (e) {
     toast(reason(e), true);
   }
+}
+
+/** Ask the tracker what there is to watch. A failure stays on the card, with a way to
+ *  try again, because without it the rule cannot be finished. */
+async function loadBoard() {
+  const at = activeCheckout();
+  let got;
+  try {
+    got = /** @type {Board} */ (await getOn(at, '/api/automations/board'));
+  } catch (e) {
+    got = reason(e);
+  }
+  if (activeCheckout()?.path !== at.path) return;
+  state.board = got;
+  if (state.card) drawSide();
 }
 
 function toList() {
@@ -414,6 +473,7 @@ export function render() {
     state.card = null;
     state.adding = null;
     state.choices = null;
+    state.board = null;
     drawnList.sig = null;
     $('autoadding').hidden = true;
     void loadChoices();
@@ -455,8 +515,9 @@ const actionLine = (/** @type {Rule} */ r) => (r.do.skill ? `Run ${r.do.skill.re
 function drawList() {
   const now = rulesNow();
   const runs = view()?.runs ?? [];
+  const trouble = view()?.trouble ?? null;
   // The day is in it, because "Yesterday" is in the table.
-  if (unchanged(drawnList, [now, runs, state.at, new Date().toDateString()])) return;
+  if (unchanged(drawnList, [now, runs, trouble, state.at, new Date().toDateString()])) return;
   $('autolist').hidden = false;
   $('autoedit').hidden = true;
   drawTop([el('span', 'autohere', 'Automations')], now.rules.length ? [button('New rule', newRule)] : []);
@@ -464,19 +525,22 @@ function drawList() {
     $('autolist').replaceChildren(emptyState({
       glyph: [GLYPH.bolt ?? ''],
       title: 'No rules yet',
-      text: 'A rule starts an agent when a pull request or a review changes, or at a time.',
+      text: 'A rule starts an agent when a pull request or a review changes, a story arrives, or at a time.',
       action: { label: 'New rule', run: newRule },
     }));
     return;
   }
-  const groups = new Map(/** @type {[string, Rule[]][]} */ ([['Pull requests', []], ['Reviews', []], ['Clock', []]]));
+  const groups = new Map(/** @type {[string, Rule[]][]} */ ([['Pull requests', []], ['Reviews', []], ['Stories', []], ['Clock', []]]));
   for (const r of now.rules) {
     const kind = kindOf(r);
     groups.get(kind ? TRIGGERS[kind].group : 'Pull requests')?.push(r);
   }
   const out = [];
   for (const [name, rules] of groups) {
-    if (rules.length) out.push(el('h2', 'autogroup', name), ...rules.map(ruleRow));
+    if (!rules.length) continue;
+    out.push(el('h2', 'autogroup', name));
+    if (name === 'Stories' && trouble) out.push(el('p', 'autotrouble', `The stories cannot be read: ${trouble}`));
+    out.push(...rules.map(ruleRow));
   }
   $('autolist').replaceChildren(...out);
 }
@@ -500,6 +564,9 @@ function ruleRow(/** @type {Rule} */ r) {
   return row;
 }
 
+/** What a run is about, or nothing for the clock. */
+const aboutOf = (/** @type {Run} */ run) => run.about ?? (run.number === null ? '' : `#${run.number}`);
+
 function lastRun(/** @type {Rule} */ r) {
   const run = runsOf(r.id)[0];
   if (!run) {
@@ -512,8 +579,9 @@ function lastRun(/** @type {Rule} */ r) {
     b.onclick = (e) => { e.stopPropagation(); openSession(run); };
   }
   const text = el('span', 'autoran');
-  if (run.number === null) text.append(run.text);
-  else text.append(el('span', 'autonum', `#${run.number}`), ` ${run.text}`);
+  const of = aboutOf(run);
+  if (of) text.append(el('span', 'autonum', of), ' ');
+  text.append(run.text);
   text.title = run.text;
   b.append(el('span', `autodot ${run.state}`), text, el('span', 'autoat', when(run.at_ms)));
   return b;
@@ -524,14 +592,34 @@ function ruleMenu(/** @type {MouseEvent} */ e, /** @type {Rule} */ r, /** @type 
   openMenu(e, [
     ...(inEditor ? [] : /** @type {import('./core.js').MenuItem[]} */ ([
       ['Edit', null, () => edit(r)],
-      ['Run now', null, onClock(r) ? () => void runNow(r, null) : targets(r)],
+      runRowOf(e, r),
     ])),
     ['Duplicate', null, () => void leave(() => void duplicate(r))],
     ['Delete', 'danger', () => void remove(r)],
   ]);
 }
 
-/** What a rule can be run for now, as menu rows. A rule that listens to reviews is
+/** The menu row that runs a rule. A rule about stories asks the tracker first, so its
+ *  choice opens after the press. @returns {import('./core.js').MenuItem} */
+function runRowOf(/** @type {MouseEvent} */ e, /** @type {Rule} */ r) {
+  const of = source(r);
+  if (of === 'story') return ['Run now', null, () => void pickStory(e, r)];
+  return ['Run now', null, of === 'pr' ? targets(r) : () => void runNow(r, {}, '')];
+}
+
+async function pickStory(/** @type {MouseEvent} */ e, /** @type {Rule} */ r) {
+  // Read before the wait: the event has no target after it.
+  const at = { clientX: e.clientX, clientY: e.clientY };
+  try {
+    const found = /** @type {import('../repo').Listed[]} */ (await getOn(activeCheckout(), `/api/automations/rule/${r.id}/stories`));
+    if (!found.length) return void toast('there is no story to run it for', true);
+    openMenu(/** @type {MouseEvent} */ (at), found.slice(0, 30).map((s) => [`${s.id}  ${s.name}`, null, () => void runNow(r, { story: s.id }, s.id)]));
+  } catch (err) {
+    toast(reason(err), true);
+  }
+}
+
+/** What a rule about pull requests can be run for now, as menu rows. A rule that listens to reviews is
  *  offered the reviews that ask for you.
  *  @returns {import('./core.js').MenuItem[] | null} */
 function targets(/** @type {Rule} */ r) {
@@ -543,15 +631,15 @@ function targets(/** @type {Rule} */ r) {
     found.push(...[...s.reviews.actionable, ...s.reviews.blocked].filter((x) => x.requested !== false));
   }
   if (!found.length) return null;
-  return found.slice(0, 30).map((p) => [`#${p.number}  ${p.title}`, null, () => void runNow(r, p.number)]);
+  return found.slice(0, 30).map((p) => [`#${p.number}  ${p.title}`, null, () => void runNow(r, { number: p.number }, `#${p.number}`)]);
 }
 
-/** `number` is null for a rule on the clock. */
-async function runNow(/** @type {Rule} */ r, /** @type {number | null} */ number) {
+/** @param {Rule} r @param {{ number?: number, story?: string, run?: string }} pick @param {string} what */
+async function runNow(r, pick, what) {
   const at = activeCheckout();
   try {
-    toast(`${r.name} starts${number === null ? '' : ` for #${number}`}`);
-    await callOn(at, `/api/automations/rule/${r.id}/run`, { number });
+    toast(`${r.name} starts${what ? ` for ${what}` : ''}`);
+    await callOn(at, `/api/automations/rule/${r.id}/run`, pick);
   } catch (e) {
     toast(reason(e), true);
   }
@@ -659,7 +747,8 @@ function drawActs() {
     run.onclick = (e) => {
       if (dirty()) return void toast('save the rule first', true);
       const now = saved(d.id) ?? known;
-      if (onClock(now)) return void runNow(now, null);
+      if (source(now) === 'story') return void pickStory(e, now);
+      if (source(now) !== 'pr') return void runNow(now, {}, '');
       const rows = targets(now);
       if (rows) openMenu(e, rows);
       else toast('there is nothing open to run it for', true);
@@ -726,7 +815,9 @@ function drawCards() {
     add.onclick = () => openAdd(part);
     out.push(add);
   }
-  out.push(onClock(d) ? startsBox(d) : limitBox(d));
+  if (onClock(d)) out.push(startsBox(d));
+  // An epic goes over its number again only after it was under it.
+  else if (source(d) !== 'epic') out.push(limitBox(d));
   $('autocards').replaceChildren(...out);
 }
 
@@ -757,7 +848,7 @@ function limitBox(/** @type {Rule} */ d) {
   most.value = String(d.at_most);
   most.onchange = () => { d.at_most = Number(most.value); moved(); };
   const lim = el('div', 'autolim');
-  lim.append('Run at most', most, 'for each pull request');
+  lim.append('Run at most', most, source(d) === 'story' ? 'for each story' : 'for each pull request');
   return lim;
 }
 
@@ -844,13 +935,22 @@ function drawSide(live = false) {
 }
 
 function runRow(/** @type {Run} */ run) {
+  const of = aboutOf(run);
   const b = el(run.session ? 'button' : 'div', 'autorun');
   if (run.session) b.onclick = () => openSession(run);
   b.append(
-    el('span', `autodot ${run.state}`), el('span', 'autoname', run.number === null ? run.text : `#${run.number}`),
+    el('span', `autodot ${run.state}`), el('span', 'autoname', of || run.text),
     el('span', 'autoat', when(run.at_ms)),
-    el('span', 'autowhy', [run.number === null ? '' : run.text, run.session ? 'Open session' : ''].filter(Boolean).join(' · ')),
+    el('span', 'autowhy', [of ? run.text : '', run.session ? 'Open session' : ''].filter(Boolean).join(' · ')),
   );
+  if (run.again) {
+    const go = button('Run now', () => {
+      const rule = saved(run.rule);
+      if (rule) void runNow(rule, { run: run.id }, of);
+    });
+    go.classList.add('autoagain');
+    b.append(go);
+  }
   return b;
 }
 
@@ -921,17 +1021,53 @@ function drawSettings(d, at, side) {
     const it = /** @type {any} */ (d[at.part][at.i]);
     const def = /** @type {Def} */ (at.part === 'when' ? TRIGGERS[/** @type {Kind} */ (it.type)] : TESTS[it.type]);
     for (const f of def.fields) {
+      if (f.pick) {
+        form.append(...pickField(it, f.pick, f.label, again));
+        continue;
+      }
       const bases = [...new Set([...(state.choices?.bases ?? []), ...(it.base ? [it.base] : [])])];
       const field = f === BASE
         ? { ...f, options: /** @type {[any, string][]} */ ([[null, 'any branch'], ...bases.map((b) => [b, b])]) }
         : f;
-      form.append(...control(`autof-${f.key}`, it.clock ?? it, field, again));
+      form.append(...control(`autof-${f.key}`, it.clock ?? (f.key === 'over' ? it.watch : it), field, again));
     }
     if (it.clock) form.append(...dayFields(it.clock, again));
+    if (at.part === 'when' && def.group === 'Stories') {
+      form.append(el('p', 'autohint', it.type === 'epic.over'
+        ? 'The app looks every minute. It starts when the number goes over this, once for all the open stories.'
+        : 'The app looks every minute. The stories that are there now do not start it.'));
+      if (it.type !== 'story.added') form.append(el('p', 'autohint', 'If the app is closed at that moment, the rule does not start later. You can start it yourself from its runs.'));
+      else form.append(el('p', 'autohint', 'It does nothing for a story that came while the app was closed.'));
+    }
     if (it.type.startsWith('usage.')) form.append(...usageNow(it.type === 'usage.claude' ? 'claude' : 'codex'));
     if (at.part === 'if') form.append(el('p', 'autohint', 'If this is not true, the rule does not start.'));
   }
   side.replaceChildren(head, form);
+}
+
+/** An epic or a state of the tracker. It keeps the name beside the id, because the table
+ *  says it without asking the tracker.
+ *  @param {{ watch: Watch }} it @param {keyof Board} from @param {string} name @param {() => void} again */
+function pickField(it, from, name, again) {
+  const b = state.board;
+  if (typeof b === 'string') {
+    return [el('p', 'autotrouble', `The stories cannot be read: ${b}`), button('Try again', () => { state.board = null; drawSide(); })];
+  }
+  if (!b) void loadBoard();
+  const all = b?.[from] ?? [];
+  const now = it.watch;
+  const rows = [
+    ...(now.id ? [] : [{ id: '', name: b ? 'Choose one' : 'Asking the tracker…' }]),
+    // One that is done since is still what the rule watches.
+    ...(now.id && !all.some((x) => x.id === now.id) ? [now] : []),
+    ...all,
+  ];
+  const pick = { id: now.id };
+  return control(`autof-${from}`, pick, { label: name, key: 'id', options: rows.map((x) => [x.id, x.name]) }, () => {
+    now.id = pick.id;
+    now.name = rows.find((x) => x.id === pick.id)?.name ?? '';
+    again();
+  });
 }
 
 function dayFields(/** @type {Schedule} */ c, /** @type {() => void} */ again) {
@@ -977,6 +1113,17 @@ function usageNow(/** @type {'claude' | 'codex'} */ agent) {
   ];
 }
 
+/** Whether what the rule is about has a worktree: a pull request and a story do. */
+const hasOwnTree = (/** @type {Rule} */ d) => source(d) === 'pr' || source(d) === 'story';
+
+/** What a new action says, per source. @type {Record<Source, { args: string, prompt: string }>} */
+const FIRST = {
+  pr: { args: '{pr}', prompt: 'Read pull request {pr} and report' },
+  clock: { args: '', prompt: 'Check main for failing checks and report' },
+  story: { args: '{story}', prompt: 'Read story {story}, make a plan and start on it' },
+  epic: { args: '{stories}', prompt: 'Read stories {stories} of epic {epic} and say which to do first' },
+};
+
 function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
   const a = d.do;
   const own = a.skill && !BUILT_IN[a.skill];
@@ -990,15 +1137,18 @@ function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
      they can work. */
   const pushes = !!a.skill && !!BUILT_IN[a.skill]?.mine;
   /** @type {[any, string][]} */
-  const places = onClock(d) ? [['new-worktree', 'a new worktree'], ['main', 'main']] : [['own-worktree', 'its own worktree'], ...(pushes ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
+  const places = !hasOwnTree(d) ? [['new-worktree', 'a new worktree'], ['main', 'main']] : [['own-worktree', 'its own worktree'], ...(pushes ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
   out.push(...control('autof-in', a, { label: 'Runs in', key: 'in', options: places }, again));
   const line = el('p', 'autohint', 'First line in the session:');
   const code = el('code', 'autoline', firstLine(d));
   code.id = 'autoline';
   line.append(code);
-  out.push(line, el('p', 'autohint', onClock(d)
-    ? 'It does not start while its last session works or waits on you.'
-    : '{pr} becomes the number of the pull request.'));
+  out.push(line, el('p', 'autohint', {
+    pr: '{pr} becomes the number of the pull request.',
+    clock: 'It does not start while its last session works or waits on you.',
+    story: '{story} becomes the number of the story. The next story waits until this one is done.',
+    epic: '{epic} becomes the number of the epic, and {stories} the numbers of its open stories.',
+  }[source(d)]));
   if (own) out.push(el('p', 'autohint', 'Codex runs only the built-in skills. The skill must be on the branch the session runs on.'));
   if (pushes) out.push(el('p', 'autohint', 'This skill pushes to the pull request without asking you.'));
   return out;
@@ -1012,16 +1162,15 @@ function offers(/** @type {Part} */ part) {
   const d = state.draft;
   if (!d) return [];
   const of = (/** @type {[string, Def][]} */ defs) => defs.map(([key, x]) => ({ key, group: x.group, glyph: x.glyph, name: x.name, about: x.about }));
-  // The clock has no pull request, so a rule listens to the one or the other.
   if (part === 'when') {
-    return of(Object.entries(TRIGGERS).filter(([, x]) => !d.when.length || (x.group === 'Clock') === onClock(d)));
+    const all = /** @type {[Kind, Def][]} */ (Object.entries(TRIGGERS));
+    return of(all.filter(([kind, x]) => (d.when.length ? sourceOf(kind) === source(d) : x.group !== 'Stories' || state.choices?.stories !== false)));
   }
   // Only what fits: a condition about a review means nothing for your own PR.
   if (part === 'if') return of(Object.entries(TESTS).filter(([key]) => fits(d, key)));
-  const timed = onClock(d);
   const open = d.when.every((t) => t.off || (t.type !== 'pr.merged' && t.type !== 'review.requested'));
   return /** @type {Offer[]} */ ([
-    ...Object.entries(BUILT_IN).filter(([, b]) => !timed && (open || !b.mine))
+    ...Object.entries(BUILT_IN).filter(([, b]) => source(d) === 'pr' && (open || !b.mine))
       .map(([key, b]) => ({ key, group: 'Built in', glyph: 'run', name: key.replace(/^orchd:/, ''), about: b.about })),
     ...(state.choices?.skills ?? []).map((s) => ({ key: s.name, group: s.owner === 'project' ? 'This project' : 'Yours', glyph: 'run', name: s.name, about: s.about })),
     { key: '', group: 'No skill', glyph: 'pen', name: 'Type a prompt', about: 'Start a session with your own words' },
@@ -1093,6 +1242,9 @@ function drawFound() {
     return b;
   }));
   if (!hits.length) $('autofound').append(el('p', 'autohint', 'Nothing matches.'));
+  if (a.part === 'when' && state.choices?.stories === false) {
+    $('autofound').append(el('p', 'autohint', 'A rule can also listen to stories, when the config of this project names a Shortcut tracker.'));
+  }
 }
 
 function take(/** @type {Part} */ part, /** @type {string} */ key) {
@@ -1103,14 +1255,14 @@ function take(/** @type {Part} */ part, /** @type {string} */ key) {
     d.do = {
       agent: key && !BUILT_IN[key] ? 'claude' : d.do.agent,
       skill: key || null,
-      args: key && !onClock(d) ? '{pr}' : '',
-      prompt: key ? '' : onClock(d) ? 'Check main for failing checks and report' : 'Read pull request {pr} and report',
+      args: key ? FIRST[source(d)].args : '',
+      prompt: key ? '' : FIRST[source(d)].prompt,
       in: mine ? 'own-worktree' : d.do.in,
     };
   } else if (part === 'when') {
     d.when.push(TRIGGERS[/** @type {Kind} */ (key)].make());
     // A place the other kind of rule has.
-    if (onClock(d) && d.do.in === 'own-worktree') d.do.in = 'new-worktree';
+    if (!hasOwnTree(d) && d.do.in === 'own-worktree') d.do.in = 'new-worktree';
   }
   else d.if.push(TESTS[key]?.make());
   closeAdd();

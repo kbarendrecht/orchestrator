@@ -38,7 +38,8 @@ use orchd::state::{self, AppState};
 use orchd::window;
 use orchd::{
     api, bank, env_source, fix_pr, git, instance, machine, managed, model, proc, relocate,
-    review_api, reviews, secret, skills, spawn, store, trigger_api, trigger_run, update,
+    review_api, reviews, secret, skills, spawn, store, tracker, trigger_api, trigger_look,
+    trigger_run, update,
 };
 
 /// How the caller wants the daemon brought up.
@@ -541,33 +542,27 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     // The tracker's boot line asks the env source for the main checkout, which
     // is a bounded child process of somebody else's tool.
     phases.mark("stores");
-    /* **A Shortcut tracker implies its story link**, once the API names the
-    workspace (`story.rs`). Spawned, because it is a network call and a ref that
-    stays plain text for a second costs nothing; only when Settings has none. */
-    if let Some(tracker) = app.cfg.tracker.clone().filter(orchd::story::is_shortcut) {
-        if app.story_link().is_none() {
-            let app = app.clone();
-            tokio::spawn(async move {
-                let (source, main) = (app.cfg.env_source, app.cfg.main_checkout.clone());
-                let var = tracker
-                    .token_env
-                    .unwrap_or_else(|| "SHORTCUT_API_TOKEN".into());
-                let found =
-                    orchd::proc::run_blocking("finding the Shortcut workspace", move || {
-                        let checkout = env_source::read(source, &main);
-                        orchd::story::shortcut_link(&config::resolve_token(&checkout, &var)?)
-                    })
-                    .await;
-                match found {
-                    Ok(Ok(link)) => {
-                        tracing::info!("story refs: {}", link.url);
-                        let _ = app.story_default.set(link);
-                        app.notify().await;
-                    }
-                    Ok(Err(e)) | Err(e) => tracing::info!("story refs: none from Shortcut, {e:#}"),
+    /* **A tracker the app can read implies its story link**, once it names the
+    workspace. Spawned, because it is a network call and a ref that stays plain text
+    for a second costs nothing; only when Settings has none. */
+    let readable = app.cfg.tracker.as_ref().is_some_and(tracker::readable);
+    if readable && app.story_link().is_none() {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let cfg = app.cfg.clone();
+            let found = orchd::proc::run_blocking("finding the story link", move || {
+                tracker::open(&cfg)?.link()
+            })
+            .await;
+            match found {
+                Ok(Ok(link)) => {
+                    tracing::info!("story refs: {}", link.url);
+                    let _ = app.story_default.set(link);
+                    app.notify().await;
                 }
-            });
-        }
+                Ok(Err(e)) | Err(e) => tracing::info!("story refs: none from the tracker, {e:#}"),
+            }
+        });
     }
     /* **The sweep is spawned, not awaited, and that is the whole of the startup
     fix.** It was seven git runs per workspace, one workspace after another,
@@ -881,6 +876,11 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/process/:id/close", post(api::close_process))
         .route("/api/automations", post(trigger_api::save))
         .route("/api/automations/choices", get(trigger_api::choices))
+        .route("/api/automations/board", get(trigger_api::board))
+        .route(
+            "/api/automations/rule/:id/stories",
+            get(trigger_api::stories),
+        )
         .route("/api/automations/here", post(trigger_api::here))
         .route("/api/automations/rule/:id/run", post(trigger_api::run))
         .route("/api/reviews/refresh", post(api::refresh_reviews))
@@ -2174,6 +2174,42 @@ fn start_sleep_tick(app: Arc<AppState>) {
     });
 }
 
+/// Wait for auto-resume. A rule waits for the session it started last, and before that
+/// one is up it reads as closed or as at work.
+async fn resumed(app: &AppState) {
+    use std::time::Duration;
+    let began = std::time::Instant::now();
+    while began.elapsed() < Duration::from_secs(60) {
+        let resuming = app.auto_resuming.load(std::sync::atomic::Ordering::SeqCst);
+        let starting = |s: &Session| matches!(s.state, State::Starting);
+        if !resuming && !app.inner.read().await.sessions.values().any(starting) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// The automation rules about stories: a look at the tracker each minute, and apart from
+/// it the turns of what waits, because a start can take longer than a minute. Without
+/// such a rule it asks the tracker nothing.
+fn start_tracker_poller(app: Arc<AppState>) {
+    use std::time::Duration;
+    let turns = app.clone();
+    tokio::spawn(async move {
+        let mut watcher = trigger_look::Watcher::default();
+        loop {
+            trigger_look::look(&app, &mut watcher).await;
+            next_tick(Duration::from_secs(60), &app.tracker_look).await;
+        }
+    });
+    tokio::spawn(async move {
+        loop {
+            trigger_run::take_turns(&turns).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+}
+
 /// The automation rules that start at a time.
 ///
 /// Looks at the start of each minute, so a rule for eight starts at eight. `probed` is
@@ -2184,17 +2220,8 @@ fn start_clock(app: Arc<AppState>, probed: Option<tokio::task::JoinHandle<()>>) 
         if let Some(probed) = probed {
             let _ = probed.await;
         }
-        // A rule waits for the session it started last, which auto-resume may be bringing
-        // back: before that is up, it reads as closed or as at work.
-        let began = std::time::Instant::now();
-        while began.elapsed() < Duration::from_secs(60) {
-            let resuming = app.auto_resuming.load(std::sync::atomic::Ordering::SeqCst);
-            let starting = |s: &Session| matches!(s.state, State::Starting);
-            if !resuming && !app.inner.read().await.sessions.values().any(starting) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
+        resumed(&app).await;
+        start_tracker_poller(app.clone());
         // The wall clock and not an `Instant`, which stands still while the computer
         // sleeps, and that sleep is what this is about.
         let mut looked = 0;

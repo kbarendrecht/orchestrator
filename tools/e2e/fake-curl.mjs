@@ -26,7 +26,9 @@ import process from 'node:process'
 const argv = process.argv.slice(2)
 const url = argv.find((a) => /^https?:\/\//.test(a))
 
-if (!url?.startsWith('https://api.github.com')) {
+if (url?.startsWith('https://api.app.shortcut.com/api/v3')) {
+  answer(shortcut(new URL(url).pathname.replace('/api/v3', '')))
+} else if (!url?.startsWith('https://api.github.com')) {
   passThrough()
 } else if (url.endsWith('/graphql')) {
   answer(graphql(bodyOf(argv)))
@@ -83,6 +85,29 @@ function bodyOf(args) {
   const i = args.indexOf('--data-binary')
   if (i < 0) return ''
   try { return JSON.parse(args[i + 1]).query ?? '' } catch { return '' }
+}
+
+/** What Shortcut answers, from `$ORCH_E2E_DIR/stories.json`. A flow with no such file
+ *  gets the failure a network gives. The daemon filters the search itself only by time,
+ *  so the owner and the state are filtered here, as Shortcut does. */
+function shortcut(route) {
+  const file = path.join(process.env.ORCH_E2E_DIR ?? '', 'stories.json')
+  if (!fs.existsSync(file)) {
+    process.stderr.write('fake-curl: Shortcut is out\n')
+    process.exit(22)
+  }
+  const { stories = [], epics = [], states = [] } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  if (route === '/member') return { id: 'me', workspace2: { url_slug: 'acme' } }
+  if (route === '/epics') return epics
+  if (route === '/workflows') return [{ name: 'Work', states }]
+  const epic = Number(route.match(/^\/epics\/(\d+)\/stories$/)?.[1])
+  if (epic) return stories.filter((s) => s.epic_id === epic)
+  if (route === '/stories/search') {
+    const want = JSON.parse(argv[argv.indexOf('--data-binary') + 1])
+    return stories.filter((s) => (!want.owner_id || s.owner_ids?.includes(want.owner_id))
+      && (!want.workflow_state_id || s.workflow_state_id === want.workflow_state_id))
+  }
+  return []
 }
 
 function graphql(query) {

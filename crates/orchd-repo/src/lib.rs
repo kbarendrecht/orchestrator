@@ -24,9 +24,10 @@ pub mod patch;
 pub mod reviews;
 pub mod search;
 pub mod skills;
-pub mod story;
+
 pub mod structure;
 pub mod symbols;
+pub mod tracker;
 pub mod usage;
 
 // The forge fixtures, shared with `orchd`'s tests. A `#[cfg(test)]` module is

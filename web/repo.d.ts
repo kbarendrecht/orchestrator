@@ -122,6 +122,11 @@ name: string,
 target: string, };
 
 /**
+ * Something with a name you pick from a list: an epic, or a state.
+ */
+export type Listed = { id: string, name: string, };
+
+/**
  * What a search answers. `truncated` is what makes the footer honest.
  */
 export type Matches = { hits: Array<Hit>, truncated: boolean, };
@@ -323,6 +328,11 @@ export type SkillOwner = "project" | "you";
 export type StoryLink = { prefix: string, url: string, };
 
 /**
+ * Whose a story is.
+ */
+export type StoryOwner = "me" | "nobody" | "other";
+
+/**
  * A file's folds and its outline. Both empty for a language this does not know.
  */
 export type Structure = { folds: Array<Fold>, symbols: Array<Symbol>, };
@@ -348,6 +358,15 @@ kind: string, line: number, end: number, depth: number, };
  * unnecessary blast radius.
  */
 export type TokenSource = "env" | "file" | "gh_cli";
+
+/**
+ * What a rule can choose from.
+ */
+export type TrackerBoard = { 
+/**
+ * The epics that are not done.
+ */
+epics: Array<Listed>, states: Array<Listed>, };
 
 /**
  * The last thing an agent said about its limit.

@@ -910,9 +910,12 @@ impl AppState {
             capture_url: self.cfg.capture_url.clone(),
             story_prefix: self.story_link().map(|s| s.prefix.trim().to_string()),
             spare: inner.spare.ids.clone(),
-            automations: crate::trigger::view(&inner.trigger_rules, &inner.triggers, |id| {
-                crate::trigger::now_of(inner.sessions.get(&id)?)
-            }),
+            automations: crate::trigger::View {
+                trouble: inner.tracker_trouble.clone(),
+                ..crate::trigger::view(&inner.trigger_rules, &inner.triggers, |id| {
+                    crate::trigger::now_of(inner.sessions.get(&id)?)
+                })
+            },
             workspaces,
             sessions,
             external,

@@ -1929,6 +1929,9 @@ select.autoin option{color:var(--text);background-color:var(--bg)}
   width:100%;padding:8px;border-radius:var(--r);text-align:left;
 }
 button.autorun:hover{background:var(--raised)}
+.autoagain{grid-column:2;justify-self:start;margin-top:4px}
+#autolist .autotrouble{margin-inline:24px}
+.autotrouble{margin:4px 0 8px;color:var(--bad);font-size:var(--t-meta);overflow-wrap:anywhere}
 .autowhy{grid-column:2 / 4;color:var(--ghost);font-size:var(--t-meta);overflow-wrap:anywhere}
 /* No room for both beside the rail: the panel goes under the cards. */
 @container (max-width:720px){

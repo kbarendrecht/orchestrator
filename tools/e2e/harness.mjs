@@ -216,6 +216,8 @@ export async function sandbox({
   processes = [],
   codex = false,
   noRemote = false,
+  // A Shortcut tracker, answered by the `curl` shim from `setStories`.
+  tracker = false,
   // **The level a flow needs, asked for by the flow that needs it.** `warn` is
   // right for the suite — a flow asserts on the API and a chatty daemon is noise
   // in a failure — but `renderer.mjs` reads its answer *out of the log*, and at
@@ -280,7 +282,7 @@ export async function sandbox({
   // The GitHub shim, only for a flow that asked for a repo. It has to sit beside
   // the agent's because the daemon's only route to GitHub is `curl` — and it must
   // *not* exist otherwise, since the same binary carries the SessionStart hook.
-  if (repo) {
+  if (repo || tracker) {
     const curl = path.join(dirs.bin, 'curl')
     fs.writeFileSync(curl, `#!/bin/sh\nexec node ${path.join(here, 'fake-curl.mjs')} "$@"\n`)
     fs.chmodSync(curl, 0o755)
@@ -305,6 +307,7 @@ export async function sandbox({
     // Absent unless a flow asked: an unset `repo` leaves the daemon deriving one
     // from the origin remote, which is a local path, so PR polling never starts.
     ...(repo ? { repo } : {}),
+    ...(tracker ? { tracker: { mcp_server: 'shortcut', host: 'app.shortcut.com' } } : {}),
     // Nothing to poll and nothing to review: both would otherwise spend the run
     // shelling out to `gh` and logging failures that have nothing to do with the
     // flow under test.
@@ -342,6 +345,7 @@ export async function sandbox({
     // real account — which is fine only because nothing polls. A flow that polls
     // sets one, and the value never leaves the shim.
     ORCHD_GITHUB_TOKEN: githubToken,
+    ...(tracker ? { ORCHD_TRACKER_TOKEN: 'e2e-token' } : {}),
   }
 
   /* **The daemon's clock is set through the zone**, because a zone may be any number
@@ -484,6 +488,13 @@ export async function sandbox({
         path.join(root, 'prs.json'),
         JSON.stringify({ viewer, prs, ...extra }, null, 2),
       ),
+
+    /** What the tracker holds from now on, `null` for a tracker that does not answer. */
+    setStories: (board) => {
+      const at = path.join(root, 'stories.json')
+      if (board) fs.writeFileSync(at, JSON.stringify(board, null, 2))
+      else fs.rmSync(at, { force: true })
+    },
 
     /** Force a poll and wait for the fetch to land, not merely to be asked for.
      *

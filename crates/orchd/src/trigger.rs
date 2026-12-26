@@ -14,11 +14,13 @@
 //! kept on disk, so a change that happened while the app was closed is an event at
 //! the next poll, and a restart does not turn every open PR into a new one.
 //!
-//! The clock is the other source ([`Store::saw_clock`]). Its events have no PR, so a
-//! rule listens to the one or the other, never both.
+//! The clock ([`Store::saw_clock`]) and the tracker ([`Store::saw_stories`]) are the
+//! other sources. What an event is about differs per [`Source`], so a rule listens to
+//! one of them.
 //!
-//! **Nothing waits.** A condition that does not hold ends the event: the rule does
-//! not start for it later, and the run says which condition it was.
+//! **A condition that does not hold ends the event**: the rule does not start for it
+//! later, and the run says which condition it was. The one thing that waits is a story:
+//! thirty can arrive in one minute, and a rule works on them one at a time.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +31,7 @@ use crate::forge::{Checks, Pr};
 use crate::model::{Pass, Session, State, TurnReason};
 use crate::proc::LocalTime;
 use crate::reviews::Review;
+use crate::tracker::{List, Owner, Story};
 use crate::usage::Reading;
 
 /// The most rules a checkout holds. They and their runs ride in every snapshot.
@@ -44,6 +47,11 @@ const MAX_RUNS: usize = 20;
 /// How many PRs that left the list are remembered, so one the search dropped for a
 /// poll does not come back as new.
 const MAX_GONE: usize = 500;
+
+/// How many stories wait for their turn at one rule.
+const MAX_WAITING: usize = 100;
+/// How many epics and states a checkout watches. Each is a request a minute.
+const MAX_LISTS: usize = 30;
 
 /// How many minutes late a time may start when nobody watched the clock: a restart of
 /// the app over eight o'clock is not a morning missed.
@@ -81,12 +89,70 @@ pub enum Kind {
     /// Every few hours between two times of the day.
     #[serde(rename = "clock.every")]
     ClockEvery,
+    /// A story is in the epic that was not in it a minute ago.
+    #[serde(rename = "story.added")]
+    StoryAdded,
+    #[serde(rename = "story.assigned")]
+    StoryAssigned,
+    #[serde(rename = "story.state")]
+    StoryState,
+    /// The open stories in an epic went over a number. **The one that takes a batch**:
+    /// one run for all of them, where the others start one for each story.
+    #[serde(rename = "epic.over")]
+    EpicOver,
+}
+
+/// What an event is about, which decides the variables, the conditions, the skills and
+/// the places a rule has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Prs,
+    Clock,
+    Stories,
+    Epic,
+}
+
+impl Source {
+    /// The variables its events have a value for.
+    fn variables(self) -> &'static [&'static str] {
+        match self {
+            Source::Prs => &["{pr}"],
+            Source::Clock => &[],
+            Source::Stories => &["{story}"],
+            Source::Epic => &["{epic}", "{stories}"],
+        }
+    }
 }
 
 impl Kind {
-    pub fn is_clock(self) -> bool {
-        matches!(self, Kind::ClockAt | Kind::ClockEvery)
+    pub fn source(self) -> Source {
+        match self {
+            Kind::ClockAt | Kind::ClockEvery => Source::Clock,
+            Kind::StoryAdded | Kind::StoryAssigned | Kind::StoryState => Source::Stories,
+            Kind::EpicOver => Source::Epic,
+            _ => Source::Prs,
+        }
     }
+
+    pub fn is_clock(self) -> bool {
+        self.source() == Source::Clock
+    }
+}
+
+/// The epic or the state a trigger watches. The name is for the page, which cannot ask
+/// the tracker for each rule it draws.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleWatch")
+)]
+pub struct Watch {
+    pub id: String,
+    pub name: String,
+    /// For [`Kind::EpicOver`]: more open stories than this.
+    #[serde(default)]
+    pub over: u32,
 }
 
 /// When a clock trigger starts, on the clock of this computer.
@@ -145,8 +211,43 @@ pub struct Trigger {
     /// Set on the clock kinds and only there.
     #[serde(default)]
     pub clock: Option<Schedule>,
+    /// Set on the kinds that watch an epic or a state, and only there.
+    #[serde(default)]
+    pub watch: Option<Watch>,
     #[serde(default)]
     pub off: bool,
+}
+
+impl Trigger {
+    /// What to ask the tracker for it.
+    pub fn list(&self) -> Option<List> {
+        let id = self.watch.as_ref().map(|w| w.id.clone());
+        match self.kind {
+            Kind::StoryAdded | Kind::EpicOver => id.map(List::Epic),
+            Kind::StoryState => id.map(List::State),
+            Kind::StoryAssigned => Some(List::Mine),
+            _ => None,
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.kind.is_clock() {
+            let clock = self.clock.as_ref().ok_or("a clock trigger needs a time")?;
+            clock.minutes(self.kind)?;
+        }
+        let what = match self.kind {
+            Kind::StoryAdded | Kind::EpicOver => "epic",
+            Kind::StoryState => "state",
+            _ => return Ok(()),
+        };
+        let chosen = |w: &&Watch| {
+            !w.id.is_empty() && w.id.len() <= MAX_FIELD && w.name.len() <= 2 * MAX_FIELD
+        };
+        if self.watch.as_ref().filter(chosen).is_none() {
+            return Err(format!("choose the {what} of the trigger"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +343,14 @@ pub enum Test {
     Age { hours: u32 },
     #[serde(rename = "review.again")]
     Again { is: bool },
+    #[serde(rename = "story.type")]
+    StoryType { is: bool, kind: String },
+    #[serde(rename = "story.label")]
+    StoryLabel { is: bool, label: String },
+    #[serde(rename = "story.owner")]
+    StoryOwner { is: Owner },
+    #[serde(rename = "story.epic")]
+    StoryEpic { is: bool, watch: Watch },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,7 +374,8 @@ pub struct Condition {
     ts(export, export_to = "snapshot.d.ts", rename = "RulePlace")
 )]
 pub enum Place {
-    /// The worktree of the PR's branch, or a detached one for a review.
+    /// The worktree of the PR's branch, a detached one for a review, or the one that has
+    /// the story's name.
     #[default]
     OwnWorktree,
     NewWorktree,
@@ -307,8 +417,8 @@ pub struct Rule {
     pub conditions: Vec<Condition>,
     #[serde(rename = "do")]
     pub action: Action,
-    /// Starts for one PR. Checks that go from red to green begin the count again. Says
-    /// nothing about a rule on the clock.
+    /// Starts for one PR or one story. Checks that go from red to green begin the count
+    /// again. Says nothing about a rule on the clock or on the size of an epic.
     pub at_most: u32,
 }
 
@@ -338,6 +448,8 @@ pub enum Outcome {
     Skipped { why: String },
     /// It should have started and could not.
     Failed { why: String },
+    /// Its turn has not come: the rule still works on another.
+    Waiting { on: Kind },
     Started {
         session: Uuid,
         attempt: u32,
@@ -349,13 +461,71 @@ pub enum Outcome {
     },
 }
 
+/// What the tracker said an event is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Tracked {
+    Story(Story),
+    Epic {
+        id: String,
+        name: String,
+        /// The ids of its open stories.
+        stories: Vec<String>,
+    },
+}
+
+impl Tracked {
+    pub fn epic(watch: &Watch, stories: &[Story]) -> Self {
+        Tracked::Epic {
+            id: watch.id.clone(),
+            name: watch.name.clone(),
+            stories: open_ones(stories).map(|s| s.id.clone()).collect(),
+        }
+    }
+
+    /// How the page names it.
+    fn label(&self) -> &str {
+        match self {
+            Tracked::Story(s) => &s.key,
+            Tracked::Epic { name, .. } => name,
+        }
+    }
+
+    fn same(&self, other: &Tracked) -> bool {
+        match (self, other) {
+            (Tracked::Story(a), Tracked::Story(b)) => a.key == b.key,
+            (Tracked::Epic { id: a, .. }, Tracked::Epic { id: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+}
+
+fn open_ones(stories: &[Story]) -> impl Iterator<Item = &Story> {
+    stories.iter().filter(|s| !s.done)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub id: Uuid,
     pub at_ms: u64,
-    /// The PR; the clock has none.
+    /// The PR, for a rule that listens to those.
     pub number: Option<u64>,
+    #[serde(default)]
+    pub tracked: Option<Tracked>,
     pub outcome: Outcome,
+}
+
+impl Run {
+    /// Whether it is about what a rule on `source` listens to: the triggers of a rule
+    /// can change after a run.
+    fn fits(&self, source: Source) -> bool {
+        match source {
+            Source::Prs => self.number.is_some(),
+            Source::Clock => self.number.is_none() && self.tracked.is_none(),
+            Source::Stories => matches!(self.tracked, Some(Tracked::Story(_))),
+            Source::Epic => matches!(self.tracked, Some(Tracked::Epic { .. })),
+        }
+    }
 }
 
 /// What the last good poll said about one PR.
@@ -372,6 +542,15 @@ struct SeenPr {
     head: String,
 }
 
+/// What the last good look said about one list of the tracker.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct SeenList {
+    /// The stories in it. For a state with the moment they came, so one that leaves and
+    /// comes back is news.
+    marks: BTreeSet<String>,
+    open: usize,
+}
+
 /// `automation-state.json`: what was seen, how often each rule ran and how it went.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Store {
@@ -381,9 +560,9 @@ pub struct Store {
     /// By number, whether the row asked for a re-review.
     #[serde(default)]
     reviews: Option<BTreeMap<u64, bool>>,
-    /// Starts per rule and PR, held against [`Rule::at_most`].
+    /// Starts per rule and [`Fire::key`], held against [`Rule::at_most`].
     #[serde(default)]
-    counts: BTreeMap<Uuid, BTreeMap<u64, u32>>,
+    counts: BTreeMap<Uuid, BTreeMap<String, u32>>,
     /// Newest first, per rule.
     #[serde(default)]
     pub runs: BTreeMap<Uuid, Vec<Run>>,
@@ -398,6 +577,10 @@ pub struct Store {
     /// Per rule on the clock, the last [`slot`] that is dealt with.
     #[serde(default)]
     clock: BTreeMap<Uuid, u64>,
+    /// By [`List::key`]. One that is not here was never looked at, and its first look
+    /// starts nothing.
+    #[serde(default)]
+    lists: BTreeMap<String, SeenList>,
 }
 
 /// A minute of a day as one number that only goes up.
@@ -449,8 +632,23 @@ impl Subject {
 pub struct Fire {
     pub rule: Uuid,
     pub on: Kind,
-    /// `None` when the clock started it.
+    /// The PR or review, for a rule that listens to those.
     pub subject: Option<Subject>,
+    pub tracked: Option<Tracked>,
+    /// The run that waited for this turn.
+    pub waited: Option<Uuid>,
+}
+
+impl Fire {
+    /// What the starts are counted for. The clock and an epic have nothing to count:
+    /// each of their events is a new one.
+    pub fn key(&self) -> Option<String> {
+        match (&self.subject, &self.tracked) {
+            (Some(s), _) => Some(s.number.to_string()),
+            (_, Some(Tracked::Story(s))) => Some(s.key.clone()),
+            _ => None,
+        }
+    }
 }
 
 /// Everything a condition can ask that is not about the PR, read once per event.
@@ -459,6 +657,8 @@ pub struct Facts {
     /// Percent used, `None` when no agent ever said.
     pub claude: Option<u8>,
     pub codex: Option<u8>,
+    /// The story, when the event is about one.
+    pub story: Option<Story>,
     /// Whether a session of yours is open for it, asleep or not.
     pub open: bool,
     pub working: usize,
@@ -481,14 +681,19 @@ fn plural(n: u64, one: &str) -> String {
 impl Test {
     /// Whether this can be asked of what `kind` is about.
     fn fits(&self, kind: Kind) -> bool {
+        let source = kind.source();
         match self {
-            Test::SessionNone => !kind.is_clock(),
+            Test::SessionNone => matches!(source, Source::Prs | Source::Stories),
+            Test::StoryType { .. }
+            | Test::StoryLabel { .. }
+            | Test::StoryOwner { .. }
+            | Test::StoryEpic { .. } => source == Source::Stories,
             Test::Draft { .. }
             | Test::Checks { .. }
             | Test::Threads { .. }
             | Test::ChangesRequested { .. }
             | Test::Stacked { .. }
-            | Test::Branch { .. } => kind != Kind::ReviewRequested && !kind.is_clock(),
+            | Test::Branch { .. } => kind != Kind::ReviewRequested && source == Source::Prs,
             Test::Size { .. } | Test::Author { .. } | Test::Age { .. } | Test::Again { .. } => {
                 kind == Kind::ReviewRequested
             }
@@ -542,6 +747,15 @@ impl Test {
                     "it is a weekday"
                 };
                 return unless(weekend == (*is == Days::Weekend), why.into());
+            }
+            Test::StoryType { .. }
+            | Test::StoryLabel { .. }
+            | Test::StoryOwner { .. }
+            | Test::StoryEpic { .. } => {
+                return match &f.story {
+                    None => Some("there is no story".into()),
+                    Some(story) => self.refuses_story(story),
+                }
             }
             _ => {}
         }
@@ -630,6 +844,35 @@ impl Test {
         }
     }
 
+    fn refuses_story(&self, s: &Story) -> Option<String> {
+        let (holds, why) = match self {
+            Test::StoryType { is, kind } => (
+                s.kind.eq_ignore_ascii_case(kind) == *is,
+                format!("the story is a {}", s.kind),
+            ),
+            Test::StoryLabel { is, label } => {
+                let has = s.labels.iter().any(|l| l.eq_ignore_ascii_case(label));
+                let verb = if has { "has" } else { "does not have" };
+                (has == *is, format!("the story {verb} the label {label}"))
+            }
+            Test::StoryOwner { is } => {
+                let why = match s.owner {
+                    Owner::Me => "the story is yours",
+                    Owner::Nobody => "nobody owns the story",
+                    Owner::Other => "somebody else owns the story",
+                };
+                (s.owner == *is, why.into())
+            }
+            Test::StoryEpic { is, watch } => {
+                let inside = s.epic.as_deref() == Some(&watch.id);
+                let verb = if inside { "is" } else { "is not" };
+                (inside == *is, format!("the story {verb} in {}", watch.name))
+            }
+            _ => return Some("a story does not say this".into()),
+        };
+        (!holds).then_some(why)
+    }
+
     fn check(&self) -> Result<(), String> {
         let short = |s: &str| !s.trim().is_empty() && s.len() <= MAX_FIELD;
         match self {
@@ -651,6 +894,15 @@ impl Test {
             }
             Test::Author { login, .. } if !short(login) => {
                 return Err("the author condition needs a login".into())
+            }
+            Test::StoryType { kind, .. } if !short(kind) => {
+                return Err("the story type condition needs a type".into())
+            }
+            Test::StoryLabel { label, .. } if !short(label) => {
+                return Err("the label condition needs a label".into())
+            }
+            Test::StoryEpic { watch, .. } if !short(&watch.id) => {
+                return Err("choose the epic of the condition".into())
             }
             Test::AgentsWorking { below: 0 } => return Err("fewer than 0 agents never work".into()),
             _ => {}
@@ -685,11 +937,19 @@ impl Action {
     /// **The number and never the title or the body.** Those are written by whoever
     /// opened the PR, and typed into a first turn they would read as your own
     /// instruction. The agent still reads them when it opens the PR, so this narrows
-    /// that and does not close it.
-    pub fn line(&self, agent: Agent, number: Option<u64>) -> String {
-        let fill = |s: &str| match number {
-            Some(n) => s.trim().replace("{pr}", &n.to_string()),
-            None => s.trim().to_string(),
+    /// that and does not close it. The same holds for a story and an epic, whose ids are
+    /// the tracker's own.
+    pub fn line(&self, agent: Agent, number: Option<u64>, about: Option<&Tracked>) -> String {
+        let fill = |s: &str| {
+            let s = s.trim();
+            match (number, about) {
+                (Some(n), _) => s.replace("{pr}", &n.to_string()),
+                (_, Some(Tracked::Story(story))) => s.replace("{story}", &story.id),
+                (_, Some(Tracked::Epic { id, stories, .. })) => s
+                    .replace("{epic}", id)
+                    .replace("{stories}", &stories.join(", ")),
+                _ => s.to_string(),
+            }
         };
         let Some(skill) = &self.skill else {
             return fill(&self.prompt);
@@ -710,19 +970,28 @@ impl Action {
         } else {
             &self.prompt
         };
-        let clock = when.iter().any(|t| t.kind.is_clock());
-        if text.contains("{story}") {
-            return Err(if clock {
-                "{story} has no value for a rule on the clock".into()
-            } else {
-                "{story} has no value for these triggers; use {pr}".into()
-            });
+        let source = when.first().map_or(Source::Prs, |t| t.kind.source());
+        let have = source.variables();
+        for v in ["{pr}", "{story}", "{epic}", "{stories}"] {
+            if text.contains(v) && !have.contains(&v) {
+                return Err(match have.first() {
+                    None => format!("{v} has no value for a rule on the clock"),
+                    Some(use_it) => {
+                        format!("{v} has no value for these triggers; use {use_it}")
+                    }
+                });
+            }
         }
-        if clock && text.contains("{pr}") {
-            return Err("{pr} has no value for a rule on the clock".into());
-        }
-        if clock && self.place == Place::OwnWorktree {
-            return Err("a rule on the clock has no pull request, so no worktree of one".into());
+        if self.place == Place::OwnWorktree {
+            match source {
+                Source::Prs | Source::Stories => {}
+                Source::Clock => {
+                    return Err(
+                        "a rule on the clock has no pull request, so no worktree of one".into(),
+                    )
+                }
+                Source::Epic => return Err("an epic has no worktree of its own".into()),
+            }
         }
         let Some(skill) = &self.skill else {
             if self.prompt.trim().is_empty() {
@@ -741,9 +1010,9 @@ impl Action {
             if !BUILT_IN.contains(&own) {
                 return Err(format!("no skill called {own:?} can be run by a rule"));
             }
-            if clock {
+            if source != Source::Prs {
                 return Err(format!(
-                    "{own} needs a pull request, and the clock has none"
+                    "{own} needs a pull request, and these triggers have none"
                 ));
             }
         }
@@ -796,15 +1065,16 @@ impl Rule {
                 "a rule holds at most {MAX_PARTS} triggers and conditions"
             ));
         }
-        let clocks = self.when.iter().filter(|t| t.kind.is_clock()).count();
-        if clocks != 0 && clocks != self.when.len() {
-            return Err("a rule listens to the clock or to pull requests, not to both".into());
+        let source = self.source();
+        if self.when.iter().any(|t| t.kind.source() != source) {
+            return Err(
+                "a rule listens to pull requests, to the clock, to stories or to the size of an \
+                 epic, and not to two of them"
+                    .into(),
+            );
         }
-        for t in self.when.iter().filter(|t| t.kind.is_clock()) {
-            t.clock
-                .as_ref()
-                .ok_or("a clock trigger needs a time")?
-                .minutes(t.kind)?;
+        for t in &self.when {
+            t.check()?;
         }
         if !(1..=10).contains(&self.at_most) {
             return Err("a rule runs between 1 and 10 times".into());
@@ -823,9 +1093,13 @@ impl Rule {
         self.action.check(&self.when)
     }
 
-    /// Whether it listens to the clock, and so has no PR.
+    /// What it listens to. All its triggers share one, which [`Self::check`] holds.
+    pub fn source(&self) -> Source {
+        self.when.first().map_or(Source::Prs, |t| t.kind.source())
+    }
+
     pub fn on_clock(&self) -> bool {
-        self.when.iter().any(|t| t.kind.is_clock())
+        self.source() == Source::Clock
     }
 
     /// The newest time today that has passed, over its clock triggers.
@@ -863,7 +1137,21 @@ impl Rules {
             }
             r.check().map_err(|e| format!("{}: {e}", r.name.trim()))?;
         }
+        if self.lists().len() > MAX_LISTS {
+            return Err(format!(
+                "a project watches at most {MAX_LISTS} epics and states"
+            ));
+        }
         Ok(())
+    }
+
+    /// What to ask the tracker, each list once however many rules want it.
+    pub fn lists(&self) -> BTreeSet<List> {
+        let on = self.rules.iter().filter(|r| r.on);
+        on.flat_map(|r| &r.when)
+            .filter(|t| !t.off)
+            .filter_map(Trigger::list)
+            .collect()
     }
 
     /// The rules one PR's events start, each at most once however many of its
@@ -876,6 +1164,8 @@ impl Rules {
                     rule: r.id,
                     on,
                     subject: Some(subject.clone()),
+                    tracked: None,
+                    waited: None,
                 });
             }
         }
@@ -947,7 +1237,7 @@ impl Store {
     /// checks started has its result.
     fn turned_green(&mut self, n: u64) {
         for per in self.counts.values_mut() {
-            per.remove(&n);
+            per.remove(&n.to_string());
         }
         for runs in self.runs.values_mut() {
             let last = runs
@@ -1036,6 +1326,8 @@ impl Store {
                     rule: r.id,
                     on,
                     subject: None,
+                    tracked: None,
+                    waited: None,
                 });
             } else {
                 missed.push((r.id, m));
@@ -1044,9 +1336,135 @@ impl Store {
         let noted = !missed.is_empty();
         for (rule, m) in missed {
             let why = format!("the app did not run at {:02}:{:02}", m / 60, m % 60);
-            self.note(rule, None, Outcome::Skipped { why }, at_ms);
+            self.note(rule, None, None, Outcome::Skipped { why }, at_ms);
         }
         (fires, noted)
+    }
+
+    /// Take a good look at one list of the tracker, and answer whether a run was noted.
+    ///
+    /// The first look is the baseline. What is new after it waits for its turn, and
+    /// [`Self::next_waiting`] hands it out. `on_watch` is as for the clock: without it
+    /// the app was closed when the story came, so nothing starts and the run says so.
+    /// A story that was *added* says nothing then: who wants to act on what piled up has
+    /// [`Kind::EpicOver`].
+    pub fn saw_stories(
+        &mut self,
+        rules: &Rules,
+        list: &List,
+        stories: &[Story],
+        on_watch: bool,
+        at_ms: u64,
+    ) -> bool {
+        let mark = |s: &Story| match list {
+            List::State(_) => format!("{}@{}", s.key, s.moved),
+            _ => s.key.clone(),
+        };
+        let open = open_ones(stories).count();
+        let marks = stories.iter().map(mark).collect();
+        let Some(was) = self.lists.insert(list.key(), SeenList { marks, open }) else {
+            return false;
+        };
+        let news: Vec<&Story> = stories
+            .iter()
+            .filter(|s| !was.marks.contains(&mark(s)))
+            .collect();
+        let mut events = Vec::new();
+        for r in rules.rules.iter().filter(|r| r.on) {
+            for t in r.when.iter().filter(|t| !t.off) {
+                if t.list().as_ref() != Some(list) {
+                    continue;
+                }
+                let story = |s: &&Story| (r.id, t.kind, Tracked::Story((*s).clone()));
+                match (t.kind, &t.watch) {
+                    (Kind::EpicOver, Some(w)) => {
+                        let now = Tracked::epic(w, stories);
+                        self.refresh_waiting(r.id, &now);
+                        let over = usize::try_from(w.over).unwrap_or(usize::MAX);
+                        if was.open <= over && open > over {
+                            events.push((r.id, t.kind, now));
+                        }
+                    }
+                    (Kind::StoryAdded, _) if !on_watch => {}
+                    (Kind::StoryAdded, _) => {
+                        events.extend(news.iter().filter(|s| !s.done).map(story));
+                    }
+                    _ => events.extend(news.iter().map(story)),
+                }
+            }
+        }
+        let noted = !events.is_empty();
+        for (rule, on, about) in events {
+            if self.waiting(rule).any(|t| t.same(&about)) {
+                continue;
+            }
+            let ahead = self.waiting(rule).count();
+            let outcome = if !on_watch {
+                Outcome::Skipped {
+                    why: "the app did not run".into(),
+                }
+            } else if ahead >= MAX_WAITING {
+                Outcome::Skipped {
+                    why: format!("{MAX_WAITING} others wait"),
+                }
+            } else {
+                Outcome::Waiting { on }
+            };
+            self.note(rule, None, Some(about), outcome, at_ms);
+        }
+        noted
+    }
+
+    fn waiting(&self, rule: Uuid) -> impl Iterator<Item = &Tracked> {
+        let runs = self.runs.get(&rule).into_iter().flatten();
+        runs.filter(|r| matches!(r.outcome, Outcome::Waiting { .. }))
+            .filter_map(|r| r.tracked.as_ref())
+    }
+
+    /// An epic that waits is asked for with the stories it has by then.
+    fn refresh_waiting(&mut self, rule: Uuid, now: &Tracked) {
+        for run in self.runs.get_mut(&rule).into_iter().flatten() {
+            let waits = matches!(run.outcome, Outcome::Waiting { .. });
+            if waits && run.tracked.as_ref().is_some_and(|t| t.same(now)) {
+                run.tracked = Some(now.clone());
+            }
+        }
+    }
+
+    /// The rules with something that waits for its turn.
+    pub fn queued(&self) -> Vec<Uuid> {
+        let waits = |r: &Run| matches!(r.outcome, Outcome::Waiting { .. });
+        let some = self.runs.iter().filter(|(_, runs)| runs.iter().any(waits));
+        some.map(|(id, _)| *id).collect()
+    }
+
+    /// The one that waited longest at `rule`. It stays in the list until its turn is
+    /// noted, so a crash in between does not lose it.
+    pub fn next_waiting(&self, rule: Uuid) -> Option<Fire> {
+        self.runs.get(&rule)?.iter().rev().find_map(|r| {
+            let Outcome::Waiting { on } = r.outcome else {
+                return None;
+            };
+            Some(Fire {
+                rule,
+                on,
+                subject: None,
+                tracked: r.tracked.clone(),
+                waited: Some(r.id),
+            })
+        })
+    }
+
+    pub fn drop_run(&mut self, rule: Uuid, run: Uuid) {
+        if let Some(runs) = self.runs.get_mut(&rule) {
+            runs.retain(|r| r.id != run);
+        }
+    }
+
+    /// Forget the lists no rule asks for, so one that is asked for again begins anew.
+    pub fn forget_lists(&mut self, rules: &Rules) {
+        let asked: BTreeSet<String> = rules.lists().iter().map(List::key).collect();
+        self.lists.retain(|key, _| asked.contains(key));
     }
 
     /// A save: a rule whose times changed, or that was switched on, starts from now.
@@ -1062,24 +1480,24 @@ impl Store {
         }
     }
 
-    fn count(&self, rule: Uuid, number: u64) -> u32 {
+    fn count(&self, rule: Uuid, key: &str) -> u32 {
         self.counts
             .get(&rule)
-            .and_then(|c| c.get(&number))
+            .and_then(|c| c.get(key))
             .copied()
             .unwrap_or(0)
     }
 
     /// Whether `rule` may start for this event: the attempt it would be, or why not.
-    /// The clock makes no attempts, which is 0.
+    /// What has no [`Fire::key`] makes no attempts, which is 0.
     pub fn decide(&self, rule: &Rule, fire: &Fire, f: &Facts) -> Result<u32, Outcome> {
         if let Some(why) = rule.refusal(f, fire.subject.as_ref()) {
             return Err(Outcome::Skipped { why });
         }
-        let Some(subject) = &fire.subject else {
+        let Some(key) = fire.key() else {
             return Ok(0);
         };
-        let ran = self.count(rule.id, subject.number);
+        let ran = self.count(rule.id, &key);
         if ran >= rule.at_most {
             let times = plural(ran.into(), "attempt");
             return Err(if fire.on == Kind::PrChecksRed {
@@ -1097,23 +1515,30 @@ impl Store {
 
     /// Count a start **before** the session exists: a crash in between then costs an
     /// attempt, where the other order would start a second agent.
-    pub fn counted(&mut self, rule: Uuid, number: u64) {
+    pub fn counted(&mut self, rule: Uuid, key: &str) {
         *self
             .counts
             .entry(rule)
             .or_default()
-            .entry(number)
+            .entry(key.to_string())
             .or_default() += 1;
     }
 
     /// Give the attempt back: nothing started.
-    pub fn uncount(&mut self, rule: Uuid, number: u64) {
-        if let Some(n) = self.counts.get_mut(&rule).and_then(|c| c.get_mut(&number)) {
+    pub fn uncount(&mut self, rule: Uuid, key: &str) {
+        if let Some(n) = self.counts.get_mut(&rule).and_then(|c| c.get_mut(key)) {
             *n = n.saturating_sub(1);
         }
     }
 
-    pub fn note(&mut self, rule: Uuid, number: Option<u64>, outcome: Outcome, at_ms: u64) {
+    pub fn note(
+        &mut self,
+        rule: Uuid,
+        number: Option<u64>,
+        tracked: Option<Tracked>,
+        outcome: Outcome,
+        at_ms: u64,
+    ) {
         let runs = self.runs.entry(rule).or_default();
         runs.insert(
             0,
@@ -1121,10 +1546,20 @@ impl Store {
                 id: Uuid::new_v4(),
                 at_ms,
                 number,
+                tracked,
                 outcome,
             },
         );
-        runs.truncate(MAX_RUNS);
+        // What waits is not history yet, so it does not fall off the end.
+        let mut left = MAX_RUNS;
+        runs.retain(|r| {
+            if matches!(r.outcome, Outcome::Waiting { .. }) {
+                return true;
+            }
+            let keep = left > 0;
+            left = left.saturating_sub(1);
+            keep
+        });
         self.forget_taken();
     }
 
@@ -1168,13 +1603,23 @@ impl Store {
         }
     }
 
-    /// The sessions `rule` started for `number`, the newest first.
-    pub fn sessions_of(&self, rule: Uuid, number: Option<u64>) -> Vec<Uuid> {
+    /// The sessions `rule` started for the PR or the story of `fire`, the newest first.
+    /// Every one of its sessions without a `fire`.
+    pub fn sessions_of(&self, rule: Uuid, fire: Option<&Fire>) -> Vec<Uuid> {
+        let about = |r: &&Run| {
+            let Some(fire) = fire else { return true };
+            let story = match (&r.tracked, &fire.tracked) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.same(b),
+                _ => false,
+            };
+            story && r.number == fire.subject.as_ref().map(|s| s.number)
+        };
         self.runs
             .get(&rule)
             .into_iter()
             .flatten()
-            .filter(|r| r.number == number)
+            .filter(about)
             .filter_map(|r| match r.outcome {
                 Outcome::Started { session, .. } => Some(session),
                 _ => None,
@@ -1187,6 +1632,22 @@ impl Store {
         self.runs.retain(|id, _| rules.get(*id).is_some());
         self.counts.retain(|id, _| rules.get(*id).is_some());
         self.clock.retain(|id, _| rules.get(*id).is_some());
+        for (id, runs) in &mut self.runs {
+            let Some(rule) = rules.get(*id) else { continue };
+            let why = if !rule.on {
+                "the rule was switched off"
+            } else if !matches!(rule.source(), Source::Stories | Source::Epic) {
+                "the rule changed"
+            } else {
+                continue;
+            };
+            for run in runs.iter_mut() {
+                if matches!(run.outcome, Outcome::Waiting { .. }) {
+                    run.outcome = Outcome::Skipped { why: why.into() };
+                }
+            }
+        }
+        self.forget_lists(rules);
         self.forget_taken();
     }
 }
@@ -1208,7 +1669,10 @@ fn forget_oldest<T>(seen: &mut BTreeMap<u64, T>, listed: impl Fn(&u64) -> bool) 
     ts(export, export_to = "snapshot.d.ts", rename = "RuleRunState")
 )]
 pub enum RunState {
+    /// Its turn has not come.
+    Queued,
     Working,
+    /// On you.
     Waiting,
     Done,
     Skipped,
@@ -1229,8 +1693,12 @@ pub struct RunView {
     pub at_ms: u64,
     #[cfg_attr(any(test, feature = "test-util"), ts(type = "number | null"))]
     pub number: Option<u64>,
+    /// What it is about when that is not a PR: `sc-4312`, or the name of an epic.
+    pub about: Option<String>,
     pub state: RunState,
     pub text: String,
+    /// It did not run, and still can: what it was about is known.
+    pub again: bool,
     /// The session, while there is one to open.
     pub session: Option<Uuid>,
 }
@@ -1246,6 +1714,8 @@ pub struct View {
     pub rules: Rules,
     /// Newest first within a rule.
     pub runs: Vec<RunView>,
+    /// Why the tracker cannot be read, while a rule needs it.
+    pub trouble: Option<String>,
 }
 
 /// Where a session a rule started is now. A session that is gone has none.
@@ -1275,6 +1745,7 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
             let (state, text, session) = match &run.outcome {
                 Outcome::Skipped { why } => (RunState::Skipped, format!("Skipped, {why}"), None),
                 Outcome::Failed { why } => (RunState::Failed, why.clone(), None),
+                Outcome::Waiting { .. } => (RunState::Queued, "Waits for its turn".into(), None),
                 Outcome::Started {
                     session,
                     attempt,
@@ -1311,6 +1782,11 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
                 rule: r.id,
                 at_ms: run.at_ms,
                 number: run.number,
+                about: run.tracked.as_ref().map(|t| t.label().to_string()),
+                again: matches!(
+                    run.outcome,
+                    Outcome::Skipped { .. } | Outcome::Failed { .. }
+                ) && run.fits(r.source()),
                 state,
                 text,
                 session,
@@ -1320,6 +1796,7 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
     View {
         rules: rules.clone(),
         runs,
+        trouble: None,
     }
 }
 
@@ -1362,6 +1839,7 @@ mod tests {
             kind,
             base: None,
             clock: None,
+            watch: None,
             off: false,
         }
     }
@@ -1442,6 +1920,8 @@ mod tests {
             rule: Uuid::nil(),
             on: Kind::PrChecksRed,
             subject: Some(s),
+            tracked: None,
+            waited: None,
         }
     }
 
@@ -1587,6 +2067,7 @@ mod tests {
         };
         let asked = Subject::of_review(&review(2, Some(true)));
         let f = Facts {
+            story: None,
             claude: Some(91),
             codex: None,
             open: true,
@@ -1646,7 +2127,7 @@ mod tests {
         let fire = of(Subject::of_pr(&pr(1, Checks::Failing, "a"), &[]));
         for n in 1..=2 {
             assert_eq!(s.decide(&one, &fire, &Facts::default()), Ok(n));
-            s.counted(one.id, 1);
+            s.counted(one.id, "1");
         }
         let Err(Outcome::Failed { why }) = s.decide(&one, &fire, &Facts::default()) else {
             panic!("a third attempt was made");
@@ -1660,7 +2141,7 @@ mod tests {
             red: true,
             green: false,
         };
-        s.note(one.id, Some(1), started, 1);
+        s.note(one.id, Some(1), None, started, 1);
         s.saw_prs(&r, &[pr(1, Checks::Passing, "b")]);
         assert_eq!(s.decide(&one, &fire, &Facts::default()), Ok(1));
         assert_eq!(view(&r, &s, |_| None).runs[0].text, "Checks are green");
@@ -1673,9 +2154,9 @@ mod tests {
         let r = rules(&[Kind::PrNeedsYou]);
         let mut s = Store::default();
         s.saw_prs(&r, &[pr(1, Checks::Passing, "a")]);
-        s.counted(r.rules[0].id, 1);
+        s.counted(r.rules[0].id, "1");
         s.saw_prs(&r, &[pr(1, Checks::Passing, "b")]);
-        assert_eq!(s.count(r.rules[0].id, 1), 1);
+        assert_eq!(s.count(r.rules[0].id, "1"), 1);
     }
 
     #[test]
@@ -1691,7 +2172,7 @@ mod tests {
                 red: false,
                 green: false,
             };
-            s.note(id, Some(7), started, attempt.into());
+            s.note(id, Some(7), None, started, attempt.into());
         }
         let texts = |now: Option<Now>| -> Vec<(String, bool)> {
             view(&r, &s, |_| now)
@@ -1743,7 +2224,7 @@ mod tests {
             red: false,
             green: false,
         };
-        s.note(id, Some(7), started, 0);
+        s.note(id, Some(7), None, started, 0);
         s.never_began(Uuid::new_v4());
         assert!(
             s.started(session),
@@ -1765,7 +2246,7 @@ mod tests {
                 red: false,
                 green: false,
             };
-            s.note(id, Some(7), started, 0);
+            s.note(id, Some(7), None, started, 0);
         }
         s.never_woke(session);
         let texts: Vec<String> = view(&r, &s, |_| None)
@@ -1805,6 +2286,7 @@ mod tests {
             s.note(
                 r.rules[0].id,
                 Some(n),
+                None,
                 Outcome::Skipped { why: "x".into() },
                 n,
             );
@@ -1822,15 +2304,15 @@ mod tests {
     #[test]
     fn the_first_line_is_what_each_agent_types() {
         assert_eq!(
-            action("orchd:fix-pr").line(Agent::Claude, Some(7)),
+            action("orchd:fix-pr").line(Agent::Claude, Some(7), None),
             "/orchd:fix-pr 7"
         );
         assert_eq!(
-            action("orchd:fix-pr").line(Agent::Codex, Some(7)),
+            action("orchd:fix-pr").line(Agent::Codex, Some(7), None),
             "orchd:fix-pr 7"
         );
         assert_eq!(
-            action("git:tidy").line(Agent::Claude, Some(7)),
+            action("git:tidy").line(Agent::Claude, Some(7), None),
             "/git:tidy 7"
         );
         let prompt = Action {
@@ -1838,7 +2320,7 @@ mod tests {
             prompt: "look at #{pr} {x}".into(),
             ..action("x")
         };
-        assert_eq!(prompt.line(Agent::Codex, Some(7)), "look at #7 {x}");
+        assert_eq!(prompt.line(Agent::Codex, Some(7), None), "look at #7 {x}");
     }
 
     #[test]
@@ -2022,7 +2504,7 @@ mod tests {
             let why = r.check().unwrap_err();
             assert!(why.contains(want), "{why}");
         };
-        no(&|r| r.when.push(when(Kind::PrOpened)), "not to both");
+        no(&|r| r.when.push(when(Kind::PrOpened)), "not to two");
         no(&|r| r.when[0].clock = None, "needs a time");
         no(
             &|r| r.when[0].clock.as_mut().unwrap().days = [false; 7],
@@ -2064,6 +2546,8 @@ mod tests {
             rule: r.id,
             on: Kind::ClockAt,
             subject: None,
+            tracked: None,
+            waited: None,
         };
         let s = Store::default();
         let free = Facts {
@@ -2072,5 +2556,229 @@ mod tests {
         };
         assert_eq!(s.decide(&r, &fire, &free), Ok(0));
         assert!(s.decide(&r, &fire, &Facts::default()).is_err());
+    }
+
+    fn story(n: u64) -> Story {
+        Story {
+            id: n.to_string(),
+            key: format!("sc-{n}"),
+            name: format!("story {n}"),
+            kind: "bug".into(),
+            labels: vec!["checkout".into()],
+            owner: Owner::Nobody,
+            epic: Some("9".into()),
+            done: false,
+            moved: "t1".into(),
+        }
+    }
+
+    fn stories(n: std::ops::RangeInclusive<u64>) -> Vec<Story> {
+        n.map(story).collect()
+    }
+
+    fn story_rule(kind: Kind, over: u32) -> Rule {
+        let mut r = rule(&[kind], vec![]);
+        r.when[0].watch = Some(Watch {
+            id: "9".into(),
+            name: "Checkout".into(),
+            over,
+        });
+        r.action = Action {
+            skill: None,
+            args: String::new(),
+            prompt: "do it".into(),
+            place: Place::NewWorktree,
+            ..action("")
+        };
+        r
+    }
+
+    fn only(r: Rule) -> (Uuid, Rules) {
+        let id = r.id;
+        let rules = Rules {
+            rules: vec![r],
+            ..Rules::default()
+        };
+        (id, rules)
+    }
+
+    fn texts(r: &Rules, s: &Store) -> Vec<(Option<String>, String)> {
+        let runs = view(r, s, |_| None).runs;
+        runs.into_iter().map(|v| (v.about, v.text)).collect()
+    }
+
+    #[test]
+    fn stories_that_come_together_wait_and_go_in_order() {
+        let (id, r) = only(story_rule(Kind::StoryAdded, 0));
+        let mut s = Store::default();
+        let epic = List::Epic("9".into());
+        assert!(!s.saw_stories(&r, &epic, &stories(1..=2), true, 0));
+        assert!(s.queued().is_empty(), "what was there starts nothing");
+        assert!(s.saw_stories(&r, &epic, &stories(1..=40), true, 0));
+        assert!(!s.saw_stories(&r, &epic, &stories(1..=40), true, 0));
+        assert_eq!(s.runs[&id].len(), 38, "none fell off the end");
+        let first = s.next_waiting(id).unwrap();
+        assert_eq!(first.key().as_deref(), Some("sc-3"));
+        s.drop_run(id, first.waited.unwrap());
+        assert_eq!(s.next_waiting(id).unwrap().key().as_deref(), Some("sc-4"));
+        // Off, and nothing starts when it is switched on again.
+        let mut off = r.clone();
+        off.rules[0].on = false;
+        s.keep_only(&off);
+        assert!(s.queued().is_empty());
+        assert!(!s.saw_stories(&r, &epic, &stories(1..=50), true, 0));
+    }
+
+    /// The decision of 2026-12-26: nothing starts later. An added story says nothing, the
+    /// others leave a run you can start yourself.
+    #[test]
+    fn what_came_while_the_app_was_closed_does_not_start() {
+        let epic = List::Epic("9".into());
+        let (_, r) = only(story_rule(Kind::StoryAdded, 0));
+        let mut s = Store::default();
+        s.saw_stories(&r, &epic, &stories(1..=1), false, 0);
+        assert!(!s.saw_stories(&r, &epic, &stories(1..=3), false, 0));
+        assert!(s.runs.is_empty());
+
+        let (_, r) = only(story_rule(Kind::StoryState, 0));
+        let state = List::State("9".into());
+        let mut s = Store::default();
+        s.saw_stories(&r, &state, &stories(1..=1), false, 0);
+        assert!(s.saw_stories(&r, &state, &stories(1..=2), false, 0));
+        assert!(s.queued().is_empty());
+        let run = view(&r, &s, |_| None).runs.remove(0);
+        assert_eq!(run.text, "Skipped, the app did not run");
+        assert!(run.again);
+    }
+
+    #[test]
+    fn a_story_that_comes_back_to_a_state_is_news() {
+        let (id, r) = only(story_rule(Kind::StoryState, 0));
+        let state = List::State("9".into());
+        let mut s = Store::default();
+        s.saw_stories(&r, &state, &stories(1..=1), true, 0);
+        let mut again = story(1);
+        again.moved = "t2".into();
+        assert!(s.saw_stories(&r, &state, &[again], true, 0));
+        assert_eq!(s.next_waiting(id).unwrap().on, Kind::StoryState);
+    }
+
+    /// One run for the lot, once for each time it goes over.
+    #[test]
+    fn an_epic_that_goes_over_its_number_is_one_run_with_every_open_story() {
+        let mut one = story_rule(Kind::EpicOver, 3);
+        one.action.prompt = "epic {epic}: {stories}".into();
+        assert_eq!(one.check(), Ok(()));
+        let act = one.action.clone();
+        let (id, r) = only(one);
+        let epic = List::Epic("9".into());
+        let mut s = Store::default();
+        s.saw_stories(&r, &epic, &stories(1..=3), true, 0);
+        let mut five = stories(1..=5);
+        five[0].done = true;
+        assert!(s.saw_stories(&r, &epic, &five, true, 0));
+        // While it waits, a sixth joins it.
+        five.push(story(6));
+        assert!(!s.saw_stories(&r, &epic, &five, true, 0));
+        assert_eq!(
+            texts(&r, &s),
+            [(Some("Checkout".into()), "Waits for its turn".into())]
+        );
+        let fire = s.next_waiting(id).unwrap();
+        assert_eq!(fire.key(), None, "no limit on how often");
+        assert_eq!(
+            act.line(Agent::Claude, None, fire.tracked.as_ref()),
+            "epic 9: 2, 3, 4, 5, 6"
+        );
+        s.drop_run(id, fire.waited.unwrap());
+        assert!(!s.saw_stories(&r, &epic, &stories(1..=2), true, 0));
+        assert!(s.saw_stories(&r, &epic, &stories(1..=4), true, 0));
+    }
+
+    #[test]
+    fn a_story_answers_its_conditions_and_counts_its_starts() {
+        let epic = |id: &str| Watch {
+            id: id.into(),
+            name: "Checkout".into(),
+            over: 0,
+        };
+        let f = Facts {
+            story: Some(story(1)),
+            ..Facts::default()
+        };
+        let holds = |t: Test| rule(&[Kind::StoryAdded], vec![t]).refusal(&f, None);
+        let kind = |is, kind: &str| Test::StoryType {
+            is,
+            kind: kind.into(),
+        };
+        let label = |is, label: &str| Test::StoryLabel {
+            is,
+            label: label.into(),
+        };
+        for yes in [
+            kind(true, "Bug"),
+            kind(false, "chore"),
+            label(true, "checkout"),
+            label(false, "x"),
+            Test::StoryOwner { is: Owner::Nobody },
+            Test::StoryEpic {
+                is: true,
+                watch: epic("9"),
+            },
+        ] {
+            assert_eq!(holds(yes.clone()), None, "{yes:?}");
+        }
+        assert_eq!(holds(kind(true, "chore")).unwrap(), "the story is a bug");
+        assert!(holds(Test::StoryOwner { is: Owner::Me }).is_some());
+        assert!(holds(Test::StoryEpic {
+            is: true,
+            watch: epic("8")
+        })
+        .is_some());
+
+        let r = story_rule(Kind::StoryAdded, 0);
+        let fire = Fire {
+            rule: r.id,
+            on: Kind::StoryAdded,
+            subject: None,
+            tracked: Some(Tracked::Story(story(1))),
+            waited: None,
+        };
+        let mut s = Store::default();
+        assert_eq!(s.decide(&r, &fire, &f), Ok(1));
+        s.counted(r.id, "sc-1");
+        assert!(s.decide(&r, &fire, &f).is_err());
+    }
+
+    #[test]
+    fn a_rule_about_stories_is_refused_what_only_a_pull_request_has() {
+        let why = |kind, change: &dyn Fn(&mut Rule)| {
+            let mut r = story_rule(kind, 3);
+            assert_eq!(r.check(), Ok(()));
+            change(&mut r);
+            r.check().expect_err("refused")
+        };
+        let added = Kind::StoryAdded;
+        assert!(why(added, &|r| r.when[0].watch = None).contains("epic"));
+        assert!(why(added, &|r| r.action.prompt = "{pr}".into()).contains("{story}"));
+        assert!(why(added, &|r| r.when.push(when(Kind::PrOpened))).contains("not to two"));
+        assert!(why(added, &|r| r.action.skill = Some("orchd:review".into())).contains("needs"));
+        let over = Kind::EpicOver;
+        assert!(why(over, &|r| r.action.place = Place::OwnWorktree).contains("worktree"));
+        assert!(why(over, &|r| r.action.prompt = "{story}".into()).contains("{epic}"));
+        assert!(why(over, &|r| r.conditions.push(Condition {
+            test: Test::SessionNone,
+            off: false
+        }))
+        .contains("fit"));
+    }
+
+    /// The counts were kept by number before a story had one, and a file keeps them.
+    #[test]
+    fn counts_from_an_older_file_are_still_read() {
+        let id = Uuid::new_v4();
+        let old = format!(r#"{{"counts":{{"{id}":{{"7":2}}}}}}"#);
+        let s: Store = serde_json::from_str(&old).unwrap();
+        assert_eq!(s.count(id, "7"), 2);
     }
 }
