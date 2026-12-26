@@ -419,6 +419,9 @@ export async function sandbox({
         // Read per call, not captured: a restart mints a new one.
         'x-orch-token': live?.token,
         origin: base,
+        // A kept connection outlives a restart: Node sent the first request after one down
+        // the line to the daemon that was gone, and the flow failed on ECONNRESET.
+        connection: 'close',
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,

@@ -62,5 +62,10 @@ export async function run(t) {
   }, { context, timeout: 40_000 })
   assert.equal(three[0].text, 'Skipped, its last session is not done')
   assert.equal(three[1].state, 'working')
+
+  // Closed on that agent: its run did not finish.
+  await t.restart()
+  assert.equal((await runs(rounds))[1].text, 'Stopped before it was done')
+  assert.equal((await runs(morning))[0].text, 'Finished')
   fs.rmSync(hold)
 }

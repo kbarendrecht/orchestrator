@@ -1243,6 +1243,11 @@ pub enum Now {
     Waiting,
     AtRest,
     Broken,
+    /// At its prompt with a turn that never ended: the app closed on it, or you
+    /// pressed Escape.
+    CutOff,
+    /// Cut off as well, and with nothing left to open.
+    Lost,
 }
 
 pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> View {
@@ -1274,9 +1279,16 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
                         Some(Now::Broken) => (RunState::Failed, "Stopped on an error".into()),
                         Some(Now::Waiting) => (RunState::Waiting, "Waits on you".into()),
                         _ if *green => (RunState::Done, "Checks are green".into()),
+                        Some(Now::CutOff | Now::Lost) => {
+                            (RunState::Failed, "Stopped before it was done".into())
+                        }
                         _ => (RunState::Done, "Finished".into()),
                     };
-                    (state, text, is.map(|_| *session))
+                    (
+                        state,
+                        text,
+                        is.filter(|n| *n != Now::Lost).map(|_| *session),
+                    )
                 }
             };
             runs.push(RunView {
@@ -1309,16 +1321,20 @@ pub(crate) fn now_of(s: &Session) -> Option<Now> {
         State::YourTurn { reason, .. } | State::BuildFailing { covers: reason, .. } => {
             Some(if reason.awaits_an_answer() {
                 Now::Waiting
+            } else if s.interrupted {
+                Now::CutOff
             } else {
                 Now::AtRest
             })
         }
         State::Error { .. } => Some(Now::Broken),
-        State::Exited | State::Archived { .. } => s.asleep.then_some(if s.inbox.is_empty() {
-            Now::AtRest
-        } else {
-            Now::Waking
-        }),
+        State::Exited | State::Archived { .. } => match (s.asleep, s.interrupted) {
+            (true, _) if !s.inbox.is_empty() => Some(Now::Waking),
+            (true, true) => Some(Now::CutOff),
+            (true, false) => Some(Now::AtRest),
+            (false, true) => Some(Now::Lost),
+            (false, false) => None,
+        },
     }
 }
 
@@ -1674,6 +1690,30 @@ mod tests {
             [("Waits on you".into(), true), ("Finished".into(), true)]
         );
         assert_eq!(texts(None)[0], ("Finished".into(), false));
+        let stopped = "Stopped before it was done".to_string();
+        assert_eq!(texts(Some(Now::CutOff))[0], (stopped.clone(), true));
+        assert_eq!(texts(Some(Now::Lost))[0], (stopped, false));
+    }
+
+    /// The app closed on a working agent, and its run said "Finished".
+    #[test]
+    fn a_turn_that_was_cut_off_is_not_finished() {
+        let turn = |reason| State::YourTurn {
+            since: std::time::SystemTime::now(),
+            reason,
+        };
+        let mut s = Session::new(Uuid::new_v4(), "w".into(), "/tmp".into(), None);
+        s.set_state(State::Working);
+        s.set_state(State::Exited);
+        assert_eq!(now_of(&s), Some(Now::Lost));
+        // Resumed at its prompt, with the rest of the turn still owed.
+        s.set_state(turn(TurnReason::Ready));
+        assert_eq!(now_of(&s), Some(Now::CutOff));
+        s.set_state(State::Working);
+        s.set_state(turn(TurnReason::TurnComplete));
+        assert_eq!(now_of(&s), Some(Now::AtRest));
+        s.set_state(State::Exited);
+        assert_eq!(now_of(&s), None);
     }
 
     /// Codex quit at its update menu, and the run said "Finished".

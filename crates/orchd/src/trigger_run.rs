@@ -281,7 +281,7 @@ async fn on_the_clock(app: &Arc<AppState>, rule: &Rule, pressed: bool) -> Result
             .iter()
             .filter_map(|id| inner.sessions.get(id))
             .find(|s| open(s))
-            .is_some_and(|s| !matches!(now_of(s), None | Some(Now::AtRest | Now::Broken)))
+            .is_some_and(|s| matches!(now_of(s), Some(Now::Working | Now::Waking | Now::Waiting)))
     };
     if busy && !pressed {
         bail!(InUse("its last session is not done"));

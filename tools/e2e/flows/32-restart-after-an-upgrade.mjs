@@ -42,6 +42,9 @@ export async function run(t) {
   t.setTurns(0)
   const { session: fresh } = await t.api('POST', '/api/worktree', { name: 'fresh' })
   await t.settled(fresh)
+  // The agent writes its line after the daemon knows it is up, so a busy machine counted
+  // it as a second start.
+  await until('the new session to be in the log', async () => spawns(t, fresh) > 0)
 
   await until('the two older sessions to be marked stale', async () =>
     (await t.session(a))?.agent_stale && (await t.session(b))?.agent_stale)

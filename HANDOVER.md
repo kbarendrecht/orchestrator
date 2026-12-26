@@ -78,5 +78,7 @@ The links are private to the owner of the account.
    "Works on it" until you answer the agent's question in its session.
 2. When a sleeping session cannot be resumed at all, its run says "Finished".
 3. The page was seen in Chrome only, not in the webview of the app.
-4. The clock was proven in flow 63 with the stand-in agent, not with a real one.
+4. The clock was proven with a real Claude session (2.1.355) on 2026-12-26: the start at
+   the minute, a new session the next time, the skip while the last one works, and a
+   missed time. Not with a real Codex.
 5. Step 3, stories. See `TODO.md`.
