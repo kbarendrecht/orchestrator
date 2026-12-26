@@ -1033,6 +1033,9 @@ pub struct View {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Now {
     Working,
+    /// Asleep with the rule's line in its inbox. It stays so when there is no memory to
+    /// wake it, until somebody clicks it.
+    Waking,
     Waiting,
     AtRest,
     Broken,
@@ -1061,6 +1064,9 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
                             (RunState::Working, format!("Works on attempt {attempt}"))
                         }
                         Some(Now::Working) => (RunState::Working, "Works on it".into()),
+                        Some(Now::Waking) => {
+                            (RunState::Working, "Waits until its session is awake".into())
+                        }
                         Some(Now::Broken) => (RunState::Failed, "Stopped on an error".into()),
                         Some(Now::Waiting) => (RunState::Waiting, "Waits on you".into()),
                         _ if *green => (RunState::Done, "Checks are green".into()),
@@ -1095,7 +1101,7 @@ pub(crate) fn now_of(s: &Session) -> Option<Now> {
         State::YourTurn {
             reason: TurnReason::Ready,
             ..
-        } if !s.has_conversation() => Some(Now::Working),
+        } if !s.has_conversation() || !s.inbox.is_empty() => Some(Now::Working),
         State::YourTurn { reason, .. } | State::BuildFailing { covers: reason, .. } => {
             Some(if reason.awaits_an_answer() {
                 Now::Waiting
@@ -1104,7 +1110,11 @@ pub(crate) fn now_of(s: &Session) -> Option<Now> {
             })
         }
         State::Error { .. } => Some(Now::Broken),
-        State::Exited | State::Archived { .. } => s.asleep.then_some(Now::AtRest),
+        State::Exited | State::Archived { .. } => s.asleep.then_some(if s.inbox.is_empty() {
+            Now::AtRest
+        } else {
+            Now::Waking
+        }),
     }
 }
 
@@ -1456,6 +1466,27 @@ mod tests {
             [("Waits on you".into(), true), ("Finished".into(), true)]
         );
         assert_eq!(texts(None)[0], ("Finished".into(), false));
+    }
+
+    /// A sleeper that was given a line, and had not read it, was called finished.
+    #[test]
+    fn a_session_with_the_line_unread_is_not_finished() {
+        let mut s = Session::new(Uuid::new_v4(), "w".into(), "/tmp".into(), None);
+        s.set_state(State::Exited);
+        s.asleep = true;
+        assert_eq!(now_of(&s), Some(Now::AtRest));
+        s.inbox.push("look at #1".into());
+        assert_eq!(now_of(&s), Some(Now::Waking));
+
+        s.asleep = false;
+        s.had_a_turn = true;
+        s.set_state(State::YourTurn {
+            since: std::time::SystemTime::now(),
+            reason: TurnReason::Ready,
+        });
+        assert_eq!(now_of(&s), Some(Now::Working), "up, and about to be typed");
+        s.inbox.clear();
+        assert_eq!(now_of(&s), Some(Now::AtRest));
     }
 
     #[test]

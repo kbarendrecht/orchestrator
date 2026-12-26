@@ -24,7 +24,7 @@ Both links are private to the owner of the account.
 | Claude and Codex usage | `crates/orchd-repo/src/usage.rs` |
 | The status line that delivers the Claude usage | `orch status-line`, in `crates/orchd-serve/src/bin/orch.rs` |
 | The page | `web/js/automations.js`, `#autopage` in `web/index.html`, "automations" in `web/app.css` |
-| The flow | `tools/e2e/flows/61-automations.mjs`, and a section in `tools/e2e/page.mjs` |
+| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, and a section in `tools/e2e/page.mjs` |
 
 ## Decided by the user
 
@@ -34,7 +34,7 @@ Both links are private to the owner of the account.
 - A condition that is not true means that the rule does not start, always.
 - A way back from the editor to the table, and from a run's session to its rule.
 
-## Decided while building, not yet confirmed by the user
+## Decided while building, confirmed by the user on 2026-12-26
 
 - There is no config flag. The page is always there, and does nothing without a rule.
 - A session that the rule started itself gets the next line at its prompt. From the
@@ -60,8 +60,6 @@ Both links are private to the owner of the account.
 1. Not proven against a real agent: a rule that starts a real Claude session, and the
    status line in a real session. The flow uses a stand-in agent. The payload of the
    status line was measured with Claude Code 2.1.355.
-2. No flow covers these paths: a rule that wakes a sleeping session, the second and
-   third attempt in the rule's own session, a review trigger, a Codex rule.
+2. When a sleeping session cannot be resumed at all, its run says "Finished".
 3. The page was seen in Chrome only, not in the webview of the app.
-4. The user has not confirmed the list above.
-5. Step 2, a clock trigger. Step 3, stories. See `TODO.md`.
+4. Step 2, a clock trigger. Step 3, stories. See `TODO.md`.

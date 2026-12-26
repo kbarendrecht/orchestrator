@@ -194,9 +194,9 @@ function iconButton(glyph, label, run) {
   return b;
 }
 
-/** @param {string} label @param {() => void} run @param {boolean} [main] */
-function button(label, run, main = false) {
-  const b = el('button', 'autob' + (main ? ' main' : ''), label);
+/** @param {string} label @param {() => void} run */
+function button(label, run) {
+  const b = el('button', 'autob', label);
   b.type = 'button';
   b.onclick = run;
   return b;
@@ -388,7 +388,7 @@ function drawList() {
   if (unchanged(drawnList, [now, runs, state.at, new Date().toDateString()])) return;
   $('autolist').hidden = false;
   $('autoedit').hidden = true;
-  drawTop([el('span', 'autohere', 'Automations')], now.rules.length ? [button('New rule', newRule, true)] : []);
+  drawTop([el('span', 'autohere', 'Automations')], now.rules.length ? [button('New rule', newRule)] : []);
   if (!now.rules.length) {
     $('autolist').replaceChildren(emptyState({
       glyph: [GLYPH.bolt ?? ''],
@@ -574,7 +574,7 @@ function drawActs() {
   const fit = () => { name.style.width = `${Math.min(300, Math.max(90, name.value.length * 7 + 26))}px`; };
   fit();
   name.oninput = () => { d.name = name.value; fit(); moved(); };
-  const go = button('Save', () => void saveDraft(), true);
+  const go = button('Save', () => void saveDraft());
   go.id = 'autosave';
   const known = saved(d.id);
   const acts = /** @type {HTMLElement[]} */ ([go]);

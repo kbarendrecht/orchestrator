@@ -1809,7 +1809,6 @@ body.autoopen #fileshead{display:none}
   color:var(--text);font-size:var(--t-body);white-space:nowrap;
 }
 .autob:hover{border-color:var(--dim)}
-.autob.main{background:var(--text);border-color:var(--text);color:var(--bg);font-weight:500}
 .autob[hidden]{display:none}
 .autoib{
   display:inline-flex;align-items:center;justify-content:center;flex:none;
