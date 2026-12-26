@@ -108,6 +108,20 @@ export async function run(t) {
   await answer(naming, 'decline')
   assert.notEqual((await t.session(parent)).title, 'me', 'a no renamed it anyway')
 
+  // A standing yes (#82): later names go without a question, until the person closes
+  // the session. Closing goes through the real exit, which the unit test does not.
+  const { session: kept } = await t.api('POST', '/api/worktree', { name: 'kept' })
+  await t.settled(kept)
+  const name = (n) => t.api('POST', `/api/session/${parent}/spawned/${kept}/name`, { name: n })
+  await answer(await name('open'), 'approve-always')
+  assert.equal((await name('open')).name, 'open')
+  assert.equal((await name('merged')).name, 'merged')
+  await t.api('POST', `/api/session/${kept}/kill`)
+  await until('the kept session to end', async () => !(await t.session(kept))?.alive)
+  const after = await name('closed')
+  assert.equal(after.asked, true, 'the yes outlived the session')
+  await answer(after, 'decline')
+
   // 4. And the undo takes the tree with it, so a spawn you regret leaves no
   //    checkout on disk with nothing in the rail pointing at it.
   const killed = await t.api('POST', `/api/session/${parent}/spawned/${fixer.session}/discard`)

@@ -1802,6 +1802,25 @@ try {
   check(!(await page.$eval('#rail .sess[data-id]', (r) => r.hasAttribute('data-menu-open'))),
     'and loses the mark when the menu closes')
 
+  /* **One yes for every later rename (#82).** The box offers it, and the next rename
+     goes without a question. On its own session: an answer puts the row to work, and
+     the stand-in never stops. */
+  {
+    await page.keyboard.press('Escape')
+    const { session: id } = await t.api('POST', '/api/worktree', { name: 'renamed' })
+    await t.settled(id)
+    const row = `#rail .sess[data-id="${id}"]`
+    const rename = (name) => t.api('POST', `/api/session/${id}/spawned/${id}/name`, { name })
+    await page.click(row)
+    await rename('open')
+    await page.click('#oq .oqopt:has-text("Allow every rename")', { timeout: 5000 }).catch(() => {})
+    await page.waitForSelector('#oq', { state: 'hidden', timeout: 5000 }).catch(() => {})
+    check((await rename('merged')).name === 'merged', 'one yes in the box covers the next rename')
+    await t.api('POST', `/api/session/${id}/delete`)
+    await page.waitForSelector(row, { state: 'detached', timeout: 5000 })
+    await page.click('#rail .sess[data-id]')
+  }
+
   /* **A session's PRs, edited from the PRs tab.** "Link a PR" opens an input that
      takes a number the way a person writes one, the snapshot carries it, a row
      appears, the tab counts it, and the row's x takes it off again. The daemon

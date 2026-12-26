@@ -475,6 +475,8 @@ struct Carried {
     /// [`Self::created_at`]. Carried on a fork too: a fork of a spawned session is
     /// still that parent's to undo.
     spawned_by: Option<SessionId>,
+    /// Resume only: the yes was about that session, and a fork is another one.
+    rename_grants: Vec<SessionId>,
     spawn_cut_worktree: bool,
     /// The model and effort, on both: the agent keeps neither across a resume, and
     /// a fork continues the same work.
@@ -555,6 +557,7 @@ impl Carried {
             prs,
             prs_unlinked,
             spawned_by,
+            rename_grants,
             spawn_cut_worktree,
             launch,
             arrival_notice,
@@ -611,6 +614,11 @@ impl Carried {
             notice: arrival_notice.clone(),
             name: if fork { None } else { name.clone() },
             spawned_by: *spawned_by,
+            rename_grants: if fork {
+                Vec::new()
+            } else {
+                rename_grants.clone()
+            },
             spawn_cut_worktree: *spawn_cut_worktree,
             launch: launch.clone(),
             // A *new* fork is not itself forked from anything the parent records —
@@ -667,6 +675,7 @@ impl Carried {
             session.created_at = began;
         }
         session.spawned_by = self.spawned_by;
+        session.rename_grants = self.rename_grants;
         session.spawn_cut_worktree = self.spawn_cut_worktree;
         session.launch = self.launch;
         session.forked_from = self.forked_from;
@@ -2112,6 +2121,12 @@ pub(crate) fn watch_session_exit(app: Arc<AppState>, id: SessionId, handle: Arc<
                         tracing::warn!(session = %id, "killed by a signal orchd did not send; resume it from its pane");
                     }
                     coming_back = s.asleep || s.killed.is_some();
+                    // Ended by itself. A deliberate stop is a restart, a move, a sleep
+                    // or the app closing as often as a close, and `api::kill_session`
+                    // ends the grants for the close.
+                    let over = !coming_back
+                        && !handle.stopped_deliberately()
+                        && !app.shutting_down.load(std::sync::atomic::Ordering::SeqCst);
                     // An exit is an answer too: whatever auto-resume meant for
                     // this session, it has run and stopped since.
                     app.resume_settled(id);
@@ -2148,6 +2163,9 @@ pub(crate) fn watch_session_exit(app: Arc<AppState>, id: SessionId, handle: Arc<
                         }
                     } else if unread && inner.triggers.started(id) {
                         inner.with_triggers("a session did not wake", |s, _| s.never_woke(id));
+                    }
+                    if over {
+                        inner.end_rename_grants(id);
                     }
                     Some(ws)
                 }
@@ -3303,6 +3321,7 @@ mod tests {
         prev.arrival_notice = Some("moved while you were away".into());
         prev.name = Some("the one you named".into());
         prev.spawned_by = Some(parent);
+        prev.rename_grants = vec![parent];
         prev.spawn_cut_worktree = true;
         prev.forked_from = Some(parent);
         prev.pr = Some(41);
@@ -3326,6 +3345,7 @@ mod tests {
         );
         assert_eq!(next.name.as_deref(), Some("the one you named"));
         assert_eq!(next.spawned_by, Some(parent), "who spawned it");
+        assert_eq!(next.rename_grants, [parent], "who may rename it");
         assert!(next.spawn_cut_worktree, "whether that spawn cut the tree");
         assert_eq!(next.forked_from, Some(parent), "that it was forked");
         assert_eq!(next.pr, Some(41), "the PR it was about");

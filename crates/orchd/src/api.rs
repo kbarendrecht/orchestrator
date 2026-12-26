@@ -502,6 +502,9 @@ pub async fn kill_session(
         })
         .await
         .flatten();
+    // Closed by the person, so a standing rename permission is over too. Here because the
+    // exit watcher cannot tell this stop from a restart's, which keeps it.
+    app.inner.write().await.end_rename_grants(id);
     if let Some(ws) = dismissed {
         crate::spawn::left_workspace(&app, &ws).await;
         app.notify().await;
@@ -658,8 +661,9 @@ fn clean_name(given: Option<&str>) -> Option<String> {
 /// [`discard_spawned`] and for the same reason: this route is on the ask token,
 /// and the SPA's own [`rename_session`] reaches every session, including the one
 /// you are sitting in. Any other session, the caller's own included, is a question
-/// to the person first ([`approve`]), and the yes covers that exact name. The check
-/// reads `spawned_by` from the record, never from the body.
+/// to the person first ([`approve`]). A yes covers that exact name once, or every later
+/// name for that session when they pick [`APPROVE_ALWAYS`]. The check reads
+/// `spawned_by` and `rename_grants` from the record, never from the body.
 pub async fn name_spawned(
     State(app): State<Arc<AppState>>,
     Path((id, child)): Path<(Uuid, Uuid)>,
@@ -674,7 +678,7 @@ pub async fn name_spawned(
             .sessions
             .get(&child)
             .ok_or_else(|| crate::state::no_such_session(child))?;
-        if s.spawned_by != Some(id) {
+        if s.spawned_by != Some(id) && !s.rename_grants.contains(&id) {
             let label = s.label().unwrap_or("an untitled session").to_string();
             let question = match &name {
                 Some(n) => format!("This session wants to rename \"{label}\" to \"{n}\". Rename it?"),
@@ -845,6 +849,7 @@ async fn forget_session(app: &Arc<AppState>, id: SessionId) -> anyhow::Result<()
 
     {
         let mut inner = app.inner.write().await;
+        inner.end_rename_grants(id);
         inner.sessions.remove(&id);
     }
     // What the exit watcher does once a session leaves, which it skips when this
@@ -948,8 +953,12 @@ pub async fn discard_spawned(
     Ok(Json(out))
 }
 
-/// The two option values [`approve`] offers, and the one a yes carries.
+/// The option values [`approve`] offers, and the ones a yes carries.
 pub const APPROVE: &str = "approve";
+/// A yes to this rename and to every later one of that session by the same caller.
+/// Offered on a rename and on nothing else, because a name is the one thing here that
+/// a wrong yes does not cost you.
+pub const APPROVE_ALWAYS: &str = "approve-always";
 pub const DECLINE: &str = "decline";
 
 /// Spend a yes the person gave for exactly `act`, or put the question to them.
@@ -982,20 +991,29 @@ fn approve(
         thread_id: None,
         question,
         detail: Some(detail.to_string()),
-        options: vec![
-            crate::model::InteractionOption {
+        options: [
+            Some(crate::model::InteractionOption {
                 value: APPROVE.to_string(),
                 label: "Allow it".to_string(),
                 sub: "this once".to_string(),
                 free: false,
-            },
-            crate::model::InteractionOption {
+            }),
+            matches!(act, Approval::Rename(..)).then(|| crate::model::InteractionOption {
+                value: APPROVE_ALWAYS.to_string(),
+                label: "Allow every rename".to_string(),
+                sub: "of that session, until one of the two closes".to_string(),
+                free: false,
+            }),
+            Some(crate::model::InteractionOption {
                 value: DECLINE.to_string(),
                 label: "Refuse".to_string(),
                 sub: "nothing changes".to_string(),
                 free: false,
-            },
-        ],
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         asked_at: std::time::SystemTime::now(),
         answer: None,
         answer_text: None,
@@ -1727,9 +1745,24 @@ pub async fn answer(
                 asked.granted = true;
             }
         }
+        let mut standing = None;
+        if body.answer == APPROVE_ALWAYS {
+            // Taken whole: the standing yes covers the call that follows, and a spare
+            // single one would outlive it.
+            if let Some(asked) = s.approval_ask.take_if(|k| k.id == body.ask) {
+                if let Approval::Rename(target, _) = asked.act {
+                    standing = Some(target);
+                }
+            }
+        }
         // Answered, so it is going again. `Stop` will correct this if the turn
         // ends for real a moment later.
         s.set_state(crate::model::State::Working);
+        if let Some(t) = standing.and_then(|t| inner.sessions.get_mut(&t)) {
+            if !t.rename_grants.contains(&id) {
+                t.rename_grants.push(id);
+            }
+        }
     }
     app.answered.notify_waiters();
     app.notify().await;
@@ -5978,6 +6011,57 @@ mod tests {
                 Some("story 43")
             );
             assert_eq!(inner.sessions[&caller].name.as_deref(), Some("story 43"));
+        }
+
+        // The standing yes (#82): the next name of that session goes without a
+        // question, another session still asks, and it ends when either of the two is
+        // closed.
+        for end in ["target closed", "caller closed"] {
+            app.inner
+                .write()
+                .await
+                .sessions
+                .get_mut(&caller)
+                .unwrap()
+                .interaction = None;
+            let asked = rename(someone_elses, "open")
+                .await
+                .unwrap_or_else(|e| panic!("{:#}", e.0))
+                .0;
+            assert_eq!(asked["asked"], true, "asks first: {end}");
+            let _ = answer(
+                State(app.clone()),
+                Path(caller),
+                Json(AnswerBody {
+                    ask: asked["ask"].as_str().unwrap().parse().unwrap(),
+                    answer: APPROVE_ALWAYS.into(),
+                    text: None,
+                }),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{:#}", e.0));
+            for name in ["open", "reviewed", "merged"] {
+                let done = rename(someone_elses, name)
+                    .await
+                    .unwrap_or_else(|e| panic!("{:#}", e.0))
+                    .0;
+                assert_eq!(done["name"], name, "{end}");
+            }
+            let own = rename(caller, "me")
+                .await
+                .unwrap_or_else(|e| panic!("{:#}", e.0))
+                .0;
+            assert_eq!(own["asked"], true, "the yes was for one session: {end}");
+            match end {
+                "target closed" => app.inner.write().await.end_rename_grants(someone_elses),
+                _ => app.inner.write().await.end_rename_grants(caller),
+            }
+            assert!(
+                app.inner.read().await.sessions[&someone_elses]
+                    .rename_grants
+                    .is_empty(),
+                "{end}"
+            );
         }
 
         // Blank clears it, so the row falls back to the ai-title.

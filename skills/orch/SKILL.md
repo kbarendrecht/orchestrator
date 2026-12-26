@@ -17,7 +17,7 @@ Then none of this applies, and you must not simulate it.
 | | |
 | --- | --- |
 | `orch new` | Start another session, in a worktree of its own or a free one you name; in another project of the app after the user says yes |
-| `orch kill` | End a session: your own spawns at once, any other after the user says yes |
+| `orch kill` | End a session: your own spawns at once, any other after the user says yes, which can cover every later rename of it |
 | `orch rename` | Name a session once you know what its work is: your own spawns at once, any other after the user says yes |
 | `orch teardown` | Remove a worktree once it is done: one your spawns used at once, any other after the user says yes |
 | `orch ls` | The sessions, their state, their branch and their path |

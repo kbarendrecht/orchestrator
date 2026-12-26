@@ -174,7 +174,8 @@ Quote a name with spaces in it. An empty name (\"\") clears it, and the title
 goes back to the agent's own.
 
 A session you spawned is renamed at once. Any other, your own included, is a
-question to the user first, in the app's ask box. Blocks until they answer.
+question to the user first, in the app's ask box. Blocks until they answer. They
+can allow every later rename of that session by you, until one of you closes.
 
 A name is one line in the rail, so it is cut at 80 characters.
 ";
@@ -918,7 +919,7 @@ fn approved_post(
         return Ok(Some(v));
     };
     let (answer, _) = await_answer(base, me, token, ask)?;
-    if answer != orchd::api::APPROVE {
+    if answer != orchd::api::APPROVE && answer != orchd::api::APPROVE_ALWAYS {
         return Ok(None);
     }
     Ok(Some(reply(&http("POST", url, token, body)?)?))

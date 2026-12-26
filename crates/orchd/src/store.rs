@@ -170,6 +170,9 @@ pub struct SessionRecord {
     /// rid of is exactly the kind that outlives the daemon that made it.
     #[serde(default)]
     pub spawned_by: Option<SessionId>,
+    /// See [`crate::model::Session::rename_grants`].
+    #[serde(default)]
+    pub rename_grants: Vec<SessionId>,
     #[serde(default)]
     pub spawn_cut_worktree: bool,
     /// Persisted because the agent does not keep it across a resume. See
@@ -220,6 +223,7 @@ impl SessionRecord {
             prs,
             prs_unlinked,
             spawned_by,
+            rename_grants,
             spawn_cut_worktree,
             launch,
             arrival_notice,
@@ -285,6 +289,7 @@ impl SessionRecord {
             branch: branch.clone(),
             arrival_notice: arrival_notice.clone(),
             spawned_by: *spawned_by,
+            rename_grants: rename_grants.clone(),
             spawn_cut_worktree: *spawn_cut_worktree,
             launch: launch.clone(),
             agent: *agent,
@@ -322,6 +327,7 @@ impl SessionRecord {
         s.branch = self.branch;
         s.arrival_notice = self.arrival_notice;
         s.spawned_by = self.spawned_by;
+        s.rename_grants = self.rename_grants;
         s.spawn_cut_worktree = self.spawn_cut_worktree;
         s.launch = self.launch;
         s.agent = self.agent;
@@ -2036,6 +2042,7 @@ mod tests {
                 branch: None,
                 arrival_notice: None,
                 spawned_by: None,
+                rename_grants: Vec::new(),
                 spawn_cut_worktree: false,
                 launch: Default::default(),
                 agent: crate::agent::Agent::Claude,
@@ -2955,6 +2962,7 @@ mod tests {
             None,
         );
         s.spawned_by = Some(parent);
+        s.rename_grants = vec![parent];
         s.spawn_cut_worktree = true;
         s.launch = crate::agent::Launch {
             model: Some("haiku".into()),
@@ -2962,6 +2970,7 @@ mod tests {
         };
         let back = SessionRecord::of(&s).restore();
         assert_eq!(back.spawned_by, Some(parent));
+        assert_eq!(back.rename_grants, [parent]);
         assert!(back.spawn_cut_worktree);
         assert_eq!(back.launch, s.launch, "and the model and effort it runs on");
 

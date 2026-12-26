@@ -580,6 +580,15 @@ pub async fn teardown(app: &Arc<AppState>, workspace: &str) -> Result<Preflight>
                 s.set_state(State::Archived { resumable });
             }
         }
+        let gone: Vec<_> = inner
+            .sessions
+            .values()
+            .filter(|s| s.workspace == workspace)
+            .map(|s| s.id)
+            .collect();
+        for id in gone {
+            inner.end_rename_grants(id);
+        }
     }
     app.notify().await;
     Ok(pf)

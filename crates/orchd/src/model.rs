@@ -894,6 +894,14 @@ pub struct Session {
     /// to the person first, or an agent that misread an id could end the
     /// conversation you were sitting in.
     pub spawned_by: Option<SessionId>,
+    /// The sessions that may `orch rename` this one without asking each time (#82).
+    ///
+    /// A session that keeps other names up to date asked for every change, and the
+    /// person clicked yes to the same thing all day. There is no way to take it back but
+    /// to close one of the two, which was decided: a wrong name costs a rename. A rename
+    /// only: `orch kill` and `teardown` stay a question every time. Persisted, and
+    /// ended by [`crate::state::Inner::end_rename_grants`].
+    pub rename_grants: Vec<SessionId>,
     /// Whether that same `orch new` cut the worktree this session sits in.
     ///
     /// Separate from [`Session::spawned_by`] because it decides a *destructive*
@@ -1069,6 +1077,7 @@ impl Session {
             last_tool: None,
             prompted_pass: None,
             spawned_by: None,
+            rename_grants: Vec::new(),
             spawn_cut_worktree: false,
             launch: Default::default(),
             outside_grants: Vec::new(),

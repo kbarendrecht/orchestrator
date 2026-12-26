@@ -570,6 +570,18 @@ fn mixed_session_ids(inner: &Inner) -> u64 {
 }
 
 impl Inner {
+    /// Drop every standing rename permission this session gave or holds: it ended, and
+    /// the yes was "until one of the two closes". See
+    /// [`crate::model::Session::rename_grants`].
+    pub fn end_rename_grants(&mut self, id: SessionId) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            s.rename_grants.clear();
+        }
+        for s in self.sessions.values_mut() {
+            s.rename_grants.retain(|by| *by != id);
+        }
+    }
+
     /// Refuse an agent this checkout cannot run.
     ///
     /// **Every spawn asks, not only a new one.** A resume, a fork, a restart and
