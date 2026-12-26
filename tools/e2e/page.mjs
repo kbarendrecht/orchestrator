@@ -111,6 +111,16 @@ try {
 
   browser = await chromium.launch({ channel: 'chrome', args: ['--no-sandbox'] })
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  /* **Playwright does not poll an async predicate**: its promise is truthy, so the wait
+     ends on the first read, whatever it resolves to. Nine waits here were that, one of
+     them failed CI at random, and the ones that only asked "did it end" could not fail.
+     Thrown rather than rejected, so a `.catch` on the wait cannot hide it. */
+  const poll = (fn, opts) => until('the page', () => page.evaluate(fn), opts)
+  const plainWait = page.waitForFunction.bind(page)
+  page.waitForFunction = (fn, ...rest) => {
+    if (fn.constructor.name === 'AsyncFunction') throw new Error('waitForFunction reads an async predicate once; use poll')
+    return plainWait(fn, ...rest)
+  }
   page.on('pageerror', (e) => {
     console.error('  page error:', e.message)
     failed = true
@@ -158,7 +168,7 @@ try {
         code,
       }
     })
-    await page.waitForFunction(async () => (await import('/js/core.js')).terms.size > 0, null, { timeout: 15_000 })
+    await poll(async () => (await import('/js/core.js')).terms.size > 0, { timeout: 15_000 })
     const before = await sizes()
     await page.keyboard.press(chord('='))
     const zoomed = await sizes()
@@ -866,31 +876,31 @@ try {
   check(JSON.stringify(swatchCount) === '["8+1"]',
     `the page holds that project's eight colours and a picker, got ${JSON.stringify(swatchCount)}`)
   await page.click('#setcolour .settings-row:first-child .cosw-b:nth-child(5)')
-  const bandPicked = await page.waitForFunction(async () => {
+  const bandPicked = await poll(async () => {
     const core = await import('/js/core.js')
     const pressed = document.querySelector('#setcolour .settings-row:first-child .cosw-b:nth-child(5)')?.getAttribute('aria-pressed')
     return core.CHECKOUTS[0]?.band === 5 && pressed === 'true' || null
-  }, null, { timeout: 5000 }).then(() => true, () => false)
+  }, { timeout: 5000 }).then(() => true, () => false)
   check(bandPicked, 'picking rose stores band 5 for the project and shows it pressed')
   /* A colour of your own replaces the band, and a drawn badge wears it. Gradient
      first, because on auto a checkout with a GitHub remote shows its owner's
      avatar and has no hue at all. The picker is the platform's, so the test sets
      the input's value the way it would. */
   await page.click('#seticon .opsegb:nth-child(2)')
-  await page.waitForFunction(async () => (await import('/js/core.js')).CHECKOUTS[0]?.icon === 'gradient', null, { timeout: 5000 }).catch(() => {})
+  await poll(async () => (await import('/js/core.js')).CHECKOUTS[0]?.icon === 'gradient', { timeout: 5000 }).catch(() => {})
   await page.$eval('#setcolour .settings-row:first-child .cosw-own', (i) => {
     const input = /** @type {HTMLInputElement} */ (i)
     input.value = '#3366cc'
     input.dispatchEvent(new Event('change'))
   })
-  const ownPicked = await page.waitForFunction(async () => {
+  const ownPicked = await poll(async () => {
     const core = await import('/js/core.js')
     const own = document.querySelector('#setcolour .settings-row:first-child .cosw-own')
     const badge = document.querySelector('#setbadge .co-badge')
     const stop = badge?.querySelector('linearGradient stop')?.getAttribute('stop-color') ?? ''
     return core.CHECKOUTS[0]?.colour === '#3366cc' && !core.CHECKOUTS[0]?.band
       && own?.classList.contains('on') && stop.startsWith('hsl(220 ') || null
-  }, null, { timeout: 5000 }).then(() => true, () => false)
+  }, { timeout: 5000 }).then(() => true, () => false)
   check(ownPicked, 'a picked colour replaces the band, and the badge takes its hue')
   /* The gradient's initial is white, so every stop it can draw is darkened until
      white reads on it, whatever hue a path or a pick gives. 4.5 is WCAG's bar for
@@ -916,10 +926,10 @@ try {
   check(!unreadable.length, `a badge's initial reads on every hue, got ${unreadable.length} below 4.5: ${unreadable.slice(0, 6).join(' ')}`)
   await page.click('#setcolour .settings-row:first-child .cosw-auto')
   await page.click('#seticon .opsegb:first-child')
-  await page.waitForFunction(async () => {
+  await poll(async () => {
     const c = (await import('/js/core.js')).CHECKOUTS[0]
     return !c?.band && !c?.icon || null
-  }, null, { timeout: 5000 }).catch(() => {})
+  }, { timeout: 5000 }).catch(() => {})
   await page.click('#setclose')
   await page.waitForTimeout(300)
   /* The rail header's "colour and icon…" lands on that page. One project draws no header to
@@ -1556,11 +1566,11 @@ try {
   check(await page.evaluate(() => document.querySelectorAll('.arcfield').length === 1 && !document.querySelector('#rail .arcfield')),
     'there is one search field, above the scroller')
   await page.click('#railsearch .arcfield')
-  const fieldOpens = await page.waitForFunction(async () => {
+  const fieldOpens = await poll(async () => {
     const box = document.querySelector('.cpal:not([hidden])')
     const pill = box?.querySelector('.cpal-scope')
     return !!box && pill instanceof HTMLElement && pill.hidden || null
-  }, null, { timeout: 5000 }).then(() => true, () => false)
+  }, { timeout: 5000 }).then(() => true, () => false)
   check(fieldOpens, 'the field opens the palette, with no project pill for a single project')
   await page.keyboard.press('Escape')
 
@@ -4456,13 +4466,13 @@ try {
   check(!!split && split.gone, `and the note it asked is gone, got ${JSON.stringify(split)}`)
   /* The note, told to the session: the pty echoes it back, so the terminal's own
      buffer is where it shows up. */
-  const told = await page.waitForFunction(async () => {
+  const told = await poll(async () => {
     const core = await import('/js/core.js')
     const term = await import('/js/term.js')
     const s = core.currentSession()
     const text = s ? term.readTerm(core.activeCheckout(), `session:${s.id}`, 40) : null
     return text && text.includes('other.md:2') && text.includes('why is this here') ? text : null
-  }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
+  }, { timeout: 5000 }).catch(() => null)
   check(!!told, 'Ask now types other.md:2 and the question into the session')
   await page.click('#termwrap .termhost:not([hidden])').catch(() => {})
   // In the split's terminal, Escape is the agent's interrupt, never a close.
@@ -4528,12 +4538,12 @@ try {
       await Diff.open('README.md')
     })
     // The daemon sees the write on its own clock, so the diff is asked again until it does.
-    await page.waitForFunction(async () => {
+    await poll(async () => {
       if (document.querySelector('#diffbody .ln.del')) return true
       const Diff = await import('/js/diff.js')
       await Diff.loadFile('README.md')
       return false
-    }, null, { timeout: 10_000, polling: 500 }).catch(() => {})
+    }, { timeout: 10_000, every: 500 }).catch(() => {})
     const del = '#diffbody .ln.del[data-side="old"]'
     await page.hover(del, { timeout: 5000 }).catch(() => {})
     await page.click(`${del} > .nplus`).catch(() => {})
@@ -4552,14 +4562,14 @@ try {
     await page.waitForFunction(() => !document.getElementById('ovnotes')?.hidden, null, { timeout: 3000 }).catch(() => {})
     await page.click('#ovnotes')
     await page.click('.notelist .notelist-foot .head-btn').catch(() => {})
-    const sent = await page.waitForFunction(async () => {
+    const sent = await poll(async () => {
       const core = await import('/js/core.js')
       const term = await import('/js/term.js')
       const s = core.currentSession()
       const text = s ? term.readTerm(core.activeCheckout(), `session:${s.id}`, 60) : null
       return text && text.includes('Review notes') && text.includes('(removed:') && text.includes('why removed')
         && document.getElementById('ovnotes')?.hidden ? text : null
-    }, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null)
+    }, { timeout: 5000 }).catch(() => null)
     check(!!sent, 'Send types the batch with the removed line into the session, and the note goes')
 
     /* A note kept and not sent stays when the diff closes: only Send sends.
