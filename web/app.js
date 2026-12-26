@@ -1912,8 +1912,12 @@ for (const ev of /** @type {const} */ (['pointerdown', 'wheel'])) {
 
 /** Whether a key was pressed in the session's terminal while it sits under a
  *  diff or a file (#52). The overlays used to cover the pty, so their keys could
- *  claim chords the terminal needs; with the split up they must not. */
-const inSplit = (/** @type {KeyboardEvent} */ e) => document.body.classList.contains('agentsplit')
+ *  claim chords the terminal needs; with the split up they must not.
+ *
+ *  **Open, not only there.** Collapsed, the terminal is hidden but keeps the focus
+ *  for a frame or two, and an Escape in that time interrupted the agent and left
+ *  the file open. */
+const inSplit = (/** @type {KeyboardEvent} */ e) => document.body.classList.contains('agentsplit-open')
   && !!/** @type {HTMLElement} */ (e.target).closest?.('#termwrap');
 
 function keymap(/** @type {KeyboardEvent} */ e) {

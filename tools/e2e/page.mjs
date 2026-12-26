@@ -754,16 +754,17 @@ try {
   /* **MOD+Enter submits from a field** (#45): from a textarea, where Enter is a
      newline, it is the only way, and the handler is the same for every field in
      the form, so a plain field holds it. Saved means the unsaved flag clears with
-     the typing still in the box; then put back the same way. */
-  await dirtyAfter('#setretain', plus(3))
-  await page.press('#setretain', `${MOD_KEY}+Enter`)
-  await page.waitForTimeout(400)
-  check(await page.$eval('#setdiscard', (b) => b.hidden)
-    && await page.$eval('#setretain', (i) => i.value) === plus(3),
-    'MOD+Enter in a settings field saves')
-  await dirtyAfter('#setretain', was)
-  await page.press('#setretain', `${MOD_KEY}+Enter`)
-  await page.waitForTimeout(400)
+     the typing still in the box; then put back the same way. Waited for, because a
+     save is a write and a read back, and a CI runner took longer than a fixed 400ms. */
+  const savedAs = async (/** @type {string} */ value) => {
+    await dirtyAfter('#setretain', value)
+    await page.press('#setretain', `${MOD_KEY}+Enter`)
+    await page.waitForSelector('#setdiscard', { state: 'hidden', timeout: 5000 }).catch(() => {})
+    return await page.$eval('#setdiscard', (b) => b.hidden)
+      && await page.$eval('#setretain', (i) => i.value) === value
+  }
+  check(await savedAs(plus(3)), 'MOD+Enter in a settings field saves')
+  check(await savedAs(was), 'and saves the old value back')
 
   /* **The review queue's source shows the fields it uses and no others.** Three
      sources, two of which have fields, and the fields are *hidden* rather than
@@ -4133,8 +4134,21 @@ try {
     .then(() => true, () => false)
   check(wrappedOpened && agentSent() === beforeWrapped,
     'an agent path wrapped at the space in it opens whole, and the agent sees no click')
-  await page.keyboard.press('Escape')
-  await page.waitForFunction(() => !document.querySelector('#fvoverlay.on'), null, { timeout: 5000 }).catch(() => {})
+  /* **Escape closes the file though the terminal under it still has the focus.** A
+     browser takes the focus from a hidden field a frame or two later, so an Escape
+     right after the open went to the agent as an interrupt. Focused and pressed in
+     one task, so no frame can come between. */
+  await page.evaluate(() => {
+    const field = document.querySelector('#termwrap .termhost:not([hidden]) .xterm-helper-textarea')
+    document.body.classList.remove('agentsplit')
+    if (field instanceof HTMLElement) field.focus()
+    document.body.classList.add('agentsplit')
+    field?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }))
+  })
+  const escClosed = await page.waitForFunction(() => !document.querySelector('#fvoverlay.on'), null, { timeout: 5000 })
+    .then(() => true, () => false)
+  check(escClosed, 'Escape right after a file opens closes it, with the focus still in the hidden terminal')
+  if (!escClosed) await page.keyboard.press('Escape')
   fs.rmSync(spacedDir, { recursive: true, force: true })
 
   /* **A drag from that row selects**, because those are the rows people copy
