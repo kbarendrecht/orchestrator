@@ -1926,6 +1926,11 @@ pub async fn serve(
     // and a child daemon never comes through it: one ping per install, not one
     // per checkout.
     crate::ping::start(usage_ping);
+    tokio::task::spawn_blocking(|| {
+        if let Err(e) = crate::voice::upgrade(voice()) {
+            tracing::warn!("replacing the old voice model failed: {e:#}");
+        }
+    });
     let router = router(host.clone());
     // The host serves no pty, but it serves the page that opens them.
     let task = crate::serving::spawn("the host", listener, router);
@@ -2482,7 +2487,7 @@ async fn post_voice(Json(body): Json<VoiceSwitch>) -> Response {
     }
 }
 
-/// The Voice tab's "remove model": the 1.6 GB back, the setting left as it is.
+/// The Voice tab's "remove model": the 2.4 GB back, the setting left as it is.
 async fn remove_voice_model() -> Response {
     match orchd::proc::run_blocking("removing the voice model", crate::voice::remove).await {
         Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),

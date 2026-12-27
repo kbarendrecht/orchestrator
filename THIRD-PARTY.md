@@ -105,11 +105,16 @@ MPL-2.0 crates reached through Tauri and `dirs` — `cssparser`,
 authorises combination under a GPL-family secondary licence, so all of it is
 one-way compatible into AGPL-3.0.
 
-On macOS `orch` links **whisper.cpp 1.8.3** and the **ggml** it carries (MIT,
-"Copyright (c) 2023-2024 The ggml authors"), compiled from the source inside
-`whisper-rs-sys`. The crate's own licence is what `THIRD-PARTY-RUST.md` lists,
-so the C++ under it is named here. Its licence is the MIT text under *JavaScript
-and CSS*, with this copyright line.
+On macOS `orch` links **transcribe.cpp 0.6.0**, compiled from the source inside
+`transcribe-cpp-sys`. The crate's own licence is what `THIRD-PARTY-RUST.md` lists,
+so what it vendors is named here: **ggml** ("Copyright (c) 2023-2026 The ggml
+authors"), **miniz** ("Copyright 2013-2014 RAD Game Tools and Valve Software",
+"Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC") and **Silero VAD**
+("Copyright (c) 2020-present Silero Team"). All three are the MIT text under
+*JavaScript and CSS*, with these copyright lines.
+
+The record button downloads **Cohere Transcribe 2** (Apache-2.0) when it is turned
+on. It is not in the bundle.
 
 On Linux the desktop shell links **WebKitGTK** (LGPL-2.1 and BSD) as a system
 library. The package depends on `libwebkit2gtk-4.1-0` rather than bundling it,

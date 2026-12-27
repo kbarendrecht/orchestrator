@@ -22,7 +22,7 @@ use cpal::{SampleFormat, SizedSample};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
 
-/// What whisper reads.
+/// What the speech model reads.
 const RATE: u32 = 16_000;
 
 /// The one recording, if any.
@@ -196,7 +196,7 @@ where
 ///
 /// **One resampler for the whole stream**, not one per chunk: a fresh resampler
 /// per callback starts from silence each time and clicks at every boundary,
-/// which whisper hears as noise.
+/// which the speech model hears as noise.
 struct WavSink {
     wav: hound::WavWriter<std::io::BufWriter<std::fs::File>>,
     resampler: Option<Fft<f32>>,

@@ -2,17 +2,18 @@
 //!
 //! **Opt-in, and macOS on Apple Silicon only.** Off by default: nothing is
 //! downloaded, no mic is opened and no button is drawn until `host.json`'s
-//! `voice` is on. Whisper large-v3-turbo on Metal is what makes a Stop affordable
-//! (about 21x realtime on an M5 Pro); an Intel Mac or a Linux box would get a
+//! `voice` is on. Cohere Transcribe 2 on Metal is what makes a Stop affordable
+//! (about 80x realtime on an M5 Pro); an Intel Mac or a Linux box would get a
 //! button that takes longer than the meeting did.
 //!
 //! This module is the host's half: where the models live, fetching them, and the
 //! one recording the app may have going. Capture is the desktop shell's
 //! (`desktop/src/voice.rs`), because the mic grant is the app's; transcribing is
-//! `orch transcribe`, a one-shot child, so a Metal crash takes only it and its 2 GB
+//! `orch transcribe`, a one-shot child, so a Metal crash takes only it and its memory
 //! is back the moment it exits.
 
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,17 +41,18 @@ pub struct ModelFile {
     pub size: u64,
 }
 
-/// The speech model. Measured against Parakeet TDT 0.6B on FLEURS: 6.5% Dutch WER
-/// against 10.3%, at the same speed and less than half the memory.
-pub const WHISPER: ModelFile = ModelFile {
-    name: "ggml-large-v3-turbo.bin",
-    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
-    sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
-    size: 1_624_555_275,
+/// The speech model: Cohere Transcribe 2, 2B, at Q8. Measured here on FLEURS Dutch
+/// against Whisper large-v3-turbo, which it replaced: 3.6% WER against 5.8%, and a
+/// ten-minute recording in 8 seconds against 23. Its 450M sibling scored 5.1%, and
+/// no better than Whisper on Dutch with English terms in it.
+pub const MODEL: ModelFile = ModelFile {
+    name: "cohere-transcribe-2.0-Q8_0.gguf",
+    url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf",
+    sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+    size: 2_352_361_856,
 };
 
-/// whisper.cpp's own Silero VAD, so silence is skipped without an onnx runtime.
-/// Without it Whisper fills a long pause with "Thank you." and the like.
+/// Silero VAD, which finds the [`turns`] the speech model is given.
 pub const VAD: ModelFile = ModelFile {
     name: "ggml-silero-v5.1.2.bin",
     url: "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin",
@@ -58,7 +60,11 @@ pub const VAD: ModelFile = ModelFile {
     size: 885_098,
 };
 
-pub const MODELS: [ModelFile; 2] = [WHISPER, VAD];
+pub const MODELS: [ModelFile; 2] = [MODEL, VAD];
+
+/// The model an earlier build downloaded, which this one cannot read. See
+/// [`upgrade`].
+const RETIRED: &str = "ggml-large-v3-turbo.bin";
 
 /// `<config root>/voice/`: the models, and `recordings/` under it.
 pub fn dir() -> Result<PathBuf> {
@@ -79,7 +85,7 @@ fn partial(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Does the file at `path` hash to `expected`? Streams it: the model is 1.6 GB.
+/// Does the file at `path` hash to `expected`? Streams it: the model is 2.4 GB.
 pub fn sha256_matches(path: &Path, expected: &str) -> Result<bool> {
     let mut file =
         std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -137,7 +143,7 @@ fn with_fetch<T>(f: impl FnOnce(&mut Fetch) -> T) -> T {
 }
 
 /// Both models are in place. Their size is what is checked here, not their hash:
-/// the hash was checked before the rename, and rehashing 1.6 GB per poll is not a
+/// the hash was checked before the rename, and rehashing 2.4 GB per poll is not a
 /// status read.
 pub fn ready_in(dir: &Path) -> bool {
     MODELS
@@ -187,13 +193,40 @@ pub fn status() -> ModelStatus {
     }
 }
 
+/// An install that has an earlier build's model: fetch this build's if voice is
+/// `on`, and drop the old file. Called once at start.
+///
+/// **Only when the old file is there**, so "Remove model" stays removed with the
+/// switch left on. It goes after the new model is in place, which is also what makes
+/// a download the app was quit in the middle of resume at the next start.
+pub fn upgrade(on: bool) -> Result<()> {
+    let dir = dir()?;
+    let old = dir.join(RETIRED);
+    if !old.exists() {
+        return Ok(());
+    }
+    if on {
+        fetch()
+    } else {
+        remove_with_partial(&old)
+    }
+}
+
+fn remove_with_partial(path: &Path) -> Result<()> {
+    for p in [partial(path), path.to_path_buf()] {
+        match std::fs::remove_file(&p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("removing {}", p.display())),
+        }
+    }
+    Ok(())
+}
+
 /// Start fetching whatever model is missing, unless a fetch is already running.
 /// Returns at once; [`status`] reports the progress.
 pub fn fetch() -> Result<()> {
     let dir = dir()?;
-    if ready_in(&dir) {
-        return Ok(());
-    }
     let (cancel, curl) = {
         let mut held = FETCH.lock().unwrap_or_else(|p| p.into_inner());
         let fetch = held.get_or_insert_with(Fetch::default);
@@ -232,13 +265,13 @@ fn fetch_all(dir: &Path, cancel: &AtomicBool, curl: &Mutex<Option<Child>>) -> Re
         }
         fetch_one(dir, model, cancel, curl)?;
     }
-    Ok(())
+    remove_with_partial(&dir.join(RETIRED))
 }
 
 /// Fetch one file into `<name>.partial`, check its hash, then rename it in place.
 ///
 /// **`curl -C -`**, so a download stopped halfway (the box unticked, the app
-/// quit, the wifi gone) picks up where it was instead of starting the 1.6 GB over.
+/// quit, the wifi gone) picks up where it was instead of starting the 2.4 GB over.
 /// curl and not an HTTP client in the daemon: the host has none, and the daemon
 /// already depends on curl being there for the PR pane.
 fn fetch_one(
@@ -316,20 +349,13 @@ pub fn cancel() {
     }
 }
 
-/// The "remove model" button: stop any fetch and delete the models and their
-/// partials. Recordings are left alone; they are yours, not the model's.
+/// The "remove model" button: stop any fetch and delete the models, their
+/// partials and an earlier build's. Recordings are left alone; they are yours, not the model's.
 pub fn remove() -> Result<()> {
     cancel();
     let dir = dir()?;
-    for model in MODELS {
-        let path = dir.join(model.name);
-        for p in [partial(&path), path] {
-            match std::fs::remove_file(&p) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e).with_context(|| format!("removing {}", p.display())),
-            }
-        }
+    for name in [MODEL.name, VAD.name, RETIRED] {
+        remove_with_partial(&dir.join(name))?;
     }
     with_fetch(|f| f.error = None);
     Ok(())
@@ -721,31 +747,74 @@ pub struct Transcript {
     pub channels: Vec<Channel>,
 }
 
-/// Whisper's stock answer to silence or noise, and nothing else.
+/// Samples per second, in what the app writes and the models read.
+pub const RATE: usize = 16_000;
+
+/// A silence this long, in samples, ends a turn.
+const TURN_GAP: usize = 5 * RATE;
+
+/// Kept on both sides of a turn, so a soft first or last sound is not cut off.
+const TURN_PAD: usize = RATE * 3 / 10;
+
+/// The stretches of a recording worth transcribing, from where a VAD heard `speech`
+/// in it, all in samples. `len` is the recording's.
 ///
-/// It was trained on subtitled video, so a pause comes back as the line a video
-/// ends on. VAD takes most of them away; this takes the ones it lets through.
-/// Only a segment that is **wholly** one of these goes, so "thank you, that
-/// fixes it" stays.
-pub fn is_filler(text: &str) -> bool {
-    const FILLER: &[&str] = &[
-        "thank you",
-        "thanks for watching",
-        "thank you for watching",
-        "thank you very much",
-        "bedankt",
-        "bedankt voor het kijken",
-        "dank je wel",
-        "dank u wel",
-        "you",
-    ];
-    let bare: String = text
-        .chars()
-        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
-        .collect::<String>()
-        .to_lowercase();
-    let bare = bare.split_whitespace().collect::<Vec<_>>().join(" ");
-    bare.is_empty() || FILLER.contains(&bare.as_str())
+/// **The model never sees a long silence.** One side of a call is mostly silence,
+/// and given it whole the model times words inside the quiet before them, which puts
+/// a line above the one it answers: 52 words in twelve simulated calls, against none
+/// in turns. Pauses inside a turn stay, because cutting there loses context.
+pub fn turns(speech: &[Range<usize>], len: usize) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for s in speech {
+        match out.last_mut() {
+            Some(last) if s.start.saturating_sub(last.end) < TURN_GAP => last.end = s.end,
+            _ => out.push(s.clone()),
+        }
+    }
+    for t in &mut out {
+        t.start = t.start.saturating_sub(TURN_PAD);
+        t.end = (t.end + TURN_PAD).min(len);
+    }
+    out
+}
+
+/// One word as the model timed it, in milliseconds from the start of the recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// A silence this long between two words ends a segment.
+const PAUSE_MS: u64 = 1000;
+
+/// Cut timed words into segments: after a sentence, and at a pause.
+///
+/// The model's own segments are its 35-second windows, and [`merge`] orders by
+/// where a segment starts, so an answer given inside one would land after the
+/// whole of it. Not per word either: a "ja" over somebody's sentence would split it.
+pub fn segments(words: &[Word]) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::new();
+    for word in words {
+        let text = word.text.trim();
+        match out.last_mut() {
+            Some(last)
+                if !last.text.ends_with(['.', '?', '!'])
+                    && word.start_ms.saturating_sub(last.end_ms) < PAUSE_MS =>
+            {
+                last.text.push(' ');
+                last.text.push_str(text);
+                last.end_ms = word.end_ms;
+            }
+            _ => out.push(Segment {
+                start_ms: word.start_ms,
+                end_ms: word.end_ms,
+                text: text.to_string(),
+            }),
+        }
+    }
+    out
 }
 
 /// One line of a two-sided transcript.
@@ -760,7 +829,7 @@ pub struct Line {
 ///
 /// Segments are ordered by when they start, a tie going to the mic. Consecutive
 /// segments of the same speaker join into one line, so a long turn reads as a
-/// paragraph rather than as Whisper's 30-second windows.
+/// paragraph rather than one line per sentence.
 pub fn merge(channels: &[Channel]) -> Vec<Line> {
     let mut all: Vec<(Source, &Segment)> = channels
         .iter()
@@ -801,7 +870,7 @@ mod tests {
         // sha256("abc"), the FIPS 180-2 test vector.
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         assert!(sha256_matches(&path, abc).unwrap());
-        assert!(!sha256_matches(&path, VAD.sha256).unwrap());
+        assert!(!sha256_matches(&path, MODEL.sha256).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -812,7 +881,7 @@ mod tests {
         assert!(!ready_in(&dir));
         std::fs::write(dir.join(VAD.name), vec![0u8; VAD.size as usize]).unwrap();
         assert!(!ready_in(&dir), "the speech model is still missing");
-        std::fs::write(dir.join(WHISPER.name), b"short").unwrap();
+        std::fs::write(dir.join(MODEL.name), b"short").unwrap();
         assert!(!ready_in(&dir), "a truncated model is not ready");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -833,13 +902,77 @@ mod tests {
         }
     }
 
+    fn sparse_models(dir: &Path) {
+        for m in MODELS {
+            std::fs::File::create(dir.join(m.name))
+                .unwrap()
+                .set_len(m.size)
+                .unwrap();
+        }
+    }
+
+    fn word(start_ms: u64, end_ms: u64, text: &str) -> Word {
+        Word {
+            start_ms,
+            end_ms,
+            text: text.to_string(),
+        }
+    }
+
     #[test]
-    fn filler_is_only_a_whole_segment_of_it() {
-        assert!(is_filler(" Thank you."));
-        assert!(is_filler("Bedankt voor het kijken!"));
-        assert!(is_filler("  "));
-        assert!(!is_filler("Thank you, that fixes it."));
-        assert!(!is_filler("bedankt voor de review"));
+    fn words_are_cut_after_a_sentence_and_at_a_pause() {
+        let got = segments(&[
+            word(0, 200, "Hoor"),
+            word(250, 400, "je"),
+            word(450, 600, "me?"),
+            word(650, 900, "Ik"),
+            word(1899, 2000, "wil"),
+            word(3000, 3200, "mergen"),
+        ]);
+        let got: Vec<(u64, u64, &str)> = got
+            .iter()
+            .map(|s| (s.start_ms, s.end_ms, s.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, 600, "Hoor je me?"),
+                (650, 2000, "Ik wil"),
+                (3000, 3200, "mergen"),
+            ]
+        );
+        assert!(segments(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_turn_ends_at_a_long_silence_and_is_padded_inside_the_recording() {
+        let s = RATE;
+        // A short pause stays in the turn, five seconds ends it, and the padding
+        // stops at both ends of the recording.
+        let got = turns(&[0..s, 3 * s..4 * s, 9 * s..10 * s], 10 * s);
+        assert_eq!(got, vec![0..4 * s + TURN_PAD, 9 * s - TURN_PAD..10 * s]);
+        assert!(turns(&[], 10 * s).is_empty());
+    }
+
+    /// The marker for an upgrade is the old file, so it may not stay behind once the
+    /// new model is there, and other files are not ours to take.
+    #[test]
+    fn a_fetched_model_retires_the_old_one() {
+        let dir = scratch("retire");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(RETIRED), b"old").unwrap();
+        std::fs::write(partial(&dir.join(RETIRED)), b"old").unwrap();
+        std::fs::write(dir.join("mine.md"), b"kept").unwrap();
+        // Sparse, and at full size, so there is nothing to download.
+        sparse_models(&dir);
+        fetch_all(&dir, &AtomicBool::new(false), &Mutex::new(None)).unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, vec![MODEL.name, VAD.name, "mine.md"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -883,13 +1016,8 @@ mod tests {
     fn a_recording_goes_from_start_to_ack() {
         let models = std::env::temp_dir().join(format!("orchd-voice-rec-{}", std::process::id()));
         std::fs::create_dir_all(&models).unwrap();
-        for m in MODELS {
-            // Sparse: only the size is read before the transcriber runs.
-            std::fs::File::create(models.join(m.name))
-                .unwrap()
-                .set_len(m.size)
-                .unwrap();
-        }
+        // Sparse: only the size is read before the transcriber runs.
+        sparse_models(&models);
         let mut captured = None;
         begin(&models, "/repo".into(), "s1".into(), |d| {
             captured = Some(d.to_path_buf());

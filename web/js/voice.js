@@ -4,7 +4,9 @@
  * time for the whole app, owned by the session it started in. This module asks
  * the host what it is doing, draws that, and when a transcript is ready types it
  * into the owning session's prompt, unsent. Polled while something is under way,
- * and once at boot and whenever the settings change it; idle, it costs nothing. */
+ * and once at boot and whenever the settings change it; idle, it costs nothing.
+ * A model download counts as under way, or the button would stay away until a
+ * reload after an update that fetches a new one. */
 
 import { $, CHECKOUTS, activeCheckout, callHost, copyText, currentSession, getHost, reason, toast } from './core.js';
 import * as Term from './term.js';
@@ -44,6 +46,7 @@ export async function refresh() {
   render();
   const r = state?.recording?.state;
   if (r === 'recording' || r === 'transcribing') poll = window.setTimeout(() => void refresh(), 1000);
+  else if (state?.on && state.model?.state === 'downloading') poll = window.setTimeout(() => void refresh(), 5000);
 }
 
 /** Can this page show a record button at all? */

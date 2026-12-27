@@ -78,7 +78,7 @@ objc2-foundation = { version = "0.3", features = [
 ] }
 
 # The record button's capture (`src/voice.rs`): the mic through CoreAudio, one
-# persistent resampler per stream down to the 16 kHz mono WAV whisper reads.
+# persistent resampler per stream down to the 16 kHz mono WAV the speech model reads.
 # In the app's process because the mic permission is granted to the app.
 cpal = "0.18"
 rubato = "5"
