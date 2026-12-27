@@ -420,7 +420,19 @@ button.ctx-btn:hover{color:var(--text)}
 .rail{background:var(--panel-ground,var(--surface));display:flex;flex-direction:column;overflow:hidden}
 .rail-scroll{flex:1;overflow-y:auto;min-height:0}
 /* Projects are told apart by the air between them, not a rule under each one. */
+.co-block{position:relative}
 .co-block + .co-block{margin-top:14px}
+/* Where a dragged project will land: the session rows' line, in the middle of the
+   14px gap, so below one project and above the next are the same place. The outer
+   two edges have no gap and draw it just inside. Over the sticky head, which is 3. */
+.co-block.drop-before::before,.co-block.drop-after::after{
+  content:'';position:absolute;left:10px;right:10px;height:2px;border-radius:1px;
+  background:var(--text);pointer-events:none;z-index:4;
+}
+.co-block.drop-before::before{top:-8px}
+.co-block.drop-after::after{bottom:-8px}
+.co-block.drop-before:first-child::before{top:0}
+.co-block.drop-after:last-child::after{bottom:0}
 /* **The one place a second layer is deliberate.** A sticky head has to mask the
    rows passing under it, so it keeps a fill where `.prblock` gave
    theirs up — and a fill over the panel's own is two alphas, which reads a little

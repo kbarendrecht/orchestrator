@@ -6,7 +6,7 @@ import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
 import * as Voice from './voice.js';
-import { addCheckoutButton, closeCheckout, renameCheckout, reopenCheckout, reorderCheckouts } from './checkouts.js';
+import { addCheckoutButton, closeCheckout, orderWith, renameCheckout, reopenCheckout, reorderCheckouts } from './checkouts.js';
 
 /* The conversation search, per checkout, and the two halves of its answer.
  *
@@ -168,6 +168,7 @@ function renderRail() {
       build: () => {
         const b = el('div', 'co-block');
         b.setAttribute('role', 'group');
+        b.dataset.path = c.path; // what `projectDrop` reads
         return b;
       },
       fill: (/** @type {HTMLElement} */ b) => {
@@ -426,7 +427,47 @@ for (const type of /** @type {const} */ (['dragover', 'drop'])) {
   }, true);
 }
 
-/** The row the drop line is on, while a drag is over one. */
+/** Where a dragged project would land, or `null` where a drop does nothing.
+ *
+ *  **The whole block takes the drop, not only its header**: the line is drawn
+ *  around the block, and a header is a thin strip to aim at. The half the pointer
+ *  is in decides the side. The gaps and the rail's bare end belong to the nearest
+ *  block, which is how "to the bottom" is reached. */
+function projectDrop(/** @type {DragEvent} */ ev) {
+  if (!dragging) return null;
+  const target = /** @type {HTMLElement} */ (ev.target);
+  if (!target.closest?.('#rail')) return null;
+  const away = (/** @type {HTMLElement} */ b) => {
+    const box = b.getBoundingClientRect();
+    return Math.max(box.top - ev.clientY, ev.clientY - box.bottom, 0);
+  };
+  const block = /** @type {HTMLElement | null} */ (target.closest('.co-block'))
+    ?? /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#rail .co-block')])
+      .sort((a, b) => away(a) - away(b))[0];
+  if (!block?.dataset.path) return null;
+  const box = block.getBoundingClientRect();
+  /** @type {'before' | 'after'} */
+  const side = ev.clientY > box.top + box.height / 2 ? 'after' : 'before';
+  const paths = orderWith(dragging, block.dataset.path, side);
+  return paths && { block, side, paths };
+}
+document.addEventListener('dragover', (ev) => {
+  if (!dragging) return;
+  const to = projectDrop(ev);
+  markDrop(to?.block ?? null, to?.side);
+  // No `preventDefault` is the refusal, so the cursor agrees with the line.
+  if (to) ev.preventDefault();
+}, true);
+document.addEventListener('drop', (ev) => {
+  const to = projectDrop(ev);
+  if (!to) return;
+  ev.preventDefault();
+  dragging = null;
+  markDrop(null);
+  void reorderCheckouts(to.paths).then((took) => { if (!took) renderRail(); });
+}, true);
+
+/** The row or project block the drop line is on, while a drag is over one. */
 /** @type {HTMLElement | null} */
 let dropMark = null;
 
@@ -930,7 +971,7 @@ function checkoutHead(c) {
 
   /* Drag the header to reorder the rail. HTML5 drag-and-drop rather than pointer
      maths: the rail is one column, so the only question is "above or below this
-     one", and `dragover` answers it. The order is the host's — see
+     one", and `projectDrop` answers it. The order is the host's — see
      `Host::order_checkouts` — so a drop posts it rather than writing a local key. */
   head.draggable = true;
   head.ondragstart = (ev) => {
@@ -941,16 +982,7 @@ function checkoutHead(c) {
     // Firefox starts no drag at all without a payload, even one nothing reads.
     ev.dataTransfer.setData('text/plain', c.path);
   };
-  head.ondragend = () => { dragging = null; renderRail(); };
-  head.ondragover = (ev) => { if (dragging) ev.preventDefault(); };
-  head.ondrop = (ev) => {
-    ev.preventDefault();
-    const moved = dragging;
-    dragging = null;
-    if (moved && moved !== c.path) {
-      void reorderCheckouts(moved, c.path).then((took) => { if (!took) renderRail(); });
-    } else renderRail();
-  };
+  head.ondragend = () => { dragging = null; markDrop(null); renderRail(); };
   return head;
 }
 

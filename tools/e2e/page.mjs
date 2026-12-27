@@ -1266,6 +1266,56 @@ try {
   ).then(() => true, () => false)
   check(unfrozen, 'a drag that never ended does not freeze the rail\'s highlight')
 
+  /* **A dragged project shows where it lands, and can land last.** A drop used to
+     mean "above the header under the pointer", with nothing drawn and no way to
+     the bottom. Two closed projects are put beside the real one in the page only,
+     and the order route is answered here, so the host never hears of them. */
+  /** @type {string[][]} */
+  const ordersSent = []
+  await page.route('**/api/host/checkout/order', (route) => {
+    ordersSent.push(route.request().postDataJSON().paths)
+    return route.fulfill({ json: {} })
+  })
+  const projectDrag = await page.evaluate(async () => {
+    const core = await import('/js/core.js')
+    const rail = await import('/js/rail.js')
+    const real = [...core.CHECKOUTS]
+    const extra = (/** @type {string} */ n) => ({ ...real[0], path: `/nowhere/${n}`, name: n, live: false })
+    core.setCheckouts([...real, extra('two'), extra('three')])
+    rail.render()
+    const blocks = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#rail .co-block')])
+    const head = /** @type {HTMLElement} */ (blocks[0].querySelector('.co-head'))
+    const fire = (/** @type {Element} */ node, /** @type {string} */ type, /** @type {number} */ y) => node.dispatchEvent(
+      new DragEvent(type, { bubbles: true, cancelable: true, clientY: y, dataTransfer: new DataTransfer() }))
+    const marks = () => blocks.map((b) => b.classList.contains('drop-before') ? 'before' : b.classList.contains('drop-after') ? 'after' : '-').join(' ')
+    const top = (/** @type {number} */ i) => blocks[i].getBoundingClientRect().top + 2
+    const bottom = (/** @type {number} */ i) => blocks[i].getBoundingClientRect().bottom - 2
+    fire(head, 'dragstart', top(0))
+    fire(blocks[0], 'dragover', bottom(0))
+    const own = marks()
+    fire(blocks[1], 'dragover', top(1))
+    const stays = marks()
+    fire(blocks[1], 'dragover', bottom(1))
+    const between = marks()
+    const scroller = /** @type {HTMLElement} */ (document.getElementById('rail'))
+    fire(scroller, 'dragover', bottom(2) + 40)
+    const last = marks()
+    fire(scroller, 'drop', bottom(2) + 40)
+    const gone = marks()
+    fire(head, 'dragend', 0)
+    core.setCheckouts(real)
+    rail.render()
+    return { own, stays, between, last, gone, want: ['/nowhere/two', '/nowhere/three', real[0].path] }
+  })
+  check(projectDrag.own === '- - -' && projectDrag.stays === '- - -',
+    `a project dragged over where it already is draws no line, got ${JSON.stringify(projectDrag)}`)
+  check(projectDrag.between === '- after -' && projectDrag.last === '- - after' && projectDrag.gone === '- - -',
+    `a dragged project draws the line where it lands, and the drop takes it away, got ${JSON.stringify(projectDrag)}`)
+  await until('the project order', async () => ordersSent.length > 0 || null, { timeout: 5000 }).catch(() => {})
+  check(JSON.stringify(ordersSent) === JSON.stringify([projectDrag.want]),
+    `and below the last project puts it last, got ${JSON.stringify(ordersSent)}`)
+  await page.unroute('**/api/host/checkout/order')
+
   /* --- the number the window chrome depends on --------------------------------- */
 
   /* **The top row's height is two copies of one number**, and the other is

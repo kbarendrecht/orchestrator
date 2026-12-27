@@ -153,19 +153,32 @@ export async function renameCheckout(c) {
   }
 }
 
-/** Move one checkout to where another sits, and tell the host.
+/** The order with `moved` put on one side of `onto`, or `null` when that is the
+ *  order there already is: a drop there does nothing, so the rail draws no line.
+ *
+ *  @param {string} moved
+ *  @param {string} onto
+ *  @param {'before' | 'after'} side
+ *  @returns {string[] | null}
+ */
+export function orderWith(moved, onto, side) {
+  const now = CHECKOUTS.map((c) => c.path);
+  const paths = now.filter((p) => p !== moved);
+  const at = paths.indexOf(onto);
+  if (at < 0) return null;
+  paths.splice(side === 'after' ? at + 1 : at, 0, moved);
+  return paths.every((p, i) => p === now[i]) ? null : paths;
+}
+
+/** Tell the host the order the projects should be in.
  *
  *  The whole order goes up, not a pair: the host stores a list, and sending it the
  *  list it should end with is one round trip that cannot half-apply.
  *
- *  @param {string} moved
- *  @param {string} onto
+ *  @param {string[]} paths  the order `orderWith` answered
  *  @returns {Promise<boolean>} whether the host took it; the rail redraws when not
  */
-export async function reorderCheckouts(moved, onto) {
-  const paths = CHECKOUTS.map((c) => c.path).filter((p) => p !== moved);
-  const at = paths.indexOf(onto);
-  paths.splice(at < 0 ? paths.length : at, 0, moved);
+export async function reorderCheckouts(paths) {
   try {
     await callHost('/api/host/checkout/order', { paths });
     // The host answers on `/ws/host`, which is what actually moves the rail — so
