@@ -2212,12 +2212,6 @@ button.autorun:hover{background:var(--raised)}
   font-family:var(--mono);font-size:var(--t-body);box-sizing:border-box;
 }
 .settings-in:focus{outline:none;border-color:var(--focus)}
-/* The one line a checkout with no forge gets, in place of two panes. Quiet: it is
-   a fact about the checkout, not a fault, and it sits where a pane used to shout. */
-.noforge{
-  padding:10px 12px;color:var(--faint-solid);font-size:var(--t-meta);
-  line-height:1.45;border-top:1px solid var(--line);
-}
 /* A checkbox in a settings row: pushed right like `.settings-in`, but never
    stretched to its 62% width. */
 .settings-check{justify-self:end}

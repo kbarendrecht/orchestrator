@@ -212,22 +212,23 @@ function renderRail() {
 
   // Its own pane below the scroller, so it stays put while sessions scroll. It
   // describes one repository, so it follows the checkout you are in.
-  /* **A checkout with no forge draws one line, not a pane.** With no GitHub remote
-     the PR pane read `unavailable` — a header, a count, a refresh button and a
-     caret, all of them chrome around "this does not apply here", and beside a
-     review queue saying the same thing it made a fresh install look broken.
+  /* **A checkout with no forge has no PR pane.** There is nothing in it to act on,
+     and a repo without a GitHub remote is usually meant to be one; the settings
+     field for the remote says what the pane needs.
      `repos.upstream` is the fact itself rather than `pr_error`, which is a sentence
      and would have to be matched as one. The review queue answers a *different*
      question and hides itself on its own signal — a repo with its own
      `reviews_command` has a queue and no forge — so see `queue.js` rather than
      assuming this decides both. */
   const prpane = $('prpane');
-  /* Folded, or the one-line no-forge note: either way a head and nothing to give a
-     dragged height to, so the height lets go and the handle goes with it. */
-  const prsClosed = !snap.repos?.upstream || !showPrs;
+  const forge = !!snap.repos?.upstream;
+  prpane.hidden = !forge;
+  /* Folded is a head and nothing to give a dragged height to, so the height lets
+     go and the handle goes with it. */
+  const prsClosed = !forge || !showPrs;
   prpane.classList.toggle('closed', prsClosed);
   $('splitpr').hidden = prsClosed;
-  if (snap.repos?.upstream) {
+  if (forge) {
     // Reconciled like the rail above it, and for the same reason: a `.prrow` is
     // hovered and clicked, and this pane is rebuilt by the rail's guard — so it
     // was being thrown away on every session state change, none of which it draws.
@@ -237,8 +238,6 @@ function renderRail() {
       build: () => el('div', 'ws'),
       fill: (/** @type {HTMLElement} */ g) => fillPrGroup(prpane, g),
     }]);
-  } else {
-    reconcile(prpane, [{ key: 'noforge', sig: chrome, build: () => noForge() }]);
   }
 }
 
@@ -1182,24 +1181,6 @@ function actionButton(/** @type {import('../snapshot').PrView} */ p, /** @type {
     }
   };
   return b;
-}
-
-/** What sits where the two forge panes would be, when the checkout has no forge.
- *
- *  One line, and it says what to do about it rather than only what is missing —
- *  the panes are off because there is no remote to ask, which is a fact about the
- *  checkout and not a fault. Drawn rather than hidden entirely, because a checkout
- *  that *should* have a remote and does not is worth one sentence; silence there
- *  would read as the panes having been removed. */
-function noForge() {
-  /* **The PR pane only.** The review queue has its own answer — a checkout with a
-     `reviews_command` has a queue and no forge — and this line used to claim both. */
-  const line = el('div', 'noforge', 'No GitHub remote here, so the PR pane is off.');
-  /* **"then restart" is not padding.** `repos` is built once in `AppState::new`,
-     so adding the remote does not bring the pane back on its own, and advice that
-     does not work is worse than none. */
-  line.title = 'Add an upstream remote, or set one in settings, then restart the app';
-  return line;
 }
 
 /** Fill the PR pane, keeping every row whose own signature has not moved.

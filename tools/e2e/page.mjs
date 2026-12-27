@@ -945,12 +945,11 @@ try {
   await page.click('#setclose')
   await page.waitForTimeout(300)
 
-  /* --- a checkout with no forge draws one line, not two panes ------------------ */
+  /* --- a checkout with no forge has no PR pane --------------------------------- */
 
   /* The sandbox's `origin` is a local clone, so GitHub has never heard of it —
-     which is the shape of a fresh install. The PR pane used to read `unavailable`
-     and the review queue `off` beside it: two headers, two counts, two refresh
-     buttons and two carets, every label honest and the sum looking broken. */
+     which is the shape of a fresh install. A PR pane there is chrome around "this
+     does not apply here", with nothing in it to act on. */
   /* **Computed style, not the `hidden` property.** `.rvblock` carries an author
      `display:flex`, which beats the UA's `[hidden]{display:none}` — so a pane given
      `el.hidden = true` was laid out and on screen while the property read `true`,
@@ -959,13 +958,32 @@ try {
   const forgeless = await page.evaluate(() => {
     const rv = document.querySelector('#rvblock')
     return {
-      pr: (document.querySelector('#prpane')?.textContent || '').trim(),
+      drawn: ['#prpane', '#splitpr'].filter((q) => {
+        const e = document.querySelector(q)
+        return !e || getComputedStyle(e).display !== 'none'
+      }),
       rvShown: !!rv && getComputedStyle(rv).display !== 'none',
       rvText: (rv?.textContent || '').trim().replace(/\s+/g, ' '),
     }
   })
-  check(/No GitHub remote here/.test(forgeless.pr),
-    `a forgeless checkout says it once${forgeless.pr ? `, got "${forgeless.pr.slice(0, 60)}"` : ''}`)
+  check(forgeless.drawn.length === 0,
+    `a checkout with no forge draws no PR pane and no handle for one, got ${JSON.stringify(forgeless.drawn)}`)
+  // The other way round, with a remote put in the page's own snapshot: hiding the
+  // pane from everybody would pass the check above.
+  const forged = await page.evaluate(async () => {
+    const core = await import('/js/core.js')
+    const rail = await import('/js/rail.js')
+    const pane = /** @type {HTMLElement} */ (document.querySelector('#prpane'))
+    const was = core.snap.repos
+    core.snap.repos = { ...was, upstream: 'someone/something' }
+    rail.render()
+    const shown = getComputedStyle(pane).display !== 'none' && !!pane.querySelector('.prgroup-head')
+    core.snap.repos = was
+    rail.render()
+    return { shown, hiddenAgain: getComputedStyle(pane).display === 'none' }
+  })
+  check(forged.shown && forged.hiddenAgain,
+    `a checkout with a forge has its PR pane, and one without loses it, got ${JSON.stringify(forged)}`)
   /* **And the review queue is still there, which is the point.** This sandbox has
      no forge *and* a `reviews_command`, which is a real arrangement — a repo that
      ranks its own reviews on a remote GitHub has never heard of. The queue was
@@ -1513,8 +1531,8 @@ try {
     `the review head is no taller at its floor than at its default, got ${headNarrow}px against ${headWide}px`)
 
   /* **The PR head is the other half, and this sandbox has no forge to draw it
-     with.** It is deliberately forgeless — the assertion above about saying so
-     once is the reason — so `#prpane` is empty here and a layout measurement on it
+     with.** It is deliberately forgeless, for the assertion above that no PR pane
+     is drawn, so `#prpane` is hidden here and a layout measurement on it
      would be a check that never runs. The two heads share every rule this is
      about, and the measurement above runs them in the live page; what is left to
      read out of the source is that the rules are still written, which is the
