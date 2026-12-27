@@ -1327,39 +1327,52 @@ function fileUrl(/** @type {string} */ ws, /** @type {string} */ path) {
   return `/api/diff/file?${q}`;
 }
 
+/** Counts file loads, so an answer can tell whether it is still the newest. */
+let loads = 0;
+
 async function loadFile(/** @type {string} */ path) {
   const ws = diffState.ws || activeWorkspaceId();
   if (!ws) return;
   if (Editor.isOpen() && path !== Editor.state.path && !await Editor.close()) return;
   diffState.path = path;
+  /* **A late answer is dropped.** Two loads can be out at once, and the older one
+     finishing last drew its file under the newer one's name. The path is asked
+     too, for a pane that closed or moved on without loading anything. */
+  const load = ++loads;
+  const stale = () => load !== loads || diffState.path !== path;
   const url = fileUrl(ws, path);
   // Show "reading the diff…" only if the fetch outlasts a couple of frames, so a
   // fast local diff never flashes it and a slow one stops reading as "did nothing"
   // by leaving the previous file's hunks on screen.
-  const slow = setTimeout(() => { diffState.loading = true; renderDiff(); }, 150);
+  const slow = setTimeout(() => { if (!stale()) { diffState.loading = true; renderDiff(); } }, 150);
   diffState.reveal = new Map();
   diffState.imports = [];
   diffState.openImports = new Set();
   diffState.symbols = [];
   diffState.openGenerated = false;
   try {
-    let live;
-    [diffState.file, live] = await Promise.all([
+    const [file, live] = await Promise.all([
       get(url),
       get(`/api/file?${new URLSearchParams({ workspace: ws, path })}`).catch(() => null),
     ]);
+    if (stale()) return;
+    diffState.file = file;
     diffState.lines = linesOf(live?.content);
   } catch (e) {
+    if (stale()) return;
     diffState.file = null;
     diffState.lines = null;
     /* A short-lived file (a tool's temp or lock file) can be listed and gone by
        the click. Said in the pane, where you are looking, rather than as git's
        refusal in a toast. */
-    if (!(await fileExists(ws, path))) diffState.gone = path;
+    const exists = await fileExists(ws, path);
+    if (stale()) return;
+    if (!exists) diffState.gone = path;
     else toast(reason(e), true);
+  } finally {
+    clearTimeout(slow);
+    if (load === loads) diffState.loading = false;
   }
-  clearTimeout(slow);
-  diffState.loading = false;
   renderDiff();
   renderFiles();
   // A generated file is one line until it is opened, and its bar asks then.

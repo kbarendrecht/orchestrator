@@ -3049,8 +3049,30 @@ try {
     const s = document.querySelector(`#diffbody .ln.${k} s`)
     return [k, !!s && [...s.childNodes].every((n) => n instanceof HTMLElement && n.classList.contains('tok-comment'))]
   })))
+  // A row of another file and a file whose lines never loaded fail the same way,
+  // so the message says which it was.
+  const inPane = await page.evaluate(async () => {
+    const { state } = await import('/js/diff.js')
+    return { row: document.querySelector('#diffbody .ln.add s')?.textContent, path: state.path, lines: state.lines?.length ?? null }
+  })
   check(commented.del && commented.add,
-    `a changed line inside a block comment is comment on both sides, got ${JSON.stringify(commented)}`)
+    `a changed line inside a block comment is comment on both sides, got ${JSON.stringify({ ...commented, ...inPane })}`)
+
+  /* **The file you opened last is the one drawn**, also when the one before it
+     answers later. Its diff is held back until the second is on screen. */
+  const slowDiff = (/** @type {URL} */ u) => u.pathname === '/api/diff/file' && u.searchParams.get('path') === 'long.txt'
+  await page.route(slowDiff, async (route) => {
+    await new Promise((r) => setTimeout(r, 400))
+    await route.continue()
+  })
+  const overtaken = await page.evaluate(async () => {
+    const diff = await import('/js/diff.js')
+    await Promise.all([diff.loadFile('long.txt'), diff.loadFile('colour.js')])
+    return { path: diff.state.path, row: document.querySelector('#diffbody .ln.add s')?.textContent }
+  })
+  await page.unroute(slowDiff)
+  check(overtaken.path === 'colour.js' && overtaken.row === doc[1],
+    `a slow load of the previous file does not draw over the one opened after it, got ${JSON.stringify(overtaken)}`)
 
   /* **A line number keeps to one line, however many digits it has** (#70). The
      column was a fixed 44px and a row wraps, so a five-digit number put its last
