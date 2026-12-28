@@ -144,8 +144,8 @@ pub struct Config {
     /// Start a review as a walkthrough: the PR in chapters first, then the review this
     /// checkout uses. Also puts "walk through all" on the review queue ([`crate::skills::WALKTHROUGH`]).
     ///
-    /// Off, because it is built in steps on `main` and has no tab yet. Config file
-    /// only, and not in `Settings`, so a save from the settings page merges around it.
+    /// Off, because it is built in steps on `main` and has no tab yet. Read at start:
+    /// the skill is written into the plugin directory then.
     #[serde(default)]
     pub walkthrough_preview: bool,
     /// Where the project's dev server runs, `http://localhost:5173`: the page
@@ -466,6 +466,9 @@ pub struct Settings {
     /// Defaulted, so a save from a page that predates it still parses.
     #[serde(default)]
     pub handle_review_prompt: Option<String>,
+    /// Defaulted, so a save from a page that predates it still parses.
+    #[serde(default)]
+    pub walkthrough_preview: bool,
 }
 
 /// A story ref the terminals and the markdown viewer turn into a link:
@@ -518,6 +521,7 @@ impl Settings {
             story_link: cfg.story_link.clone(),
             review_prompt: cfg.review_prompt.clone(),
             handle_review_prompt: cfg.handle_review_prompt.clone(),
+            walkthrough_preview: cfg.walkthrough_preview,
         }
     }
 
@@ -562,16 +566,17 @@ impl Settings {
 
     /// Whether moving from `self` to `next` needs the daemon restarted.
     ///
-    /// **Four fields, because only four are fixed at start.** `upstream_ref` and
+    /// **Five fields, because only five are fixed at start.** `upstream_ref` and
     /// `protect_base` are baked into the push guard's hook, `upstream_remote` decides which repository
-    /// every poller talks to, and `main_processes` describes processes already
-    /// running. Everything else is read when it is used, from
+    /// every poller talks to, `walkthrough_preview` decides which skills are written, and
+    /// `main_processes` describes processes already running. Everything else is read when it is used, from
     /// `AppState::settings`, so a save applies it at once. Compared through JSON so
     /// a process spec needs no `PartialEq` of its own.
     pub fn needs_restart(&self, next: &Settings) -> bool {
         self.upstream_ref != next.upstream_ref
             || self.protect_base != next.protect_base
             || self.upstream_remote != next.upstream_remote
+            || self.walkthrough_preview != next.walkthrough_preview
             || serde_json::to_value(&self.main_processes).ok()
                 != serde_json::to_value(&next.main_processes).ok()
     }
@@ -1987,6 +1992,7 @@ mod tests {
             story_link: None,
             review_prompt: None,
             handle_review_prompt: None,
+            walkthrough_preview: false,
         };
         let out = s
             .merge_into(r#"{"main_checkout":"/tmp/x","port":8080}"#)
@@ -2075,6 +2081,7 @@ mod tests {
             story_link: None,
             review_prompt: None,
             handle_review_prompt: None,
+            walkthrough_preview: false,
         };
         assert!(
             !base.queue_differs(&base),

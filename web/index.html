@@ -1057,6 +1057,15 @@
       <p class="settings-help">What the review button on your own PR types to work
         through its review threads, with <code>{pr}</code> the same way. Set it to
         use the repo's own, like <code>/resolve {pr}</code>.</p>
+
+      <label class="settings-field">
+        <span class="settings-k">Walkthrough (preview)</span>
+        <input class="settings-check" id="setwalk" type="checkbox">
+      </label>
+      <p class="settings-help">Start a review as a walkthrough: the PR in chapters, with
+        each finding in its chapter. Also adds <i>walk through all</i> to the review
+        queue, which keeps three prepared and starts the next when you finish one.
+        Saving a change to this restarts the app.</p>
     </section>
 
     <!-- `data-config` marks the half that is a *draft* until Save, which is what

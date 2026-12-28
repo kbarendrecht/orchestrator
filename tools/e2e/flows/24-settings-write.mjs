@@ -7,8 +7,8 @@
 // ago. So the assertion that matters is about the keys nobody touched.
 //
 // The other half is what a save does to the daemon in front of you. Everything but
-// three fields applies at once, and the answer asks for a restart only when one of
-// those three moved: the panel restarts on that answer and on nothing else, so a
+// the few fields read at start applies at once, and the answer asks for a restart only
+// when one of those moved: the panel restarts on that answer and on nothing else, so a
 // wrong `restart_required` either restarts for nothing or leaves a change unapplied.
 
 import assert from 'node:assert/strict'
@@ -75,12 +75,16 @@ export async function run(t) {
   assert.equal((await t.state()).several_in_main, true, 'a save applies at once')
   assert.equal((await t.api('GET', '/api/config')).worktree_retention_days, 21)
 
-  /* The upstream ref is one of the three, because the push guard's hook is built
+  /* The upstream ref is one of those, because the push guard's hook is built
      on it at start. Asked against what the daemon is *running*, so putting it back
      stops asking — a restart for a value that is already live would be a restart
      for nothing. */
   const moved = await t.api('POST', '/api/config', { ...settings, upstream_ref: 'upstream/elsewhere' })
   assert.equal(moved.restart_required, true, 'a new upstream ref needs a restart')
+  // The walkthrough's skill is written at start, so turning it on waits for one too.
+  const walk = await t.api('POST', '/api/config', { ...settings, walkthrough_preview: true })
+  assert.equal(walk.restart_required, true, 'the walkthrough preview needs a restart')
+  assert.equal(config(t).walkthrough_preview, true)
   const back = await t.api('POST', '/api/config', settings)
   assert.equal(back.restart_required, false, 'and putting it back does not')
 

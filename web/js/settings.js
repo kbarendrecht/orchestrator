@@ -523,6 +523,7 @@ async function loadConfigInto(force = false) {
   ctl('setrvsource').value = cfg.reviews_source || 'default';
   ctl('setrvprompt').value = cfg.review_prompt || '';
   ctl('sethrprompt').value = cfg.handle_review_prompt || '';
+  ctl('setwalk').checked = !!cfg.walkthrough_preview;
   ctl('setrvplaceme').value = rules.asked_of_me || 'above';
   ctl('setrvplaceteam').value = rules.asked_of_team || 'above';
   ctl('setrvany').value = (filter.labels_any || []).join(', ');
@@ -717,6 +718,7 @@ function draftBody() {
     // Blank is unset, and the daemon types its own skills.
     review_prompt: ctl('setrvprompt').value.trim() || null,
     handle_review_prompt: ctl('sethrprompt').value.trim() || null,
+    walkthrough_preview: !!ctl('setwalk').checked,
     /* **Sent whichever source is selected.** The daemon ignores them unless the
        source is `custom`, and keeping them means picking `command` for an
        afternoon does not cost you the labels you had worked out. */
@@ -780,9 +782,8 @@ async function saveSettings() {
     return;
   }
   /* **Most of it is already applied.** The daemon reads every setting when it
-     uses it, except the three it builds on at start — the upstream ref and remote,
-     and the main processes — and `restart_required` says whether one of those
-     moved. Restarting for the rest used to make trying a review command a restart
+     uses it, except the few it builds on at start, and `restart_required` says
+     whether one of those moved. Restarting for the rest used to make trying a review command a restart
      each time you changed your mind. */
   if (!answer?.restart_required) {
     // Read back, not just marked clean: `loadedArgv` has to hold what was saved,
@@ -926,7 +927,7 @@ const TABS = {
   theme: 'How this window looks. Applies the moment you touch it, and is kept in this browser.',
   git: 'This checkout\'s config. A draft until Save; the upstream ref and the remote also restart the daemon.',
   tracker: 'This checkout\'s config. A draft until Save.',
-  reviews: 'This checkout\'s config. A draft until Save.',
+  reviews: 'This checkout\'s config. A draft until Save; the walkthrough also restarts the daemon.',
   agent: 'This checkout\'s config. A draft until Save.',
   processes: 'This checkout\'s config. A draft until Save, and a save restarts the daemon.',
   other: 'For the whole app. Wheel speed applies at once and is kept in this browser; the usage ping applies at once; a feature applies when the app next starts.',
