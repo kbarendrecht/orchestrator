@@ -1683,6 +1683,11 @@ export function refineWaiting(/** @type {import('../snapshot').SessionView} */ s
   return !!(s.queue.waiting && s.refine && !s.refine.finished && s.refine.open > 0);
 }
 
+/** The same for a walkthrough: a question is open on its Review tab. */
+export function reviewWaiting(/** @type {import('../snapshot').SessionView} */ s) {
+  return !!(s.queue.waiting && s.review && s.review.open > 0);
+}
+
 /** What a session is doing, in the rail's words.
  *
  *  **Short by default, because the name is what you scan.** The state sits on the
@@ -1692,6 +1697,7 @@ export function refineWaiting(/** @type {import('../snapshot').SessionView} */ s
  *  act on earns words. `full` is the sentence, for the tooltip. */
 export function stateLabel(/** @type {import('../snapshot').SessionView} */ s, full = false) {
   if (refineWaiting(s)) return `refine · ${s.refine?.open} open`;
+  if (reviewWaiting(s)) return full ? 'asked a question' : 'question';
   const handed = wordsPr(s);
   if (handed) {
     const pr = prState(handed);
@@ -1728,7 +1734,7 @@ export function stateLabel(/** @type {import('../snapshot').SessionView} */ s, f
 export function dotClass(/** @type {import('../snapshot').SessionView} */ s) {
   const k = s.state.state;
   // Blocked on you, whatever the turn says: see `refineWaiting`.
-  if (refineWaiting(s)) return 'blocked';
+  if (refineWaiting(s) || reviewWaiting(s)) return 'blocked';
   if (k === 'build_failing' || k === 'error') return 'build';
   /* **No `pr` branch any more; the ring says that instead.** This used to return
      `pr` whenever `handedToPr` answered, which made the hollow dot a *state* — it
@@ -1761,7 +1767,7 @@ export function dotClass(/** @type {import('../snapshot').SessionView} */ s) {
 
 export function stateClass(/** @type {import('../snapshot').SessionView} */ s) {
   const k = s.state.state;
-  if (refineWaiting(s)) return 'blocked';
+  if (refineWaiting(s) || reviewWaiting(s)) return 'blocked';
   if (k === 'build_failing' || k === 'error') return 'build';
   // Killed is the error colour; sleeping is not an error, so it takes none.
   if (isStopped(s)) return s.killed ? 'build' : '';
@@ -2889,6 +2895,10 @@ export function setLooseReviews(ids, loose) {
     localStorage.setItem('orch.looseReviews', JSON.stringify([...looseReviews]));
   } catch (e) { /* private mode: it still holds for this session */ }
 }
+
+/** The tab lying over the terminal, when one does. It has the keyboard then: given to
+ *  the terminal, what you press would go to an agent you cannot see. */
+export const tabOver = () => /** @type {HTMLElement | null} */ (document.querySelector('.refinepane:not([hidden])'));
 
 /** Is the keyboard in a text box that is not a terminal?
  *

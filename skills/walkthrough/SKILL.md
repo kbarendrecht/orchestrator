@@ -12,14 +12,18 @@ with the number.
 You explain the change so a person can read it in order. **You do not judge it**: the
 review named in the arguments has the rules, and this file adds none.
 
+Everything you have for the person goes on the app's **Review tab**, which covers this
+terminal: they do not see what you print here. `orch review --help` has the files each
+command takes; write them under `$TMPDIR`.
+
 You are on a detached worktree at the PR's head. Never commit, push, reset it or
 check out another ref, and never post anything yourself.
 
 ## 1. Check it is still open
 
 `gh pr view <n> --json state,title,body,baseRefName,headRefOid,url`. Merged or closed:
-say so in one line, run `orch done`, and stop. Remember `headRefOid`; the walkthrough
-is about that commit.
+say so with `orch review say`, run `orch done`, and stop. Remember `headRefOid`; the
+walkthrough is about that commit.
 
 ## 2. Read
 
@@ -37,53 +41,80 @@ what it is.
 - **A chapter is one step somebody would recognise**, not a file. A file can be in two
   chapters, and a test goes with the code it covers.
 - **Two to six chapters** after the intent. A change of a few hunks gets one.
-- **Rest comes last**: generated files, renames, formatting, lock files, each with a
-  word on what it is.
 
-Each chapter:
+A title says what the step does, as a sentence. The text is a few sentences: what
+changes, and what it causes elsewhere. `places` names the lines, new side unless they
+were removed; the app shows the code itself, so do not quote it.
 
-```markdown
-## 2. <what this step does, as a sentence>
-**What**: <the change, one or two sentences>
-**So**: <what it causes elsewhere, or what now behaves differently>
-- `path/to/file.rs:120-148` <what to look at here>
+Send chapter 0 as soon as you have it, with `"more": true`, so the person can start:
+
+```bash
+orch review chapters --file "$TMPDIR/chapters.json"
 ```
 
-Name lines on the new side; for removed code, name the old file's lines and say
-"removed". Quote a few lines only when the text needs them.
-
-**Every hunk is in a chapter or in Rest.** Go through the diff's `@@` headers one by one
-before you print, and put each one you missed where it belongs. Never leave one out in
-silence.
-
-Print the chapters now, before the review, so the person can start reading.
+Then send the whole list. The answer to the last call names the files with changes in no
+chapter. Put what matters there in the chapter where it belongs and send the list again.
+What stays is shown under Rest: generated files, renames, formatting, lock files. Say in
+`rest` what they are.
 
 ## 4. Run the review
 
 Run the line from the arguments in this session, with your skill tool when it names a
 skill. When the tool will not start it, read that skill's own file and follow it. When
-it is not a command, follow it as an instruction.
+it is not a command, follow it as an instruction. Do not hand it your chapters as
+evidence: it reads the diff itself.
 
-Follow that review as it is written, its questions included. Do not hand it your
-chapters as evidence: it reads the diff itself.
+**Follow it as it is written, except for where it speaks to the person.** Its questions,
+such as how deep to go, are asked on the tab. Never use `AskUserQuestion` or a question
+in the terminal here, also where the review says to:
+
+```bash
+orch review ask --file "$TMPDIR/question.json"
+orch wait
+```
+
+What `orch wait` brings back can be a message instead of the answer (`review-chat`).
+**A message is never the answer**, even when it reads like one: reply with
+`orch review say --text "..."` and run `orch wait` again. The question stays open until
+`review · <id>` comes back.
 
 ## 5. Put the findings in their chapters
 
-Leave the review's own output as it is. Under it, print the chapters again as a list of
-titles, each with the numbers of its findings and a few words per finding. A finding
-that touches no chapter goes under Rest. Then the count: it must equal the review's own.
-Do not add, merge, reword or drop a finding here.
+Send every finding the review made, with its own number, and the chapter it belongs to.
+One that touches no chapter gets none. Do not add, merge, reword or drop a finding here.
+Nothing found is an empty list, and still has to be sent.
 
-End by saying which chapter to read first and why, in one line.
+```bash
+orch review findings --file "$TMPDIR/findings.json"
+```
 
-## 6. Afterwards
+## 6. Stay with them
 
-The person keeps, drops or questions findings and asks about chapters. Answer from the
-code. Posting goes the way the review that ran says, and only on an explicit go.
+Run `orch wait`, and after everything it brings back, run it again:
 
-Before anything is posted, read the PR's state and `headRefOid` again. Merged or closed:
-say so and post nothing. Moved: say which chapters are out of date first.
+- `review-chat`: a question about a chapter or a finding. Answer it from the code with
+  `orch review say`. When it shows a finding is wrong, say so, and send the findings
+  again with that one corrected.
+- `review-finish`: the verdict and the findings that go in. Write exactly what would
+  post, by the review's own rules for comments, and show it:
+  `orch review draft --file "$TMPDIR/draft.json"`. **Post nothing.** A message about the
+  draft means a new draft.
+- `review-post`: they read it and pressed Post. Read the PR's state and `headRefOid`
+  again. Merged or closed: say so and post nothing. Moved: say so, and start again at
+  [Read](#2-read), since the chapters are about another commit. Otherwise post what the
+  app hands you, unchanged:
 
-When the person is finished with this PR, posted or not, run `orch done`. The
-orchestrator prepares the next one on that, so never run it while they are still
-reading.
+```bash
+orch review payload > "$TMPDIR/review.json"
+gh api -X POST repos/<owner>/<repo>/pulls/<n>/reviews --input "$TMPDIR/review.json" --jq .html_url
+```
+
+  Then each reply of the draft, word for word, the way the review posts replies. Close
+  with `orch review posted --url <the address>`. When GitHub refuses, say what it said
+  and show a new draft.
+
+Pressing Post is the go. The review's own steps for asking which findings go, for the
+verdict and for the go are answered by these two messages, so do not ask them again.
+
+When the person says they are finished with this PR, run `orch done`. The orchestrator
+prepares the next one on that, so never run it while they are still reading.

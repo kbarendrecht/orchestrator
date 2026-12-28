@@ -30,10 +30,9 @@
 
 import * as PrTab from './prtab.js';
 import { chartEl } from './chart.js';
-import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, slideMark, toast } from './core.js';
-import { detailEl, langFor, lineTokens, paintRanges } from './source.js';
-import { parse } from './markdown.js';
-import { paintMarkdown } from './viewer.js';
+import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, reviewWaiting, slideMark, toast } from './core.js';
+import { bubble, evidence, mine, prose, typing } from './said.js';
+import * as Review from './review.js';
 import { keepIn, pictureFor, showAnswer } from './picture.js';
 import { startBar, startQuestion, topicIn } from './startbox.js';
 
@@ -42,7 +41,7 @@ import { startBar, startQuestion, topicIn } from './startbox.js';
 /** @typedef {import('../snapshot').QueueItem} QueueItem */
 /** @typedef {import('../snapshot').QueueCounts} QueueCounts */
 /** @typedef {import('../snapshot').SessionView} SessionView */
-/** @typedef {'agent' | 'refine' | 'prs'} Tab */
+/** @typedef {'review' | 'agent' | 'refine' | 'prs'} Tab */
 
 /** The queue sources the daemon reads (`refine::ANSWER`, `refine::NOTE`). */
 const ANSWER = 'refine';
@@ -247,24 +246,29 @@ async function send() {
 function choose(/** @type {SessionView} */ s, /** @type {Tab} */ tab) {
   if (tab === 'refine') {
     PrTab.close();
+    Review.close();
     open(s.id);
     return;
   }
   close();
+  if (tab === 'review') Review.open(s.id);
+  else Review.close();
   if (tab === 'prs') PrTab.open(s.id);
   else PrTab.close();
   renderTabs();
 }
 
-/** Back on a session, the tab it was left on. */
+/** Back on a session, the tab it was left on. A walkthrough starts on its own. */
 function restore(/** @type {SessionView} */ s) {
-  const tab = left.get(s.id);
-  if (tab === 'refine') open(s.id);
+  const tab = left.get(s.id) ?? (s.review ? 'review' : 'agent');
+  if (tab === 'review' && s.review) Review.open(s.id);
+  else if (tab === 'refine') open(s.id);
   else if (tab === 'prs') PrTab.open(s.id);
 }
 
-// The PR pane closes itself on Esc; the tabs then say so.
+// These panes close themselves on Esc; the tabs then say so.
 PrTab.closed(() => renderTabs());
+Review.closed(() => renderTabs());
 
 export function open(/** @type {string} */ id) {
   state.open = id;
@@ -288,7 +292,8 @@ export function close() {
   renderTabs();
 }
 
-/** The tabs in the context bar, the same three for every session. */
+/** The tabs in the context bar. A walkthrough has its Review tab first, and Refine only
+ *  once one was started there. */
 export function renderTabs() {
   const strip = $('ctxtabs');
   const s = currentSession();
@@ -296,27 +301,29 @@ export function renderTabs() {
   strip.hidden = !show;
   if (!show || !s) return;
   /** @type {Tab} */
-  const on = PrTab.isOpen() ? 'prs' : isOpen() ? 'refine' : 'agent';
+  const on = Review.isOpen() ? 'review' : PrTab.isOpen() ? 'prs' : isOpen() ? 'refine' : 'agent';
   left.set(s.id, on);
   const open = s.refine && !s.refine.finished ? s.refine.open : 0;
   const starting = isStarting(s);
   const prs = PrTab.count(s);
-  const sig = JSON.stringify([s.id, on, !!s.refine, open, starting, refineWaiting(s), prs]);
+  const sig = JSON.stringify([s.id, on, !!s.refine, open, starting, refineWaiting(s), prs, s.review?.open, reviewWaiting(s)]);
   if (strip.dataset.sig === sig) return;
   strip.dataset.sig = sig;
   // The highlight slides to the new tab, but only within one session's tabs.
   const was = strip.dataset.sid === s.id ? strip.querySelector('[aria-pressed="true"]')?.getBoundingClientRect() : null;
   strip.dataset.sid = s.id;
   strip.replaceChildren();
-  const label = { agent: 'Agent', refine: 'Refine', prs: 'PRs' };
+  const label = { review: 'Review', agent: 'Agent', refine: 'Refine', prs: 'PRs' };
   /** @type {Tab[]} */
-  for (const tab of /** @type {Tab[]} */ (['agent', 'refine', 'prs'])) {
+  const tabs = !s.review ? ['agent', 'refine', 'prs'] : s.refine ? ['review', 'agent', 'refine', 'prs'] : ['review', 'agent', 'prs'];
+  for (const tab of tabs) {
     const started = tab !== 'refine' || !!s.refine;
     const b = el('button', started ? 'ctxtab' : 'ctxtab off', label[tab]);
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-pressed', String(on === tab));
     b.title = !started ? 'Start a refinement in this session'
+      : tab === 'review' ? 'The pull request in chapters · Esc goes to the agent'
       : tab === 'agent' ? 'The agent\'s terminal'
       : tab === 'prs' ? 'The pull requests linked to this session · Esc goes back'
       : starting ? 'The agent prepares round 1 · Esc goes back'
@@ -325,6 +332,7 @@ export function renderTabs() {
       const spin = b.appendChild(el('span', 'rvspin'));
       spin.setAttribute('aria-label', 'starting');
     } else if (tab === 'refine' && open) b.appendChild(el('span', refineWaiting(s) ? 'ctxn attn' : 'ctxn', String(open)));
+    if (tab === 'review' && s.review?.open) b.appendChild(el('span', reviewWaiting(s) ? 'ctxn attn' : 'ctxn', String(s.review.open)));
     if (tab === 'prs' && prs) b.appendChild(el('span', 'ctxn', String(prs)));
     b.onclick = () => { choose(s, tab); };
     strip.appendChild(b);
@@ -355,90 +363,6 @@ export function render() {
 }
 
 /* ---------- the thread ---------- */
-
-/** The agent's bubble, on the left. */
-function bubble(/** @type {string} */ cls = '') {
-  return el('div', cls ? `rf-msg rf-agent ${cls}` : 'rf-msg rf-agent');
-}
-
-/** Yours, with whether it went, and a click back into the bar while it has not. */
-function mine(/** @type {string} */ text, /** @type {boolean} */ sent, /** @type {(() => void) | null} */ edit) {
-  const wrap = el('div', 'rf-mine-wrap');
-  const b = wrap.appendChild(el(edit ? 'button' : 'div', `rf-msg rf-mine${sent ? '' : ' staged'}`, text));
-  if (edit) {
-    /** @type {HTMLButtonElement} */ (b).type = 'button';
-    b.title = 'Not sent yet · click to change';
-    b.onclick = edit;
-  }
-  wrap.appendChild(el('span', 'rf-stat', sent ? 'sent' : 'not sent yet'));
-  return wrap;
-}
-
-/** The agent at work: three dots and what it is doing. */
-function typing(/** @type {string} */ what) {
-  const b = bubble('rf-typing');
-  const dots = b.appendChild(el('span', 'rf-dots'));
-  for (let i = 0; i < 3; i++) dots.appendChild(el('span'));
-  b.appendChild(el('span', '', what));
-  return b;
-}
-
-/** A fenced block's info string, ```` ```rust crates/x.rs:12 ````: a language,
- *  a path, or both. The language falls back to the path's. */
-function fenceInfo(/** @type {string} */ info) {
-  const words = info.trim().split(/\s+/).filter(Boolean);
-  const path = words.find((w) => /[/.]/.test(w)) ?? '';
-  const named = words.find((w) => w !== path) ?? '';
-  const file = path.replace(/:\d+.*$/, '');
-  const lang = (named && window.Prism?.languages[named] ? named : null) ?? langFor(named ? `x.${named}` : '') ?? langFor(file);
-  const at = Number(/:(\d+)/.exec(path)?.[1] ?? 0);
-  return { path, named, lang, at };
-}
-
-/** A code block, coloured as the file viewer colours it, with its line numbers
- *  when the fence named where it starts. */
-function codeBlock(/** @type {string} */ info, /** @type {string} */ code) {
-  const { path, named, lang, at } = fenceInfo(info);
-  const box = el('div', at ? 'rf-code numbered' : 'rf-code');
-  if (path || named) {
-    const head = box.appendChild(el('div', 'rf-codehead'));
-    head.appendChild(el('span', 'rf-codepath', path));
-    head.appendChild(el('span', 'rf-codelang', named));
-  }
-  const body = box.appendChild(el('div', 'rf-codebody'));
-  const text = code.replace(/\n$/, '');
-  const toks = lineTokens(text, lang);
-  text.split('\n').forEach((line, i) => {
-    const row = body.appendChild(el('div', 'rf-ln'));
-    if (at) row.appendChild(el('span', 'rf-no', String(at + i)));
-    row.appendChild(paintRanges(el('span', 'rf-src'), line, toks[i] ?? []));
-  });
-  return box;
-}
-
-/** What the agent wrote, as markdown: its paragraphs and lists are what make a long
- *  answer readable. Fenced code is drawn as the rest of the tab draws it. */
-function prose(/** @type {string} */ text) {
-  const box = el('div', 'rf-prose');
-  let at = 0;
-  const words = (/** @type {string} */ md) => { if (md.trim()) box.appendChild(paintMarkdown(parse(md.trim()))); };
-  for (const m of text.matchAll(/```([^\n]*)\n([\s\S]*?)```/g)) {
-    words(text.slice(at, m.index));
-    box.appendChild(codeBlock(m[1] ?? '', m[2] ?? ''));
-    at = m.index + m[0].length;
-  }
-  words(text.slice(at));
-  // Nothing here opens a file, so a link to one is its name and not a dead link.
-  for (const a of box.querySelectorAll('.md-file')) a.replaceWith(el('code', 'md-tick', a.textContent ?? ''));
-  return box;
-}
-
-/** The evidence. Sentences and fenced code are prose; anything else, a `file:line`
- *  or a bare diff, keeps its own lines in a diff-aware block. */
-function evidence(/** @type {string} */ text) {
-  const lines = text.split('\n').filter((l) => l.trim());
-  return text.includes('```') || lines.every((l) => /[.?!:]$/.test(l.trim())) ? prose(text) : detailEl(text);
-}
 
 /** The code of every answer in one spot, the marked one's shown. All of them take
  *  the room of the tallest, so moving between answers does not move the card. */

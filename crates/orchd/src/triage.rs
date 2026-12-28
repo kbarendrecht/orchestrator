@@ -600,7 +600,17 @@ pub async fn spawn_review_for(
             .map(|a| a.line(a.agent, Some(pr), None))
             .or_else(|| settings.review_line(pr).filter(|_| !walk)),
     };
-    crate::spawn::spawn_run(app, &name, pr, uuid::Uuid::new_v4(), spec).await
+    let id = uuid::Uuid::new_v4();
+    if walk {
+        // Before the session, so the page opens it on its Review tab from the start.
+        let board = crate::review_tab::Board::new(pr);
+        app.inner.write().await.set_review(id, Some(board));
+    }
+    let spawned = crate::spawn::spawn_run(app, &name, pr, id, spec).await;
+    if spawned.is_err() {
+        app.inner.write().await.set_review(id, None);
+    }
+    spawned
 }
 
 #[cfg(test)]

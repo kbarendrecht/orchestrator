@@ -73,9 +73,14 @@ orch — talk to the orchestrator you are running inside
       back through `orch wait`. `capture` saves a real screen of the project to show on a
       question; it needs Chrome.
 
+  orch review chapters | ask | findings | draft --file <json>
+  orch review say --text <words> | payload | posted [--url <url>]
+      Walk the human through a pull request on the app's Review tab. What they
+      say there comes back through `orch wait`.
+
   orch wait
       Block until the human sends what they staged for you, and print it.
-      Refine's channel.
+      Refine's channel, and the Review tab's.
 
   orch tell <id> --text <text>
       Message a session that changes files you changed. It reads it as its
@@ -386,13 +391,62 @@ Chrome: `ORCH_CHROME` names the binary when it is not on PATH as google-chrome o
 chromium; `ORCH_CHROME_FLAGS` adds flags, such as --no-sandbox in a container.
 "##;
 
+const HELP_REVIEW: &str = r##"orch review chapters | ask | findings | draft --file <json>
+orch review say --text <words>
+orch review payload
+orch review posted [--url <url>]
+
+Put a walkthrough of a pull request on the app's Review tab, and hear what the human
+says there from `orch wait`. The method is in the `walkthrough` skill; this is the
+file format. --file takes `-` for stdin. What is refused changes nothing.
+
+chapters  Every chapter so far, in order; a later call replaces them all.
+  {"base": "main",                the PR's baseRefName
+   "more": true,                  others follow; leave it out on the last call
+   "chapters": [{"title": "...",
+     "text": "markdown",          what it does and what it causes
+     "places": [{"path": "src/a.rs", "from": 120, "to": 148}]}],
+   "rest": "markdown"}            about the files no chapter names
+  The app takes the code from the PR's diff, so quote none. `from` and `to` are
+  new-side lines, the old side's with "old": true; without them it is the whole file.
+  A place that holds no change is refused. Changes in no chapter go under Rest, and
+  the answer names them.
+
+ask       One question, then `orch wait`. Refused while another is open.
+  {"id": "tier", "title": "Inline or deep?", "body": "...", "recommended": 1,
+   "options": [{"label": "Inline", "detail": "..."}, {"label": "Deep"}]}
+
+findings  All of the review's findings, once every chapter is in. An empty list is one.
+  [{"n": 1, "chapter": 2, "critical": true, "title": "...", "text": "markdown",
+    "at": "src/a.rs:130"}]        chapter counts from 0; none puts it under Rest
+
+say       Answer a message, on the page it was sent from.
+
+draft     The exact comments, for the human to read before they press Post.
+  {"body": "...", "comments": [{"path": "src/a.rs", "line": 130, "body": "..."}],
+   "replies": [{"to": "the thread about x", "comment_id": 1, "body": "...",
+                "resolve": true}]}
+
+payload   The approved review as GitHub's API takes it, for `gh api --input`.
+          Refused until they pressed Post on the last draft.
+
+posted    Say it is posted, with the review's address.
+
+What `orch wait` returns for a review:
+  review · tier                   the answer to that question
+  review-chat · chapter 2: ...    a message, never an answer: reply with `say`, and the
+                                  question it was sent beside stays open
+  review-finish                   the verdict and which findings go: write the draft
+  review-post                     they pressed Post: post what `payload` prints
+"##;
+
 const HELP_WAIT: &str = "\
 orch wait
 
-Block until the human sends what they staged for you on the Refine tab,
+Block until the human sends you something from the Refine or the Review tab,
 then print each item: where it came from, what it is about, and the words.
 
-Nothing arrives before they press Send. If they sent something while you were not
+On the Refine tab nothing arrives before they press Send. If they sent something while you were not
 waiting, the next `orch wait` returns it at once, so a Send is never lost.
 
 When it prints `not yet`, nothing has been sent: run `orch wait` again, with
@@ -558,6 +612,7 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "ask" => HELP_ASK,
         "wait" => HELP_WAIT,
         "refine" => HELP_REFINE,
+        "review" => HELP_REVIEW,
         "tell" => HELP_TELL,
         "run" => HELP_RUN,
         "outside" => HELP_OUTSIDE,
@@ -631,6 +686,11 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
             ("--width", Arity::Value),
             ("--height", Arity::Value),
         ],
+        "review" => &[
+            ("--file", Arity::Value),
+            ("--text", Arity::Value),
+            ("--url", Arity::Value),
+        ],
         "run" => &[],
         "outside" => &[],
         "automations" => &[
@@ -673,6 +733,10 @@ fn words_wanted(cmd: &str) -> (usize, &'static str) {
         "guard" => (1, "the only guard is `orch guard push`"),
         "hook" => (1, "hook needs the route it posts to"),
         "refine" => (1, "refine needs new, patch, finish or capture"),
+        "review" => (
+            1,
+            "review needs chapters, ask, findings, say, draft, payload or posted",
+        ),
         "automations" => (1, "automations needs ls, show, add, edit, rm or run"),
         _ => (0, ""),
     }
@@ -2068,6 +2132,54 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 }
             ))
         }
+        "review" => {
+            let words = |flag: &str| a.value(flag).unwrap_or_default().to_string();
+            let body = match a.words[0].as_str() {
+                "chapters" => {
+                    let mut v = json_file(a)?;
+                    if !v.is_object() {
+                        return Err("chapters takes an object with \"chapters\" in it".into());
+                    }
+                    v["do"] = json!("chapters");
+                    v
+                }
+                "ask" => json!({ "do": "ask", "question": json_file(a)? }),
+                "findings" => {
+                    let mut v = json_file(a)?;
+                    let list = match v.get_mut("findings") {
+                        Some(list) => list.take(),
+                        None => v,
+                    };
+                    json!({ "do": "findings", "findings": list })
+                }
+                "say" => json!({ "do": "say", "text": words("--text") }),
+                "draft" => json!({ "do": "draft", "draft": json_file(a)? }),
+                "posted" => json!({ "do": "posted", "url": words("--url") }),
+                "payload" => {
+                    let url = format!("{base}/api/session/{me}/review-payload");
+                    let out = reply(&http("GET", &url, &token, None)?)?;
+                    return Ok(out.to_string());
+                }
+                other => {
+                    let (_, verbs) = words_wanted("review");
+                    return Err(format!("review {other}: {verbs}").into());
+                }
+            };
+            let out = http(
+                "POST",
+                &format!("{base}/api/session/{me}/review-write"),
+                &token,
+                Some(&body.to_string()),
+            )?;
+            let out = reply(&out)?;
+            let note = out.get("note").and_then(Value::as_str).unwrap_or("");
+            Ok(match a.words[0].as_str() {
+                "ask" => "asked. Now run `orch wait`.".into(),
+                "draft" => "shown. Now run `orch wait`; post nothing before it says so.".into(),
+                _ if note.is_empty() => "shown on the Review tab".into(),
+                _ => note.to_string(),
+            })
+        }
         "wait" => loop {
             // Polls, each held by the daemon until something is sent or its own
             // deadline. Whether to poll again inside this call or hand it back is
@@ -2178,6 +2290,7 @@ mod tests {
         // `ask` sends a question nobody meant to ask.
         for cmd in [
             "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait", "refine",
+            "review",
         ] {
             assert!(
                 parse(cmd, &argv(&["--nonsense"])).is_err(),
@@ -2295,7 +2408,7 @@ mod tests {
     fn every_command_documents_its_own_flags() {
         for cmd in [
             "new", "kill", "rename", "teardown", "done", "ls", "ask", "run", "outside", "guard",
-            "wait", "refine",
+            "wait", "refine", "review",
         ] {
             let h = help_for(cmd).unwrap_or_else(|| panic!("{cmd} has no help"));
             let flags = spec(cmd).unwrap_or_else(|| panic!("{cmd} has no flag spec"));

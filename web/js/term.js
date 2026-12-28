@@ -2,7 +2,7 @@
 // over a websocket. The DOM renderer is deliberate under WebKitGTK, and only
 // there — see the renderer comment below, and CLAUDE.md.
 
-import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyText, el, mark, note, openMenu, reason, reportBoot, selected, snapshotOf, terms, termKey, toast, typingElsewhere } from './core.js';
+import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyText, el, mark, note, openMenu, reason, reportBoot, selected, snapshotOf, terms, termKey, tabOver, toast, typingElsewhere } from './core.js';
 import { appZoom, wheelScale } from './zoom.js';
 import { fontStack, theme } from './theme.js';
 import { termColours } from './palette.js';
@@ -1145,7 +1145,7 @@ function connect(/** @type {import('./core.js').TermEntry} */ entry, /** @type {
     // box you are typing in, which is how a rename in the rail lost the keyboard
     // mid-word and committed what had been typed so far.
     if (selected && terms.get(termKey(entry.checkout, `session:${selected}`)) === entry
-        && !typingElsewhere()) {
+        && !typingElsewhere() && !tabOver()) {
       try {
         entry.term.focus();
       } catch (e) { /* disposed while the socket was opening */ }
@@ -1581,6 +1581,11 @@ export function widen(term) {
 }
 
 export function focusSelected(/** @type {import('../serve').Checkout} */ checkout) {
+  const tab = tabOver();
+  if (tab) {
+    tab.focus({ preventScroll: true });
+    return;
+  }
   const entry = selected ? terms.get(termKey(checkout, `session:${selected}`)) : null;
   if (!entry || entry.closed) return;
   try {

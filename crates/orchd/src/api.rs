@@ -156,7 +156,7 @@ pub fn origin_ok(
 /// A list rather than a growing chain of `ends_with`, because it has been
 /// outgrown once already — see the note in [`guard`].
 fn is_ask_route(path: &str) -> bool {
-    const ASK_ROUTES: [&str; 18] = [
+    const ASK_ROUTES: [&str; 20] = [
         "/ask",
         "/wait",
         // The worktree grant, asked by the agent and read by the push guard —
@@ -189,6 +189,9 @@ fn is_ask_route(path: &str) -> bool {
         "/refine-new",
         "/refine-patch",
         "/refine-finish",
+        // `orch review`. The page's own are `/review` and what is under it.
+        "/review-write",
+        "/review-payload",
         // `orch done`. Hyphenated like the refinement's, so no SPA route matches it.
         "/pass-done",
         // `orch automations`. Each asks the person before it writes or runs; the
@@ -633,15 +636,19 @@ pub async fn finish_prompted_pass(
     headers: axum::http::HeaderMap,
 ) -> ApiResult<serde_json::Value> {
     ask_token_ok(&app, id, &headers).await?;
+    let ended = end_pass(&app, id).await?;
+    Ok(Json(json!({ "session": id, "ended": ended })))
+}
+
+/// End a session's pass, whoever says so, and free its place in the queue's walk.
+pub(crate) async fn end_pass(app: &Arc<AppState>, id: Uuid) -> Result<Option<String>, ApiError> {
     let ended = app
         .with_session(id, |s| s.prompted_pass.take())
         .await
         .ok_or_else(|| crate::state::no_such_session(id))?;
-    crate::walk_run::finished(&app, id).await;
+    crate::walk_run::finished(app, id).await;
     app.notify().await;
-    Ok(Json(
-        json!({ "session": id, "ended": ended.map(|p| p.command) }),
-    ))
+    Ok(ended.map(|p| p.command))
 }
 
 /// The one rule for what a name may be, so the rail's rename and `orch rename`
@@ -6096,7 +6103,8 @@ mod tests {
         const ROUTER: &str = include_str!("../../orchd-serve/src/lib.rs");
         // The modules whose handlers sit on a session route, by the prefix the
         // router names them with.
-        const HERE: [(&str, &str); 2] = [
+        const HERE: [(&str, &str); 3] = [
+            ("review_tab_api::", include_str!("review_tab_api.rs")),
             ("api::", include_str!("api.rs")),
             ("trigger_api::", include_str!("trigger_api.rs")),
         ];
@@ -6181,6 +6189,8 @@ mod tests {
             "/api/session/<id>/refine-new",
             "/api/session/<id>/refine-patch",
             "/api/session/<id>/refine-finish",
+            "/api/session/<id>/review-write",
+            "/api/session/<id>/review-payload",
             // `orch done`, on the caller's own pass and nothing else.
             "/api/session/<id>/pass-done",
             // `orch automations`, each a question to the person first.
@@ -6194,6 +6204,8 @@ mod tests {
         for p in [
             "/api/session/<id>/kill",
             "/api/session/<id>/answer",
+            // What only the person may say on the Review tab, Post included.
+            "/api/session/<id>/review/say",
             "/api/session/<id>/fork",
             // The unrestricted delete the rail's own button uses. `/discard` above
             // exists *because* this one must stay out of the agent's reach.

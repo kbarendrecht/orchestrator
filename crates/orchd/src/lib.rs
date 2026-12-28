@@ -20,8 +20,8 @@ pub use orchd_base::{
 // into `orchd-repo` cost no call site a rename, and `cargo` now refuses an import
 // from there back up here.
 pub use orchd_repo::{
-    agent, codex, config, diff, env_source, forge, instance, launch, logging, machine, migrate,
-    overlap, patch, reviews, search, skills, structure, symbols, tracker, usage,
+    agent, chapters, codex, config, diff, env_source, forge, instance, launch, logging, machine,
+    migrate, overlap, patch, reviews, search, skills, structure, symbols, tracker, usage,
 };
 
 pub mod api;
@@ -43,6 +43,8 @@ pub mod relocate;
 pub mod restack;
 pub mod restart;
 pub mod review_api;
+pub mod review_tab;
+pub mod review_tab_api;
 pub mod sleep;
 pub mod spare;
 pub mod spawn;

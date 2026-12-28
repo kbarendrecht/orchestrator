@@ -2,7 +2,7 @@
 
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
-import { $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
+import { $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
 import { onBadgesChange } from './js/badges.js';
 import { APP_ZOOM, appZoom, onAppZoom, onScaleChange, saveAppZoom, setAppZoom } from './js/zoom.js';
 import { onThemeChange } from './js/theme.js';
@@ -190,6 +190,8 @@ function render() {
   renderStarting();
   renderStopped();
   renderContext();
+  // Before the tabs, which say which pane is up.
+  Review.render();
   Refine.render();
   PrTab.render();
   Automations.render();
@@ -233,7 +235,7 @@ function renderStopped() {
   if (s && !stopped && stoppedShown === s.id) {
     stoppedShown = null;
     const shown = Term.show(activeCheckout(), `session:${s.id}`, $('termwrap'));
-    if (shown && !typingElsewhere()) {
+    if (shown && !typingElsewhere() && !tabOver()) {
       requestAnimationFrame(() => {
         try {
           shown.term.focus();
@@ -1069,6 +1071,7 @@ import * as Editor from './js/editor.js';
 import * as FileView from './js/fileview.js';
 import * as Split from './js/split.js';
 import * as Refine from './js/refine.js';
+import * as Review from './js/review.js';
 import * as PrTab from './js/prtab.js';
 import * as Automations from './js/automations.js';
 import * as Notes from './js/notes.js';
@@ -1101,7 +1104,7 @@ onSelection((id, auto) => {
   // while its host still has no dimensions. Not while you are typing in a box:
   // the app picks a session for you when one ends, and that must not reach into
   // an open rename and take the keyboard.
-  if (shown && !typingElsewhere()) {
+  if (shown && !typingElsewhere() && !tabOver()) {
     requestAnimationFrame(() => {
       try {
         shown.term.focus();
@@ -2097,6 +2100,10 @@ function keymap(/** @type {KeyboardEvent} */ e) {
      to the agent. Below the overlays, which cover it, and above the ask box's
      fold, so the pane you are reading is what Esc answers. */
   if (Refine.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Refine.key(e)) {
+    e.preventDefault();
+    return;
+  }
+  if (Review.isOpen() && !Diff.state.open && !FileView.isOpen() && !Find.isOpen() && Review.key(e)) {
     e.preventDefault();
     return;
   }

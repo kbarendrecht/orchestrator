@@ -9,6 +9,7 @@
 //! `docs/crate-split.md` has the plan and what each step cost.
 
 pub mod agent;
+pub mod chapters;
 pub mod codex;
 pub mod config;
 pub mod diff;

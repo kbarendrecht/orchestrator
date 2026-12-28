@@ -491,6 +491,8 @@ pub struct SessionView {
     /// The session's refinement, in summary: its title, round and how many questions are
     /// open. `None` without one.
     pub refine: Option<crate::refine::Summary>,
+    /// The session's Review tab, when it walks through a PR.
+    pub review: Option<crate::review_tab::Summary>,
     /// The conversation this one was cut from. A fork inherits its parent's
     /// title, so without this two rows read the same and neither says why.
     pub forked_from: Option<crate::model::SessionId>,
@@ -547,6 +549,7 @@ impl SessionView {
         now: SystemTime,
         queue: crate::queue::Counts,
         refine: Option<crate::refine::Summary>,
+        review: Option<crate::review_tab::Summary>,
     ) -> Self {
         let waiting_ms = s.state.waiting_since().map(|since| {
             now.duration_since(since)
@@ -583,6 +586,7 @@ impl SessionView {
             interaction: s.interaction.clone(),
             queue,
             refine,
+            review,
             forked_from: s.forked_from,
             pr: s.pr,
             prs: s.prs.clone(),
@@ -658,7 +662,8 @@ impl AppState {
                     .then(|| inner.refine_starts.get(&s.id))
                     .flatten();
                 let refine = crate::refine::Summary::of(inner.refinements.get(&s.id), starting);
-                SessionView::of(s, now, queue, refine)
+                let review = inner.review_tabs.get(&s.id).map(|b| b.summary());
+                SessionView::of(s, now, queue, refine, review)
             })
             .collect();
         // BuildFailing → YourTurn (longest wait first) → Working → Automation →

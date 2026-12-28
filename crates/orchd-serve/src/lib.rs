@@ -38,8 +38,8 @@ use orchd::state::{self, AppState};
 use orchd::window;
 use orchd::{
     api, bank, env_source, fix_pr, git, instance, machine, managed, model, proc, relocate,
-    review_api, reviews, secret, skills, spawn, store, tracker, trigger_api, trigger_look,
-    trigger_run, update,
+    review_api, review_tab_api, reviews, secret, skills, spawn, store, tracker, trigger_api,
+    trigger_look, trigger_run, update,
 };
 
 /// How the caller wants the daemon brought up.
@@ -482,12 +482,13 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
         inner.trigger_rules = state::Durable::new(rules);
         inner.triggers = state::Durable::new(seen);
     }
-    // The queue and refine files of sessions that no longer exist, swept once here
+    // The queue, refine and review files of sessions that no longer exist, swept once here
     // rather than inside `restore_sessions`, which tests call over a shared dir.
     {
         let known: std::collections::HashSet<_> = records.iter().map(|r| r.id).collect();
         orchd::queue::prune(&known);
         orchd::refine::prune(&known);
+        orchd::review_tab::prune(&known);
     }
     /* **"Start empty" is written down before `ready`, not left to the first
     persist.** It is an answer for this one start, and the host's one automatic
@@ -855,6 +856,19 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/session/:id/refine-new", post(api::refine_new))
         .route("/api/session/:id/refine-patch", post(api::refine_patch))
         .route("/api/session/:id/refine-finish", post(api::refine_finish))
+        // The Review tab: the page reads it and speaks on it; the agent writes it.
+        .route("/api/session/:id/review", get(review_tab_api::read))
+        .route("/api/session/:id/review/code", get(review_tab_api::code))
+        .route("/api/session/:id/review/say", post(review_tab_api::say))
+        .route("/api/session/:id/review/done", post(review_tab_api::done))
+        .route(
+            "/api/session/:id/review-write",
+            post(review_tab_api::agent_write),
+        )
+        .route(
+            "/api/session/:id/review-payload",
+            get(review_tab_api::agent_payload),
+        )
         .route("/api/session/:id/delete", post(api::delete_session))
         .route("/api/worktree", post(api::new_worktree))
         .route("/api/spawn", post(api::spawn_for_another_project))

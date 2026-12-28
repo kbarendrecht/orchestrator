@@ -1,0 +1,98 @@
+// A walkthrough through the real `orch`: the session has its Review tab from the start,
+// the agent writes chapters about the PR's own diff, a message does not release its
+// question, and Post is what lets the review out, in GitHub's shape.
+//
+// It drives `orch` directly, like flow 58: what is under test is the daemon and the
+// binary agreeing.
+
+import assert from 'node:assert/strict'
+import { execFile, execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { git, repoRoot, until } from '../harness.mjs'
+
+const ORCH = path.join(repoRoot, 'target/debug/orch')
+
+export const name = 'a walkthrough on the Review tab, from the first chapter to Post'
+
+export const options = {
+  repo: 'acme/monorepo',
+  githubToken: 'e2e-token',
+  pollSeconds: 3600,
+  reviewsCommand: [],
+  config: { walkthrough_preview: true, review_prompt: '/review {pr}' },
+}
+
+export async function run(t) {
+  // The PR is a commit on the remote and nowhere else, as somebody else's is.
+  const tree = path.join(t.root, 'theirs')
+  git(t.repo, ['worktree', 'add', '-q', '--detach', tree])
+  fs.writeFileSync(path.join(tree, 'counted.txt'), 'one\ntwo\n')
+  fs.writeFileSync(path.join(tree, 'spare.txt'), 'x\n')
+  git(tree, ['add', '.'])
+  git(tree, ['commit', '-qm', 'count'])
+  git(tree, ['push', '-q', 'origin', 'HEAD:refs/pull/401/head'])
+  const head = git(tree, ['rev-parse', 'HEAD']).trim()
+  git(t.repo, ['worktree', 'remove', '--force', tree])
+
+  const { session } = await t.api('POST', '/api/pr/401/review')
+  const mine = async () => (await t.state()).sessions.find((s) => s.id === session)
+  assert.equal((await mine()).review?.open, 0, 'the tab is there before the agent wrote anything')
+  await t.settled(session)
+
+  const env = {
+    ...process.env,
+    ORCH_URL: `http://127.0.0.1:${t.port}`,
+    ORCH_SESSION_ID: session,
+    ORCH_ASK_TOKEN: t.askToken(session),
+  }
+  const orch = (...args) => execFileSync(ORCH, ['review', ...args], { env, encoding: 'utf8', stdio: 'pipe' }).trim()
+  const put = (verb, json) => {
+    const at = path.join(t.root, `${verb}.json`)
+    fs.writeFileSync(at, JSON.stringify(json))
+    return orch(verb, '--file', at)
+  }
+  const wait = () => new Promise((resolve, reject) => {
+    execFile(ORCH, ['wait'], { env, encoding: 'utf8' }, (e, out) => (e ? reject(e) : resolve(out)))
+  })
+  const say = (body) => t.api('POST', `/api/session/${session}/review/say`, body)
+
+  const chapters = (to) => ({ chapters: [
+    { title: 'why', text: 'to count' },
+    { title: 'count', text: 'to two', places: [{ path: 'counted.txt', from: 1, to }] },
+  ] })
+  assert.match(put('chapters', chapters(2)), /1 file\(s\).*spare\.txt/, 'the answer names what no chapter has')
+  assert.throws(() => put('chapters', { chapters: [{ title: 'x', text: 'x', places: [{ path: 'nope.txt' }] }] }), /holds no change/)
+  const [file] = await t.api('GET', `/api/session/${session}/review/code?chapter=1`)
+  assert.deepEqual(file.hunks[0].rows.map((r) => r.text), ['one', 'two'])
+
+  put('ask', { id: 'tier', title: 'Inline or deep?', options: [{ label: 'Inline' }, { label: 'Deep' }] })
+  let waiting = wait()
+  await until('the agent to be waiting', async () => (await mine()).queue.waiting)
+  await say({ do: 'chat', text: 'what is deep?', page: 1 })
+  assert.match(await waiting, /review-chat · chapter 1: count\n {2}what is deep\?/)
+  assert.equal((await mine()).review.open, 1, 'a message settled the question')
+  orch('say', '--text', 'an agent per axis')
+  waiting = wait()
+  await say({ do: 'answer', id: 'tier', text: 'Deep' })
+  assert.match(await waiting, /review · tier\n {2}Deep/)
+
+  put('findings', [{ n: 1, chapter: 1, title: 'three is missing' }])
+  await say({ do: 'finish', verdict: 'COMMENT' })
+  assert.match(await wait(), /review-finish\n {2}Verdict: comment\. Keep: 1\. Dropped: none\./)
+  put('draft', { comments: [{ path: 'counted.txt', line: 2, body: 'and three?' }] })
+  assert.throws(() => orch('payload'), /not approved/)
+
+  const { board } = await t.api('GET', `/api/session/${session}/review`)
+  assert.equal(board.chat[1].text, 'an agent per axis')
+  await say({ do: 'post', rev: board.draft.rev })
+  assert.match(await wait(), /review-post/)
+  assert.deepEqual(JSON.parse(orch('payload')), {
+    commit_id: head,
+    event: 'COMMENT',
+    body: '',
+    comments: [{ path: 'counted.txt', line: 2, side: 'RIGHT', body: 'and three?' }],
+  })
+  orch('posted', '--url', 'https://example.com/r')
+  assert.throws(() => orch('payload'), /posted already/)
+}

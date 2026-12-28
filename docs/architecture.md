@@ -164,6 +164,9 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   fix_pr.rs       automation state, the fix-pr guard table, a run's verdict
   refine.rs       a session's refinement: rounds of questions the agent writes and the
                   page answers through the queue
+  review_tab.rs   a walkthrough's board: chapters, findings, questions, the talk and the
+                  draft, and what may be posted
+  review_tab_api.rs its routes, the page's and the agent's
   update.rs       both upgrade bars and the launch offer: is the agent behind,
                   and what this install's own upgrade command is, so the app can run it
   health.rs       a managed process's output → health

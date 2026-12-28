@@ -281,6 +281,19 @@ changed_files: number | null, checks: string | null,
  */
 requested: boolean | null, };
 
+/**
+ * Lines of one file. On the new side, unless `old` says otherwise.
+ */
+export type ReviewPlace = { path: string, 
+/**
+ * The first line. 0 is the whole file.
+ */
+from: number, 
+/**
+ * The last line. 0 is `from` alone.
+ */
+to: number, old: boolean, };
+
 export type ReviewQueue = { login: string, actionable: Array<Review>, blocked: Array<Review>, total: number, skipped: number, };
 
 /**

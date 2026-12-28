@@ -5325,6 +5325,88 @@ try {
     check(await page.isHidden('#refinepane'), 'Esc hands the pane back to the agent')
   }
 
+  /* **The Review tab** (`review.js`): a walkthrough opens on it, a message is not an
+     answer, and nothing is sent to be posted before Post. */
+  {
+    const { session: walked } = await t.api('POST', '/api/worktree', { name: 'walked' })
+    await t.settled(walked)
+    const at = (await t.session(walked)).cwd
+    fs.writeFileSync(path.join(at, 'walked.txt'), 'one\ntwo\nthree\n')
+    fs.writeFileSync(path.join(at, 'loose.txt'), 'nobody names me\n')
+    git(at, ['add', 'walked.txt', 'loose.txt'])
+    git(at, ['commit', '-qm', 'walked'])
+    await t.api('POST', `/api/session/${walked}/prs`, { add: [77] })
+    const write = (body) => t.api('POST', `/api/session/${walked}/review-write`, body)
+    const chapters = [
+      { title: 'Why this is here', text: 'It counts.' },
+      { title: 'It counts to two', text: 'And **no** further.', places: [{ path: 'walked.txt', from: 1, to: 2 }] },
+    ]
+    await write({ do: 'chapters', chapters: chapters.slice(0, 1), more: true })
+    await page.click(`#rail .sess[data-id="${walked}"]`)
+    const pane = '#reviewpane'
+    await page.waitForSelector(`${pane}:not([hidden]) .rv-title`, { timeout: 5000 })
+    check((await page.$$eval('#ctxtabs .ctxtab', (bs) => bs.map((b) => b.textContent))).join() === 'Review,Agent,PRs1', 'a walkthrough opens on its Review tab')
+    await write({ do: 'chapters', chapters })
+    await until('the last chapter', async () => (await page.$$(`${pane} .rv-step`)).length === 3, { timeout: 5000 })
+
+    await page.keyboard.press('ArrowRight')
+    await page.waitForSelector(`${pane} .rf-ln.add`, { timeout: 5000 })
+    const lines = () => page.$$eval(`${pane} .rf-ln .rf-src`, (ls) => ls.map((l) => l.textContent).join())
+    check(await lines() === 'one,two', `a chapter shows the lines it names, got ${await lines()}`)
+    await write({ do: 'ask', question: { id: 'tier', title: 'Inline or deep?', recommended: 1, options: [{ label: 'Inline', detail: 'One pass.' }, { label: 'Deep' }] } })
+    await page.waitForSelector(`${pane} .rv-q`, { timeout: 5000 })
+    check((await page.textContent(`${pane} .rv-q .oqsend`)) === 'Answer: Deep', 'the button names the answer it gives')
+    // Said in the box under it, the very words of an answer are still a message.
+    await page.fill(`${pane} .rv-ask input`, 'Deep')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${pane} .rf-mine`, { timeout: 5000 })
+    check((await page.textContent(`${pane} .rf-stat`)) === 'asked, not an answer', 'and a message says it is none')
+    check(await page.isVisible(`${pane} .rv-q`), 'the question stays open')
+    check(await page.inputValue(`${pane} .rv-ask input`) === '', 'a sent message leaves the box')
+    if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-question.png` })
+    await page.focus(pane)
+    await page.keyboard.press('1')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
+    const heard = async () => (await t.api('GET', `/api/session/${walked}/queue`)).items.map((i) => `${i.source}:${i.text}`)
+    check((await heard()).join() === 'review-chat:Deep,review:Inline', `the agent hears which is which, got ${await heard()}`)
+
+    await page.keyboard.press('ArrowRight')
+    await until('the rest', async () => await lines() === 'nobody names me,three', { timeout: 5000 })
+    check(true, 'what no chapter names is under Rest')
+    await write({ do: 'findings', findings: [
+      { n: 1, chapter: 1, critical: true, title: 'It stops at two', text: 'Three is there.', at: 'walked.txt:2' },
+      { n: 2, chapter: 1, title: 'A matter of taste' },
+    ] })
+    await until('the finish page', async () => (await page.$$(`${pane} .rv-step`)).length === 4, { timeout: 5000 })
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForSelector(`${pane} .rv-find >> nth=1`, { timeout: 5000 })
+    if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-finding.png` })
+    await page.click(`${pane} .rv-find >> nth=1 >> text=Drop`)
+    await page.waitForSelector(`${pane} .rv-find.dropped`, { timeout: 5000 })
+    await page.focus(pane)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await page.click(`${pane} .rf-opt >> nth=1`)
+    await page.click(`${pane} .rv-body .oqsend`)
+    await until('the verdict to reach the agent', async () => (await heard()).some((h) => h.includes('Verdict: request changes. Keep: 1. Dropped: 2.')), { timeout: 5000 })
+    await write({ do: 'draft', draft: { body: 'Please count on.', comments: [{ path: 'walked.txt', line: 2, body: 'Three is **missing**.' }] } })
+    await page.waitForSelector(`${pane} .rv-draft`, { timeout: 5000 })
+    check(!(await heard()).some((h) => h.startsWith('review-post')), 'a draft on screen posts nothing')
+    if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-draft.png` })
+    await page.click(`${pane} .rv-body .oqsend`)
+    await until('Post to reach the agent', async () => (await heard()).some((h) => h.startsWith('review-post')), { timeout: 5000 })
+    const out = await t.api('GET', `/api/session/${walked}/review-payload`)
+    check(out.event === 'REQUEST_CHANGES' && out.comments.length === 1 && out.body === 'Please count on.', 'what goes out is what was on screen')
+    await write({ do: 'posted', url: 'https://example.com/r' })
+    await page.waitForSelector(`${pane} .rv-link`, { timeout: 5000 })
+    await page.focus(pane)
+    await page.keyboard.press('Escape')
+    check(await page.isHidden(pane), 'Esc goes to the agent')
+    await page.click(`#rail .sess[data-id="${session}"]`)
+    await t.api('POST', `/api/session/${walked}/kill`)
+  }
+
   /* **The row of the session being recorded wears the mic**, beside its state and not
      in its place, and loses it at Stop. The host is played here, since a browser
      tab cannot record; no snapshot moves, so this is also the rail hearing of it. */

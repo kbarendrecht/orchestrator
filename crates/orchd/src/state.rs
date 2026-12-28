@@ -539,6 +539,9 @@ pub struct Inner {
     /// Each session's refinement ([`crate::refine`]), keyed like [`Self::queues`] and for
     /// the same reason. Changed only through [`Inner::with_refine`].
     pub refinements: Durable<HashMap<SessionId, crate::refine::Board>>,
+    /// Each session's Review tab ([`crate::review_tab`]), kept the same way. Changed
+    /// only through [`Inner::with_review`].
+    pub review_tabs: Durable<HashMap<SessionId, crate::review_tab::Board>>,
     /// A refinement the page started whose round 1 the agent has not written yet, by its
     /// topic. Cleared by `orch refine new`. **In memory only**: a restart forgets it,
     /// which costs the spinner and nothing else, because the skill line is already
@@ -816,6 +819,35 @@ impl Inner {
             self.refinements.0.insert(id, b);
         }
         out
+    }
+
+    /// One session's Review tab, and the write that keeps its file agreeing with it.
+    ///
+    /// A refused change writes nothing. `None` when the session has no Review tab. A
+    /// failed write is logged, as in [`Self::with_queue`].
+    pub fn with_review<R>(
+        &mut self,
+        id: SessionId,
+        f: impl FnOnce(&mut crate::review_tab::Board) -> Result<R, String>,
+    ) -> Option<Result<R, String>> {
+        let board = self.review_tabs.0.get_mut(&id)?;
+        let out = f(board);
+        if out.is_ok() {
+            if let Err(e) = crate::review_tab::save(id, board) {
+                tracing::error!("could not persist the review of {id}: {e:#}");
+            }
+        }
+        Some(out)
+    }
+
+    /// Give a session its Review tab, or `None` to take it away again.
+    pub fn set_review(&mut self, id: SessionId, board: Option<crate::review_tab::Board>) {
+        let Some(board) = board else {
+            self.review_tabs.0.remove(&id);
+            return;
+        };
+        self.review_tabs.0.insert(id, board);
+        let _ = self.with_review(id, |_| Ok(()));
     }
 
     /// The spare pool's ids, and the write that keeps `spare.json` agreeing with
@@ -1184,6 +1216,7 @@ impl AppState {
                 tracker_trouble: None,
                 queues: Default::default(),
                 refinements: Default::default(),
+                review_tabs: Default::default(),
                 refine_starts: HashMap::new(),
                 viewer: None,
                 pr_error: None,
@@ -1637,6 +1670,7 @@ impl AppState {
         let known: HashSet<SessionId> = inner.sessions.keys().copied().collect();
         inner.queues = Durable::new(crate::queue::load_all(&known));
         inner.refinements = Durable::new(crate::refine::load_all(&known));
+        inner.review_tabs = Durable::new(crate::review_tab::load_all(&known));
         self.restored
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
