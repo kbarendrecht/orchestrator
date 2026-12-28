@@ -36,7 +36,7 @@ export async function run(t) {
     .filter((s) => s.pass?.command === 'review').map((s) => s.pass.pr).sort()
   const prepared = (n) => until(`${n} prepared`, async () => {
     const { walk } = await t.state()
-    return walk.starting === 0 && walk.ready === n ? walk : null
+    return walk.starting.length === 0 && walk.ready === n ? walk : null
   }, { context: async () => JSON.stringify((await t.state()).walk) })
 
   await t.api('POST', '/api/reviews/walk', { on: true, requested_only: true })

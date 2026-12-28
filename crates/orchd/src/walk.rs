@@ -28,20 +28,28 @@ pub struct Walk {
 )]
 pub struct WalkView {
     pub running: bool,
+    /// Waiting for a place, without those in `starting`.
     pub todo: usize,
-    pub starting: usize,
+    /// The PRs whose rows spin: those starting, and those with a place that wait for
+    /// the poll or for the start before them. So the press shows on its rows at once.
+    #[cfg_attr(any(test, feature = "test-util"), ts(type = "number[]"))]
+    pub starting: Vec<u64>,
     pub ready: usize,
     pub trouble: Option<String>,
 }
 
 impl WalkView {
     pub fn of(walk: Option<&Walk>) -> WalkView {
-        walk.map_or_else(WalkView::default, |w| WalkView {
-            running: true,
-            todo: w.todo.len(),
-            starting: w.starting.len(),
-            ready: w.ready.len(),
-            trouble: w.trouble.clone(),
+        walk.map_or_else(WalkView::default, |w| {
+            let next = w.todo.iter().take(w.free());
+            let starting: Vec<u64> = w.starting.iter().chain(next).copied().collect();
+            WalkView {
+                running: true,
+                todo: w.starting.len() + w.todo.len() - starting.len(),
+                starting,
+                ready: w.ready.len(),
+                trouble: w.trouble.clone(),
+            }
         })
     }
 }
@@ -52,9 +60,14 @@ impl Walk {
         self.todo.retain(|n| reviewable.contains(n));
     }
 
+    /// How many more may start now.
+    fn free(&self) -> usize {
+        AHEAD.saturating_sub(self.starting.len() + self.ready.len())
+    }
+
     /// The next PR to prepare, when there is room for one.
     pub fn take(&mut self) -> Option<u64> {
-        if self.todo.is_empty() || self.starting.len() + self.ready.len() >= AHEAD {
+        if self.todo.is_empty() || self.free() == 0 {
             return None;
         }
         let pr = self.todo.remove(0);
@@ -91,6 +104,29 @@ mod tests {
 
         w.ready.remove(0);
         assert_eq!(w.take(), Some(4));
+    }
+
+    /// The press shows before the first start: the three that go first are named, and a
+    /// start under way takes its own place in that list rather than a second one.
+    #[test]
+    fn the_view_names_what_starts_next_from_the_press_on() {
+        let mut w = walk(&[1, 2, 3, 4, 5]);
+        let v = WalkView::of(Some(&w));
+        assert_eq!((v.starting, v.todo), (vec![1, 2, 3], 2));
+
+        w.take();
+        let v = WalkView::of(Some(&w));
+        assert_eq!((v.starting, v.todo), (vec![1, 2, 3], 2));
+
+        w.starting.clear();
+        w.ready = (1..=3).map(|n| (n, uuid::Uuid::new_v4())).collect();
+        w.todo = vec![4, 5];
+        let v = WalkView::of(Some(&w));
+        assert_eq!(
+            (v.starting, v.todo, v.ready),
+            (vec![], 2, 3),
+            "no place is free"
+        );
     }
 
     /// A PR that merged while it waited is not in the queue any more.

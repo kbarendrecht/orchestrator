@@ -1628,6 +1628,41 @@ try {
   check(headWide > 0 && headNarrow === headWide,
     `the review head is no taller at its floor than at its default, got ${headNarrow}px against ${headWide}px`)
 
+  /* **A press on walk through all shows on the rows it is about.** The button alone
+     changed, by a shade, for the seconds the poll and the first worktree take. In one
+     evaluate, so no snapshot lands between the drawing and the reading. */
+  const walked = await page.evaluate(async () => {
+    const core = await import('/js/core.js')
+    const Queue = await import('/js/queue.js')
+    const c = core.activeCheckout()
+    const real = /** @type {any} */ (core.snapshotOf(c.path))
+    const row = (/** @type {number} */ number) => ({
+      number, title: `pr ${number}`, url: `https://github.com/a/b/pull/${number}`, author: 'someone',
+      age_hours: 2, prio: 2, needs_re_review: false, blockers: [], requested: true, reasons: [], changed_files: null,
+    })
+    const show = (/** @type {any} */ walk) => {
+      core.receive(c, { ...real, reviews: { state: 'ok', actionable: [1, 2, 3, 4].map(row), blocked: [] }, walk })
+      Queue.render()
+      return {
+        say: document.querySelector('#rvlist .walksay')?.firstChild?.textContent ?? null,
+        bad: document.querySelector('#rvlist .walkbad')?.textContent ?? null,
+        spins: document.querySelectorAll('#rvlist .rvrow .rvspin').length,
+      }
+    }
+    const pressed = show({ running: true, starting: [1, 2, 3], ready: 0, todo: 1, trouble: null })
+    const later = show({ running: true, starting: [3], ready: 2, todo: 1, trouble: '#9 did not start: no such ref' })
+    const off = show({ running: false, starting: [], ready: 0, todo: 0, trouble: null })
+    core.receive(c, real)
+    Queue.render()
+    return { pressed, later, off }
+  })
+  check(walked.pressed.say === 'Walkthrough: 3 starting, 1 to go' && walked.pressed.spins === 3,
+    `the press says what starts, and those rows spin, got ${JSON.stringify(walked.pressed)}`)
+  check(walked.later.say === 'Walkthrough: 1 starting, 2 open, 1 to go' && walked.later.spins === 1
+    && walked.later.bad === '#9 did not start: no such ref',
+  `it keeps count, and says why one did not start, got ${JSON.stringify(walked.later)}`)
+  check(walked.off.say === null && walked.off.spins === 0, 'and it is gone when the walk is')
+
   /* **The PR head is the other half, and this sandbox has no forge to draw it
      with.** It is deliberately forgeless, for the assertion above that no PR pane
      is drawn, so `#prpane` is hidden here and a layout measurement on it

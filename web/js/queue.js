@@ -93,21 +93,47 @@ function walkButton(/** @type {import('../snapshot').WalkView} */ walk, /** @typ
   btn.setAttribute('aria-disabled', String(none));
   btn.setAttribute('aria-pressed', String(walk.running));
   const what = walk.running
-    ? `Walking through reviews: ${walk.ready} prepared, ${walk.starting} starting, ${walk.todo} to go. Click to start no more.`
+    ? 'Walking through reviews. Click to start no more.'
     : none ? 'No reviews to walk through' : `Walk through all ${count} reviews`;
-  btn.title = walk.trouble ? `${what}\n${walk.trouble}` : what;
+  btn.title = what;
   btn.setAttribute('aria-label', what);
   if (none) return btn;
   keyActivate(btn);
-  btn.onclick = async (e) => {
+  btn.onclick = (e) => {
     e.stopPropagation();               // the header's own click toggles the pane
-    try {
-      await call('/api/reviews/walk', { on: !walk.running, requested_only: narrow });
-    } catch (err) {
-      toast(reason(err), true);
-    }
+    // The answer is in the list, so a folded pane opens to show it.
+    if (!walk.running) showReviews = true;
+    void setWalk(!walk.running, narrow);
   };
   return btn;
+}
+
+async function setWalk(/** @type {boolean} */ on, /** @type {boolean} */ narrow) {
+  try {
+    await call('/api/reviews/walk', { on, requested_only: narrow });
+  } catch (err) {
+    toast(reason(err), true);
+  }
+}
+
+/** How the walk stands, over the rows it works through. The rows themselves spin
+ *  while theirs starts; this says the rest, and why one did not start.
+ *  @param {import('../snapshot').WalkView} walk */
+function walkLine(walk) {
+  const box = el('div', 'walkline');
+  const parts = [
+    walk.starting.length ? `${walk.starting.length} starting` : '',
+    walk.ready ? `${walk.ready} open` : '',
+    walk.todo ? `${walk.todo} to go` : '',
+  ].filter(Boolean);
+  const say = box.appendChild(el('div', 'walksay', `Walkthrough: ${parts.join(', ')}`));
+  say.setAttribute('role', 'status');
+  const stop = say.appendChild(el('button', 'qstate-a', 'Stop'));
+  stop.type = 'button';
+  stop.title = 'Start no more. What is open stays open.';
+  stop.onclick = () => void setWalk(false, false);
+  if (walk.trouble) box.appendChild(el('div', 'walkbad', walk.trouble, walk.trouble));
+  return box;
 }
 
 let showReviews = true;
@@ -265,8 +291,8 @@ function renderReviews() {
   const hasAge = snap.reviews_age_ms != null && !snap.reviews_polling;
   const drawHead = !unchanged(headDrawn, [showReviews, rv,
     snap.reviews_poll ?? 0, !!snap.reviews_polling, hasAge, requestedOnly, snap.walk, owner && badgeKey(owner)]);
-  const spinning = new Set([...starting, ...booting()]);
-  const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...spinning]]);
+  const spinning = new Set([...starting, ...booting(), ...(snap.walk?.starting ?? [])]);
+  const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...spinning], snap.walk]);
   if (!drawHead && !drawList) return;
   if (drawHead) head.replaceChildren();
   if (drawList) list.replaceChildren();
@@ -359,6 +385,7 @@ function renderReviews() {
     head.onclick = () => { showReviews = !showReviews; renderReviews(); };
   }
   if (!drawList) return;
+  if (snap.walk?.running) list.appendChild(walkLine(snap.walk));
 
   // The file-count column only earns its width once the source emits it.
   const anyFiles = [...rows, ...blocked].some((r) => r.changed_files != null);

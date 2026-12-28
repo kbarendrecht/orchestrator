@@ -3045,6 +3045,11 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
   border:1.5px solid var(--line);border-top-color:var(--work);
   animation:rvspin .8s linear infinite}
 
+/* The walk through the queue, over its rows and on their left edge. */
+.walkline{padding:2px 16px 6px;font-size:var(--t-meta);color:var(--dim)}
+.walkline .qstate-a{margin-left:8px}
+.walkbad{color:var(--bad);overflow-wrap:anywhere}
+
 /* Raised like the overlay buttons, with the colour on the icon alone (see
    `prAction`). Hover lifts the fill, never the border: a light ring read as a
    second, louder button. */

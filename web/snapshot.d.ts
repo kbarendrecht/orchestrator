@@ -1204,7 +1204,16 @@ restart_into: string | null, };
 /**
  * The walk as the button draws it.
  */
-export type WalkView = { running: boolean, todo: number, starting: number, ready: number, trouble: string | null, };
+export type WalkView = { running: boolean, 
+/**
+ * Waiting for a place, without those in `starting`.
+ */
+todo: number, 
+/**
+ * The PRs whose rows spin: those starting, and those with a place that wait for
+ * the poll or for the start before them. So the press shows on its rows at once.
+ */
+starting: number[], ready: number, trouble: string | null, };
 
 export type WorkspaceKind = { "kind": "main" } | { "kind": "worktree", name: string, };
 
