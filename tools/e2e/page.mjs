@@ -2152,6 +2152,10 @@ try {
   const r2 = await startReview(902)
   check(await membersAre([r2, r1]), 'two reviews are one group, newest first')
   check(await page.$eval('#rail .ghead .sess-name', (n) => n.textContent) === 'Reviews', 'and it is called Reviews')
+  check(await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#rail .ghead, #rail .sess[data-id]:not(.member)')]
+    return rows.length > 1 && rows[rows.length - 1]?.classList.contains('ghead')
+  }), 'and it goes under the other sessions')
   const r3 = await startReview(903)
   check(await membersAre([r3, r2, r1]), 'a third review joins on top')
   check(await page.evaluate(async () => (await import('/js/core.js')).selected) === selectedBefore,

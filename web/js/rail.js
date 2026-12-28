@@ -691,7 +691,8 @@ function placeRow(entries, moved, onto, nameOf) {
 const isReview = (/** @type {SessionView} */ s) => /^review-\d+$/.test(s.workspace);
 
 /** Put the reviews that are in no group in the checkout's reviews group, newest on
- *  top, and make that group once there are two to hold.
+ *  top, and make that group once there are two to hold: last in the list, so your
+ *  own work stays above it. Where you drag it after that is where it stays.
  *
  *  Only while drawing, and only for a loose one: a review you dragged into another
  *  group stays there, and one you took out stays out (`looseReviews`). A group you
@@ -718,13 +719,9 @@ function groupReviews(path, sessions) {
   // A group of one is drawn as its row, so the first review waits for a second.
   if (joining.length < 2) return;
   const drawn = layoutEntries(railLayout(path, inRailOrder(path, sessions)));
-  const at = drawn.findIndex((e) => !isGroup(e) && joining.includes(e));
   /** @type {RailGroup} */
   const made = { g: newGroupId(), name: 'Reviews', members: joining, reviews: true };
-  setSessionOrder(path, drawn.flatMap((e, i) => {
-    if (i === at) return [made];
-    return !isGroup(e) && joining.includes(e) ? [] : [e];
-  }));
+  setSessionOrder(path, [...drawn.filter((e) => isGroup(e) || !joining.includes(e)), made]);
 }
 
 /** Rewrite one group of a checkout's list — fold it, rename it, or with `null`
