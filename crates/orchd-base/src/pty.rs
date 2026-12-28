@@ -344,6 +344,16 @@ impl PtyHandle {
         if !env.iter().any(|(k, _)| k == "TERM") {
             cmd.env("TERM", "xterm-256color");
         }
+        // An app started from the Dock has no locale, and `pbcopy` then reads its
+        // input as Mac Roman: `é` lands on the clipboard as `√©`. Asked of the
+        // builder, so a locale from any source is left alone. macOS only: a bare
+        // `UTF-8` names no locale on Linux. An empty value counts as unset.
+        let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .iter()
+            .any(|k| cmd.get_env(k).is_some_and(|v| !v.is_empty()));
+        if cfg!(target_os = "macos") && !has_locale {
+            cmd.env("LC_CTYPE", "UTF-8");
+        }
 
         let mut child = pair
             .slave
@@ -957,6 +967,40 @@ pub(crate) mod tests {
         };
         assert!(run("kill -9 $$"), "a SIGKILL is a signal death");
         assert!(!run("exit 1"), "exit 1 is an exit");
+    }
+
+    /// Without a locale `pbcopy` garbles everything that is not ASCII, and one the
+    /// user did set has to survive.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_child_without_a_locale_gets_utf8_and_a_set_one_is_kept() {
+        let unset = ["LC_ALL", "LC_CTYPE", "LANG"];
+        let run = |env: &[(String, String)]| {
+            let spawned = PtyHandle::spawn(
+                &[
+                    "sh".to_string(),
+                    "-c".to_string(),
+                    "echo \"[$LANG|$LC_CTYPE]\"".to_string(),
+                ],
+                Path::new("/tmp"),
+                env,
+                &unset,
+                (24, 80),
+            )
+            .expect("spawn");
+            let mut out = String::new();
+            for _ in 0..200 {
+                out = String::from_utf8_lossy(&spawned.handle.snapshot()).into_owned();
+                if out.contains(']') {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            out.trim().to_string()
+        };
+        assert_eq!(run(&[]), "[|UTF-8]");
+        let dutch = ("LANG".to_string(), "nl_NL.UTF-8".to_string());
+        assert_eq!(run(&[dutch]), "[nl_NL.UTF-8|]");
     }
 
     #[test]
