@@ -170,6 +170,22 @@ body{
   -webkit-font-smoothing:antialiased;overflow:hidden;
 }
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+/* What lights up under the pointer fades there, at one speed. A control with a
+   `transition` of its own keeps it, since those rules come later.
+   Left out on purpose: rows you sweep over or arrow through (the palette, menus,
+   search hits, files, pull requests, reviews), where a fade trails the pointer, and
+   the overlap card, which refills on every snapshot and would replay it. */
+.ctx-copy,.ctx-btn,.ctx-queued,.ctx-notes,.ctx-mic,.ctx-recstop,.ctxback,
+.cofold,.co-name,.plus,.gcaret,.arcfield,.cosw-auto,.cpal-scope,.cpal-tab,
+.notelist-clear,.oqfold,.oqback,.pr-x,.pr-add,.rf-mine,.dcollapse,.qstate-a,
+.autocrumb.link,.autotitle,.autob,.autoib,.autolast,.autocard,.autoaddbtn,.autodays button,
+.autorun,.autonav button,.autooffer,.autotile,
+.legal a,.stepbtn,.settings-reset,.settings-fold,.settings-add,.settings-proc-del,
+.settings-save,.settings-tab,.settings-co,.dlgbtn,.toast-act,
+.ov-crumbs,.ov-swap,.gutter .revert,.fold,.fold-step,.rvfilter,
+.opbtn,.oprec,.oplink,.opprow,.fnsidesplit,.fnmode>button,.fntg{
+  transition:color .12s,background .12s,border-color .12s;
+}
 /* Anchors get the hand too, including the ones whose href is set from script
    (the update-bar link starts hrefless, so the default anchor cursor misses it). */
 a{cursor:pointer}
@@ -3428,7 +3444,7 @@ select.opfield,input.opfield{appearance:none}
 .md-copy{
   position:absolute;top:6px;right:6px;padding:1px 8px;font-size:var(--t-meta);
   color:var(--faint-solid);background:var(--raised);border:1px solid var(--line);border-radius:var(--r);
-  opacity:0;transition:opacity .12s;
+  opacity:0;transition:opacity .12s,color .12s,border-color .12s;
 }
 .md-codebox:hover .md-copy,.md-copy:focus-visible{opacity:1}
 .md-copy:hover{color:var(--text);border-color:var(--faint-solid)}
