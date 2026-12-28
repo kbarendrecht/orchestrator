@@ -698,6 +698,9 @@ pub struct PreviewGrant {
     /// script that answers the card in it (`preview::with_picture`). Part of the
     /// grant, so the file pane's token for the same page never carries it.
     pub picture: bool,
+    /// The real folder of a picture's page that the worktree only links to, a `.plan`
+    /// shared by every worktree: that folder is served and nothing beside it.
+    pub linked: Option<std::path::PathBuf>,
 }
 
 /// How to rebuild a torn-down worktree so an archived session can be resumed (§2).

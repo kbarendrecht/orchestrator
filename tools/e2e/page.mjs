@@ -57,6 +57,7 @@
 
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 import { chromium } from 'playwright-core'
@@ -5246,6 +5247,7 @@ try {
     const wide = await page.$eval('#refinepane .rf-page.on', (f) => new DOMMatrix(getComputedStyle(f).transform).a)
     await page.mouse.move(5, 5)
     await page.keyboard.press('1')
+    await page.waitForSelector('#refinepane .rf-page.on', { timeout: 5000 })
     await until('the next question to zoom in on its focus', () => page.$eval('#refinepane .rf-page.on', (f, was) =>
       new DOMMatrix(getComputedStyle(f).transform).a > was * 1.5, wide), { timeout: 5000 })
     check((await page.textContent('#refinepane .rf-title')) === 'Which side for v2?', 'and it is the second question that zooms')
@@ -5322,6 +5324,7 @@ try {
     check(Math.abs((drawn[0][1] + drawn[2][1]) / 2 - drawn[1][1]) < 0.01 && drawn[2][1] < drawn[0][1], 'a line runs through its numbers')
     await page.keyboard.press('ArrowRight')
     await asked('c4')
+    await page.waitForSelector('#refinepane .rf-page.on', { timeout: 5000 })
     await until('the diagram to be sized', () => page.$eval('#refinepane .rf-page.on', (f) => f.style.width === '640px'), { timeout: 5000 })
     const dressed = await inPage('flow').evaluate(() => getComputedStyle(document.body).backgroundColor)
     check(dressed === await page.evaluate(() => { const p = document.body.appendChild(document.createElement('i')); p.style.background = 'var(--bg)'; const c = getComputedStyle(p).backgroundColor; p.remove(); return c }),
@@ -5338,8 +5341,9 @@ try {
     await t.settled(walked)
     const at = (await t.session(walked)).cwd
     fs.writeFileSync(path.join(at, 'walked.txt'), 'one\ntwo\nthree\n')
+    fs.writeFileSync(path.join(at, 'long.txt'), Array.from({ length: 60 }, (_, i) => (i === 19 ? '' : `row ${i + 1}`)).join('\n') + '\n')
     fs.writeFileSync(path.join(at, 'loose.txt'), 'nobody names me\n')
-    git(at, ['add', 'walked.txt', 'loose.txt'])
+    git(at, ['add', 'walked.txt', 'loose.txt', 'long.txt'])
     git(at, ['commit', '-qm', 'walked'])
     await t.api('POST', `/api/session/${walked}/prs`, { add: [77] })
     const write = (body) => t.api('POST', `/api/session/${walked}/review-write`, body)
@@ -5353,9 +5357,15 @@ try {
           { label: '5 minuten voor elke soort fout', detail: 'De meeste duren dagen. Een herstelde feed kan dus nog 5 minuten een fout tonen.' },
           { label: 'RSS onthoudt per feed en aantal items', detail: 'Een ongeldig item kan een lange lijst breken en een korte niet.' },
         ] },
-      { title: 'It counts to two', text: 'And **no** further.', places: [{ path: 'walked.txt', from: 1, to: 2 }], show: 'flow.html' },
+      { title: 'It counts to two', text: 'And **no** further.', check: 'Is two enough?', places: [{ path: 'walked.txt', from: 1, to: 2 }], show: '.plan/review/77/flow.html' },
+      { title: 'It is long', text: 'Sixty rows.', check: 'Does it have to be this long?', places: [{ path: 'long.txt' }] },
     ]
-    fs.writeFileSync(path.join(at, 'flow.html'), `<!doctype html><html><head></head><body data-orch-figure><svg viewBox="0 0 640 170">
+    // The plans folder is a link out of the checkout, as a repo that shares one has it.
+    const plans = fs.mkdtempSync(path.join(os.tmpdir(), 'orchd-plans-'))
+    fs.mkdirSync(path.join(plans, 'review/77'), { recursive: true })
+    fs.rmSync(path.join(at, '.plan'), { recursive: true, force: true })
+    fs.symlinkSync(plans, path.join(at, '.plan'))
+    fs.writeFileSync(path.join(plans, 'review/77/flow.html'), `<!doctype html><html><head></head><body data-orch-figure><svg viewBox="0 0 640 170">
       <rect class="box" x="0" y="50" width="150" height="56" rx="8"/><text x="75" y="83" text-anchor="middle">Dashboard opent</text>
       <path class="link" d="M150 78H212" marker-end="url(#orch-arrow)"/>
       <rect class="mark" x="216" y="50" width="190" height="56" rx="8"/><text x="311" y="83" text-anchor="middle">RecentFeedFailures</text>
@@ -5369,25 +5379,27 @@ try {
     await page.waitForSelector(`${pane}:not([hidden]) .rv-title`, { timeout: 5000 })
     check((await page.$$eval('#ctxtabs .ctxtab', (bs) => bs.map((b) => b.textContent))).join() === 'Review,Agent,PRs1', 'a walkthrough opens on its Review tab')
     await write({ do: 'chapters', chapters })
-    await until('the last chapter', async () => (await page.$$(`${pane} .rv-step`)).length === 2, { timeout: 5000 })
+    await until('the last chapter', async () => (await page.$$(`${pane} .rv-step`)).length === 3, { timeout: 5000 })
 
     check((await page.$$(`${pane} .rv-side`)).length === 2 && (await page.$$(`${pane} .rv-choice`)).length === 3,
       'the intent shows the change and its choices')
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-intent.png` })
     // Asked on the first page, the answer is what goes on to the next.
-    check(await page.isVisible(`${pane} .rv-next`), 'with nothing asked, Next is the main action')
+    const rows = () => page.$$eval(`${pane} .rv-card .rf-opt .ol`, (os) => os.map((o) => o.textContent).join())
+    check(await rows() === 'Looks good,Not good' && (await page.$$(`${pane} .rv-foot button`)).length === 2, `going on is a row in the box, and the footer has no second one, got ${await rows()}`)
     await write({ do: 'ask', question: { id: 'first', title: 'Shall we?', options: [{ label: 'Yes' }, { label: 'No' }] } })
-    await page.waitForSelector(`${pane} .rv-q`, { timeout: 5000 })
-    check(await page.isHidden(`${pane} .rv-next`) && await page.isVisible(`${pane} .rv-fwd button`), 'a question is the main action, and Next steps back')
+    await page.waitForSelector(`${pane} .rv-q:not(.calm)`, { timeout: 5000 })
+    check((await page.$$(`${pane} .rv-q`)).length === 1 && !(await page.textContent(`${pane} .rv-card`))?.includes('Looks good'), 'a question takes the place of Next')
     await page.keyboard.press('1')
-    await page.waitForSelector(`${pane} .rf-ln.add`, { timeout: 5000 })
     const lines = () => page.$$eval(`${pane} .rf-ln .rf-src`, (ls) => ls.map((l) => l.textContent).join())
-    check(await lines() === 'one,two', `a chapter shows the lines it names, got ${await lines()}`)
     await page.waitForFunction(() => /** @type {HTMLElement} */ (document.querySelector('#reviewpane .rf-pic'))?.clientHeight > 60, null, { timeout: 5000 })
     await page.$eval(`${pane} .rf-page`, (f) => { /** @type {any} */ (f).kept = true })
     await write({ do: 'ask', question: { id: 'tier', title: 'Inline or deep?', recommended: 1, options: [{ label: 'Inline', detail: 'One pass.' }, { label: 'Deep' }] } })
-    await page.waitForSelector(`${pane} .rv-q`, { timeout: 5000 })
-    check(await page.isHidden(`${pane} .rv-q .oqsend`), 'an answer needs no second button')
+    await page.waitForSelector(`${pane} .rv-q:not(.calm)`, { timeout: 5000 })
+    check(await page.isHidden(`${pane} .rv-own`), 'an answer needs no second button')
+    check(!(await page.textContent(`${pane} .rf-pic`))?.includes('no picture'), 'a diagram behind a linked folder is served')
+    check(await page.isVisible(`${pane} .rf-page.on`), 'and shown')
+    check(await lines() === '', 'beside a diagram the code waits')
     // Said in the box under it, the very words of an answer are still a message.
     await page.fill(`${pane} .rv-ask input`, 'Deep')
     await page.keyboard.press('Enter')
@@ -5399,36 +5411,81 @@ try {
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-question.png` })
     await page.focus(pane)
     await page.keyboard.press('1')
-    await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
+    await page.waitForSelector(`${pane} .rv-q:not(.calm)`, { state: 'detached', timeout: 5000 })
     const heard = async () => (await t.api('GET', `/api/session/${walked}/queue`)).items.map((i) => `${i.source}:${i.text}`)
     check((await heard()).join() === 'review:Yes,review-chat:Deep,review:Inline', `the agent hears which is which, got ${await heard()}`)
     await write({ do: 'ask', question: { id: 'more', title: 'And the tests?', options: [{ label: 'Skip' }, { label: 'Read them' }] } })
     await page.click(`${pane} .rv-q .rf-opt >> nth=1`)
-    await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
+    await page.waitForSelector(`${pane} .rv-q:not(.calm)`, { state: 'detached', timeout: 5000 })
     check((await heard()).at(-1) === 'review:Read them', 'one click gives an answer')
     await write({ do: 'ask', question: { id: 'own', title: 'What else?', options: [{ label: 'Nothing' }, { label: 'The docs' }] } })
-    await page.waitForSelector(`${pane} .rv-q`, { timeout: 5000 })
+    await page.waitForSelector(`${pane} .rv-q:not(.calm)`, { timeout: 5000 })
     await page.keyboard.press('3')
     await page.keyboard.type('Look at 1')
-    await page.click(`${pane} .rv-q .oqsend`)
-    await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
+    await page.click(`${pane} .rv-own`)
+    await page.waitForSelector(`${pane} .rv-q:not(.calm)`, { state: 'detached', timeout: 5000 })
     check((await heard()).at(-1) === 'review:Look at 1', 'and your own words have a button')
+
+    // One visual a step: the code is asked for, and long code comes a block at a time.
+    const title = () => page.textContent(`${pane} .rv-title`)
+    const back = async () => { await page.focus(pane); await page.click('#reviewpane .rv-step >> nth=1') }
+    await back()
+    await until('the chapter to ask its question', async () => (await rows()) === 'Looks good,Not good,Show the code', { timeout: 5000 })
+    check((await page.textContent(`${pane} .rv-qname`)) === 'Is two enough?', 'a chapter ends in the question it wants judged')
+    await page.keyboard.press('3')
+    await until('the code', async () => await lines() === 'one,two', { timeout: 5000 })
+    check((await page.$$(`${pane} .rf-pic`)).length === 0, 'and then takes the place of the diagram')
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForSelector(`${pane} .rf-pic`, { timeout: 5000 })
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await until('the long chapter', async () => (await lines()).startsWith('row 1,') && (await rows()).startsWith('Next block'), { timeout: 5000 })
+    const first = (await lines()).split(',')
+    check(first.length === 20 && first.at(-1) === '', `a long hunk is cut at its empty line, got ${first.length} rows`)
+    if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-block.png` })
+    await page.keyboard.press('ArrowRight')
+    check((await lines()).startsWith('row 21,') && !!(await page.textContent(`${pane} .rv-where`))?.includes('code 2 of 3'), 'next goes to the next block')
+    await page.keyboard.press('ArrowRight')
+    check((await lines()).endsWith('row 60') && await rows() === 'Not good', 'and the last one waits for the review')
+
+    // An answer draws too, beside the chapter and without touching what is there.
+    await back()
+    await page.waitForSelector(`${pane} .rf-pic`, { timeout: 5000 })
+    await page.fill(`${pane} .rv-ask input`, 'How does it flow?')
+    await page.focus(`${pane} .rv-ask input`)
+    await page.keyboard.press('Enter')
+    await until('the message', async () => (await heard()).at(-1) === 'review-chat:How does it flow?', { timeout: 5000 })
+    await write({ do: 'say', text: 'Like this.', show: '.plan/review/77/flow.html' })
+    await page.waitForSelector(`${pane} .rv-talk .rf-page.on`, { timeout: 5000 })
+    await page.$eval(`${pane} .rv-talk .rf-page`, (f) => { /** @type {any} */ (f).kept = true })
+    if (process.env.REVIEW_SHOT) { await page.waitForTimeout(300); await page.screenshot({ path: `${process.env.REVIEW_SHOT}-answer.png` }) }
+    await write({ do: 'say', text: 'Or in numbers.', chart: { source: 'counted', unit: 'ms', bars: [{ label: 'Before', value: 40 }, { label: 'Now', value: 4 }] } })
+    await page.waitForSelector(`${pane} .rv-talk .rf-chart`, { timeout: 5000 })
+    check(await page.$eval(`${pane} .rv-talk .rf-page`, (f) => /** @type {any} */ (f).kept), 'an answer brings its own diagram, and the next one leaves it be')
 
     await write({ do: 'findings', findings: [
       { n: 1, chapter: 1, critical: true, title: 'It stops at two', text: 'Three is there.', at: 'walked.txt:2' },
       { n: 2, chapter: 1, title: 'A matter of taste' },
     ] })
-    await until('the finish page', async () => (await page.$$(`${pane} .rv-step`)).length === 3, { timeout: 5000 })
-    await page.waitForSelector(`${pane} .rv-find >> nth=1`, { timeout: 5000 })
+    await until('the finish page', async () => (await page.$$(`${pane} .rv-step`)).length === 4, { timeout: 5000 })
+    await back()
+    await page.keyboard.press('1')
+    await page.waitForSelector(`${pane} .rv-find >> text=It stops at two`, { timeout: 5000 })
+    await until('the lines around the finding', async () => await lines() === 'one,two,three', { timeout: 5000 })
+    check((await page.$$(`${pane} .rv-find`)).length === 1, 'a finding is a step of its own, beside its lines')
+    check((await page.$$(`${pane} .rv-talk > *`)).length === 0, 'and the talk stays on the step it was about')
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-finding.png` })
-    check((await page.$$(`${pane} .rv-body .oqopt`)).length === 0 && await page.isVisible(`${pane} .rv-card >> text=It stops at two`), 'a finding is decided in the box at the bottom')
+    check((await page.$$(`${pane} .rv-body .oqopt`)).length === 0 && await rows() === 'Keep,Drop,Ask about it', 'a finding is decided in the box at the bottom')
     // The first is kept with its number, which hands the numbers to the second.
     await page.focus(pane)
     await page.keyboard.press('1')
-    await page.waitForSelector(`${pane} .rv-find.on >> text=A matter of taste`, { timeout: 5000 })
+    await page.waitForSelector(`${pane} .rv-find >> text=A matter of taste`, { timeout: 5000 })
+    await page.keyboard.press('2')
+    await until('the next chapter', async () => await title() === '2It is long', { timeout: 5000 })
+    check(true, 'the last finding of a page goes on to the next page')
     await page.keyboard.press('2')
     await page.waitForFunction(() => document.querySelector('#reviewpane .rv-where')?.textContent?.startsWith('Finish'), null, { timeout: 5000 })
-    check(true, 'the last finding of a page goes on to the next page')
+    check(true, 'and looks good skips the blocks that are left')
     await page.waitForSelector(`${pane} .rv-listrow.dropped`, { timeout: 5000 })
     check(await lines() === '', 'what no chapter names stays folded')
     await page.click(`${pane} .rv-fold`)
@@ -5442,12 +5499,16 @@ try {
     await page.waitForSelector(`${pane} .rv-draft`, { timeout: 5000 })
     check(!(await heard()).some((h) => h.startsWith('review-post')), 'a draft on screen posts nothing')
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-draft.png` })
-    await page.click(`${pane} .rv-card .oqsend`)
+    check((await rows()).startsWith('Post to #77,Change the verdict'), 'posting is the first row of the same box')
+    await page.waitForTimeout(900)
+    await page.focus(pane)
+    await page.keyboard.press('1')
     await until('Post to reach the agent', async () => (await heard()).some((h) => h.startsWith('review-post')), { timeout: 5000 })
     const out = await t.api('GET', `/api/session/${walked}/review-payload`)
     check(out.event === 'REQUEST_CHANGES' && out.comments.length === 1 && out.body === 'Please count on.', 'what goes out is what was on screen')
     await write({ do: 'posted', url: 'https://example.com/r' })
     await page.waitForSelector(`${pane} .rv-link`, { timeout: 5000 })
+    fs.rmSync(plans, { recursive: true })
     await page.focus(pane)
     await page.keyboard.press('Escape')
     check(await page.isHidden(pane), 'Esc goes to the agent')

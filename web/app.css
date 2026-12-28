@@ -1541,7 +1541,7 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 /* One chapter fills the pane. The question's card and the box under it are apart on
    purpose: amber, against a plain strip. */
 .rv-head{flex:0 0 auto;display:flex;align-items:center;gap:14px;padding:12px max(28px,calc((100% - var(--refine-col)) / 2)) 0}
-.rv-head[hidden],.rv-card[hidden],.rv-back[hidden],.rv-fwd[hidden],.rv-send[hidden]{display:none}
+.rv-head[hidden],.rv-card[hidden],.rv-back[hidden],.rv-own[hidden]{display:none}
 .rv-steps{display:flex;gap:5px;flex:0 1 auto;min-width:0}
 .rv-step{position:relative;flex:0 1 auto;width:40px;min-width:12px;height:19px;padding:8px 0}
 .rv-step::before{content:"";display:block;height:3px;border-radius:2px;background:var(--line);transition:background .12s}
@@ -1549,15 +1549,12 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-step.now::before,.rv-step:hover::before{background:var(--text)}
 .rv-step.news::after{content:"";position:absolute;top:1px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--dim)}
 .rv-where{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-meta);color:var(--faint-solid)}
-.rv-next{padding:8px 20px;border-radius:var(--r);background:var(--text);color:var(--bg);font-size:var(--t-body);font-weight:600;white-space:nowrap;transition:opacity .15s}
-.rv-next:hover{opacity:.85}
-.rv-next:disabled{background:var(--hover);color:var(--ghost);opacity:1;cursor:default}
 .reviewpane .opbtn{width:auto;flex:0 0 auto;font-size:var(--t-meta);padding:4px 12px;white-space:nowrap}
 .reviewpane .opbtn:disabled{color:var(--ghost);border-color:var(--line-soft)}
 .rv-body{flex:1;min-height:0;overflow-y:auto;padding:20px 28px}
 .rv-col{margin:0 auto;max-width:var(--refine-col);display:flex;flex-direction:column;gap:14px}
-.rv-say,.rv-more{display:flex;flex-direction:column;gap:14px}
-.rv-say[hidden],.rv-look[hidden],.rv-more[hidden]{display:none}
+.rv-say,.rv-more,.rv-talk{display:flex;flex-direction:column;gap:14px}
+.rv-say[hidden],.rv-look[hidden],.rv-more[hidden],.rv-talk[hidden],.rv-wait[hidden]{display:none}
 .rv-title{margin:0;font-size:var(--t-title);font-weight:600;color:var(--text)}
 .rv-n{margin-right:8px;color:var(--ghost)}
 /* The intent: the one page read as a whole, so its words are larger and further apart. */
@@ -1583,8 +1580,6 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-sev.bad{color:var(--bad)}
 .rv-findname{flex:1;min-width:0;font-weight:500;color:var(--text)}
 .rv-at{font-family:var(--mono);font-size:var(--t-meta);color:var(--faint-solid);overflow-wrap:anywhere}
-.rv-find{cursor:pointer}
-.rv-find.on{border-color:var(--faint-solid)}
 .rv-list{display:flex;flex-direction:column}
 .rv-listrow{display:flex;align-items:baseline;gap:10px;padding:6px 10px;margin:0 -10px;border-radius:var(--r);text-align:left}
 .rv-listrow:hover{background:var(--hover)}
@@ -1593,12 +1588,12 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-fold{align-self:flex-start;display:flex;align-items:center;gap:6px;font-size:var(--t-meta);color:var(--faint-solid)}
 .rv-fold:hover{color:var(--text)}
 .rv-draft{display:flex;flex-direction:column;gap:8px}
-.rv-send{display:flex;align-items:center;justify-content:flex-end;gap:10px}
-.rv-send .rv-quiet{margin-right:auto}
-.rv-done{align-self:flex-end}
 .rv-link{align-self:flex-start;color:var(--text)}
 .rv-card{flex:0 0 auto;max-height:55%;overflow-y:auto;padding:10px max(28px,calc((100% - var(--refine-col)) / 2)) 14px}
 .rv-q{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--attn) 55%,transparent);border-radius:10px;background:var(--surface)}
+.rv-q.calm{border-color:var(--line)}
+.rv-q.calm .rf-rectag,.rv-q.calm .rv-needs{color:var(--faint-solid)}
+.rv-q .rf-ownrow:has(.rv-own:not([hidden])) .rf-own{grid-column:2}
 .rv-qhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .rv-qname{font-size:var(--t-title);font-weight:600;color:var(--text)}
 .rv-needs{flex:0 0 auto;font-size:var(--t-meta);color:var(--attn)}

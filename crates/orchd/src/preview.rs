@@ -77,6 +77,7 @@ pub async fn open(State(app): State<Arc<AppState>>, Json(b): Json<OpenBody>) -> 
                     page_ignored: false,
                     outside: Some(file),
                     picture: false,
+                    linked: None,
                 },
             ),
         }));
@@ -91,21 +92,30 @@ pub async fn open(State(app): State<Arc<AppState>>, Json(b): Json<OpenBody>) -> 
     the bound without anybody naming it (#34). Preview reads rather than writes,
     and the bound it wants is the same one. */
     let (page, shared) = (b.path.clone(), app.cfg.main_checkout.clone());
-    let page_ignored = crate::proc::run_blocking("checking a page to preview", move || {
-        let at = crate::edit::resolve_in_workspace(&root, &page, &shared)?;
-        if !at.is_file() {
-            anyhow::bail!("{page} is not a file");
-        }
-        anyhow::Ok(crate::search::is_ignored(&root, &page))
-    })
-    .await??;
+    let picture = b.picture;
+    let (page_ignored, linked) =
+        crate::proc::run_blocking("checking a page to preview", move || {
+            let at = match crate::edit::resolve_in_workspace(&root, &page, &shared) {
+                Ok(at) => at,
+                Err(e) => match picture.then(|| linked_folder(&root, &page)).flatten() {
+                    Some(folder) => return Ok((true, Some(folder))),
+                    None => return Err(e),
+                },
+            };
+            if !at.is_file() {
+                anyhow::bail!("{page} is not a file");
+            }
+            anyhow::Ok((crate::search::is_ignored(&root, &page), None))
+        })
+        .await??;
 
     let grant = PreviewGrant {
         workspace: b.workspace,
         page: b.path,
         page_ignored,
         outside: None,
-        picture: b.picture,
+        picture,
+        linked,
     };
     Ok(Json(Opened {
         token: mint(&app, grant),
@@ -220,10 +230,40 @@ async fn serve_from_workspace(
         if !servable(&path, &grant, |p| crate::search::is_ignored(&root, p)) {
             return None;
         }
-        let at = crate::edit::resolve_in_workspace(&root, &path, &shared).ok()?;
+        let at = match &grant.linked {
+            Some(folder) => in_linked(folder, &grant.page, &path)?,
+            None => crate::edit::resolve_in_workspace(&root, &path, &shared).ok()?,
+        };
         read_capped(&at)
     })
     .await
+}
+
+/// The real folder of a picture's page that a link in the worktree leads out of the
+/// checkout to. **Pictures only**: an agent writes one under `.plan/`, which a repo may
+/// link to a folder all its worktrees share, and names it to the card itself.
+fn linked_folder(root: &Path, page: &str) -> Option<std::path::PathBuf> {
+    let named = Path::new(page);
+    if !named
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let at = std::fs::canonicalize(root.join(named)).ok()?;
+    if !at.is_file() || at.components().any(|c| c.as_os_str() == ".git") {
+        return None;
+    }
+    at.parent().map(Path::to_path_buf)
+}
+
+/// `rel` in a [`linked_folder`]: beside the page or below it, wherever its own links lead.
+fn in_linked(folder: &Path, page: &str, rel: &str) -> Option<std::path::PathBuf> {
+    let own = Path::new(rel)
+        .strip_prefix(Path::new(page).parent()?)
+        .ok()?;
+    let at = std::fs::canonicalize(folder.join(own)).ok()?;
+    at.starts_with(folder).then_some(at)
 }
 
 /// A preview file's answer, with the headers that keep it sandboxed.
@@ -910,6 +950,7 @@ mod tests {
             page_ignored,
             outside: None,
             picture: false,
+            linked: None,
         }
     }
 
@@ -1028,6 +1069,42 @@ mod tests {
             assert!(super::outside_file(&format!("~/{name}")).is_some());
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// `.plan` may be a link to a folder every worktree shares. The picture's own folder
+    /// is served through it, and nothing above that or linked out of it.
+    #[test]
+    fn a_picture_behind_a_link_serves_its_own_folder() {
+        let base = std::env::temp_dir().join(format!("orchd-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, plans) = (base.join("wt"), base.join("plans"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(plans.join("review/7")).unwrap();
+        std::fs::create_dir_all(plans.join(".git")).unwrap();
+        for f in [
+            "review/7/flow.html",
+            "review/7/a.css",
+            "review/other.md",
+            ".git/x.html",
+        ] {
+            std::fs::write(plans.join(f), "x").unwrap();
+        }
+        std::os::unix::fs::symlink(&plans, root.join(".plan")).unwrap();
+        std::os::unix::fs::symlink("../other.md", plans.join("review/7/out.md")).unwrap();
+        let page = ".plan/review/7/flow.html";
+        let folder = super::linked_folder(&root, page).unwrap();
+        let read = |rel: &str| super::in_linked(&folder, page, rel).is_some();
+        assert!(read(page) && read(".plan/review/7/a.css"));
+        assert!(!read(".plan/review/other.md"), "above the page");
+        assert!(!read(".plan/review/7/../other.md"), "climbing out");
+        assert!(!read(".plan/review/7/out.md"), "linked out");
+        assert!(super::linked_folder(&root, ".plan/.git/x.html").is_none());
+        assert!(super::linked_folder(&root, "../plans/review/7/flow.html").is_none());
+        assert!(
+            super::linked_folder(&root, ".plan/review").is_none(),
+            "a folder"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

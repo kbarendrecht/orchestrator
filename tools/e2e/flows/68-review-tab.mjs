@@ -59,7 +59,7 @@ export async function run(t) {
 
   const chapters = (to) => ({ chapters: [
     { title: 'why', text: 'to count' },
-    { title: 'count', text: 'to two', places: [{ path: 'counted.txt', from: 1, to }] },
+    { title: 'count', text: 'to two', check: 'is two enough?', places: [{ path: 'counted.txt', from: 1, to }] },
   ] })
   assert.match(put('chapters', chapters(2)), /1 file\(s\).*spare\.txt/, 'the answer names what no chapter has')
   assert.throws(() => put('chapters', { chapters: [{ title: 'x', text: 'x', places: [{ path: 'nope.txt' }] }] }), /holds no change/)
@@ -72,7 +72,7 @@ export async function run(t) {
   await say({ do: 'chat', text: 'what is deep?', page: 1 })
   assert.match(await waiting, /review-chat · chapter 1: count\n {2}what is deep\?/)
   assert.equal((await mine()).review.open, 1, 'a message settled the question')
-  orch('say', '--text', 'an agent per axis')
+  put('say', { text: 'an agent per axis', chart: { source: 'counted', bars: [{ label: 'Inline', value: 1 }, { label: 'Deep', value: 5 }] } })
   waiting = wait()
   await say({ do: 'answer', id: 'tier', text: 'Deep' })
   assert.match(await waiting, /review · tier\n {2}Deep/)
@@ -85,6 +85,7 @@ export async function run(t) {
 
   const { board } = await t.api('GET', `/api/session/${session}/review`)
   assert.equal(board.chat[1].text, 'an agent per axis')
+  assert.equal(board.chat[1].chart.bars.length, 2, 'an answer keeps its chart')
   await say({ do: 'post', rev: board.draft.rev })
   assert.match(await wait(), /review-post/)
   assert.deepEqual(JSON.parse(orch('payload')), {

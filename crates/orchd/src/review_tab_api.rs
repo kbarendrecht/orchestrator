@@ -61,9 +61,28 @@ pub struct CodeQuery {
     /// The chapter, counted from 0; the number after the last one is what no
     /// chapter names.
     pub chapter: usize,
+    /// The lines around this finding instead, by its number.
+    #[serde(default)]
+    pub finding: Option<u32>,
 }
 
-/// One chapter's code, cut from the PR's own diff.
+/// How many lines on each side of a finding its code shows.
+const AROUND: u32 = 6;
+
+/// A finding's `path:line` as the lines around it. `None` when it names no line.
+fn around(at: &str) -> Option<Place> {
+    let (path, line) = at.rsplit_once(':')?;
+    let digits = line.split(|c: char| !c.is_ascii_digit()).next()?;
+    let line: u32 = digits.parse().ok()?;
+    Some(Place {
+        path: path.into(),
+        from: line.saturating_sub(AROUND).max(1),
+        to: line.saturating_add(AROUND),
+        old: false,
+    })
+}
+
+/// One chapter's code, or a finding's, cut from the PR's own diff.
 pub async fn code(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
@@ -72,6 +91,15 @@ pub async fn code(
     let (at, board) = board_at(&app, id).await?;
     let files = crate::proc::run_blocking("a chapter's code", move || {
         let (base, head) = (&board.base, &board.head);
+        if let Some(n) = q.finding {
+            let found = board.findings.iter().flatten().find(|f| f.n == n);
+            let Some(place) = found.and_then(|f| around(&f.at)) else {
+                return Ok(Vec::new());
+            };
+            let places = [place];
+            let files = chapters::read(&at, base, head, Some(&places))?;
+            return Ok(chapters::named(&files, &places));
+        }
         if let Some(c) = board.chapters.get(q.chapter) {
             if c.places.is_empty() {
                 return Ok(Vec::new());
@@ -228,6 +256,20 @@ pub async fn agent_write(
                     p.name()
                 );
             }
+            for (i, c) in list.iter().enumerate() {
+                let shown = chapters::named(&files, &c.places);
+                let rows: usize = shown
+                    .iter()
+                    .flat_map(|f| &f.hunks)
+                    .map(|h| h.rows.len())
+                    .sum();
+                if rows > crate::review_tab::MAX_ROWS {
+                    refuse!(
+                        "chapter {i} shows {rows} lines; name only the ones its `check` is judged by, at most {}",
+                        crate::review_tab::MAX_ROWS
+                    );
+                }
+            }
             let left = (!more).then(|| chapters::left_over(&files, &places));
             if let Some(left) = left.as_ref().filter(|l| !l.is_empty()) {
                 let names: Vec<&str> = left.iter().take(20).map(|f| f.path.as_str()).collect();
@@ -246,7 +288,19 @@ pub async fn agent_write(
         }
         Write::Ask { question } => write(&app, id, |b| b.ask(question)).await,
         Write::Findings { findings } => write(&app, id, |b| b.set_findings(findings)).await,
-        Write::Say { text } => write(&app, id, |b| b.say(text)).await,
+        Write::Say { text, show, chart } => {
+            let show = match show {
+                Some(page) => Some(
+                    crate::proc::run_blocking("checking an answer's page", move || {
+                        crate::refine::page_in(&at, &page)
+                    })
+                    .await?
+                    .map_err(said_no)?,
+                ),
+                None => None,
+            };
+            write(&app, id, |b| b.say(text, show, chart)).await
+        }
         Write::Draft { draft } => {
             let pinned = Some((board.base, board.head));
             let (files, _) = diff_of(at, String::new(), None, pinned).await?;
@@ -298,6 +352,15 @@ pub async fn agent_payload(
 mod tests {
     use super::*;
     use crate::git::git;
+
+    #[test]
+    fn a_finding_names_the_lines_around_it() {
+        let lines = |at: &str| around(at).map(|p| (p.path, p.from, p.to));
+        assert_eq!(lines("src/a.rs:130"), Some(("src/a.rs".into(), 124, 136)));
+        assert_eq!(lines("a.rs:2-9"), Some(("a.rs".into(), 1, 8)));
+        assert_eq!(lines("src/a.rs"), None);
+        assert_eq!(lines("the config: all of it"), None);
+    }
 
     /// A PR of two changes, driven over the routes: a chapter with wrong lines is
     /// refused, the code comes from the diff, what is left over is found, and Post is
@@ -355,7 +418,7 @@ mod tests {
         let chapters = |from: u32| {
             json!({ "do": "chapters", "base": "trunk", "chapters": [
                 { "title": "why", "text": "because" },
-                { "title": "core", "text": "five", "places": [{ "path": "a.rs", "from": from }] },
+                { "title": "core", "text": "five", "check": "five?", "places": [{ "path": "a.rs", "from": from }] },
             ]})
         };
         let refused = put(chapters(20)).await.unwrap_err();
@@ -366,7 +429,10 @@ mod tests {
         let shown = |chapter: usize| {
             let app = app.clone();
             async move {
-                let q = Query(CodeQuery { chapter });
+                let q = Query(CodeQuery {
+                    chapter,
+                    finding: None,
+                });
                 let files = code(State(app), Path(id), q).await;
                 files.map_err(|e| format!("{:#}", e.0)).unwrap().0
             }

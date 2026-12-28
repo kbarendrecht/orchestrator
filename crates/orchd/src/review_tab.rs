@@ -31,7 +31,7 @@ pub const CHAT: &str = "review-chat";
 pub const FINISH: &str = "review-finish";
 pub const POST: &str = "review-post";
 
-const MAX_CHAPTERS: usize = 12;
+const MAX_CHAPTERS: usize = 7;
 const MAX_FINDINGS: usize = 60;
 const MAX_CHAT: usize = 400;
 const MAX_TEXT: usize = 8 * 1024;
@@ -42,6 +42,11 @@ const MAX_SIDE: usize = 240;
 const MAX_CHOICES: usize = 3;
 const MAX_CHOICE: usize = 80;
 const MAX_REASON: usize = 160;
+/// A chapter is one thing to judge: its words, the question, and the lines it takes. More
+/// than this is a tour of the diff, which nobody reads.
+const MAX_STEP: usize = 400;
+const MAX_CHECK: usize = 140;
+pub const MAX_ROWS: usize = 90;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +60,9 @@ pub struct Chapter {
     /// What this step does and what it causes, in markdown.
     #[serde(default)]
     pub text: String,
+    /// The one question the reader has to judge here. The intent has its own.
+    #[serde(default)]
+    pub check: String,
     /// The lines it is about. The intent has none.
     #[serde(default)]
     pub places: Vec<Place>,
@@ -130,7 +138,7 @@ pub struct Question {
     pub answer: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
@@ -142,8 +150,16 @@ pub struct Line {
     pub text: String,
     /// The page it was said on, counted from 0.
     pub page: usize,
+    /// The step of that page, in the page's own words for it (`steps` in `review.js`).
+    #[serde(default)]
+    pub step: String,
     /// A question was open when you said it, which this did not answer.
     pub aside: bool,
+    /// What the agent draws with its answer, as a chapter has it.
+    #[serde(default)]
+    pub show: Option<String>,
+    #[serde(default)]
+    pub chart: Option<crate::refine::Chart>,
 }
 
 /// What the review says as a whole.
@@ -320,6 +336,10 @@ pub enum Write {
     },
     Say {
         text: String,
+        #[serde(default)]
+        show: Option<String>,
+        #[serde(default)]
+        chart: Option<crate::refine::Chart>,
     },
     Draft {
         draft: Draft,
@@ -334,11 +354,26 @@ pub enum Write {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Say {
-    Answer { id: String, text: String },
-    Chat { text: String, page: usize },
-    Drop { n: u32, dropped: bool },
-    Finish { verdict: Verdict },
-    Post { rev: u32 },
+    Answer {
+        id: String,
+        text: String,
+    },
+    Chat {
+        text: String,
+        page: usize,
+        #[serde(default)]
+        step: String,
+    },
+    Drop {
+        n: u32,
+        dropped: bool,
+    },
+    Finish {
+        verdict: Verdict,
+    },
+    Post {
+        rev: u32,
+    },
 }
 
 /// An item for the agent: its queue source, what it is about, and the words.
@@ -405,6 +440,16 @@ pub fn check_chapters(chapters: &[Chapter], rest: &str) -> Result<(), String> {
         }
         if let Some(chart) = &c.chart {
             crate::refine::check_chart(chart).map_err(|e| format!("chapter {i}'s chart {e}"))?;
+        }
+        if i > 0 {
+            short(&format!("chapter {i}'s text"), &c.text, MAX_STEP)?;
+            short(&format!("chapter {i}'s check"), &c.check, MAX_CHECK)?;
+            if c.check.trim().is_empty() {
+                return Err(format!(
+                    "chapter {i} has no `check`: the one question the reader judges there. \
+                     Without one it is no chapter; leave its lines for the last page"
+                ));
+            }
         }
         if i > 0 && !(c.before.is_empty() && c.now.is_empty() && c.choices.is_empty()) {
             return Err(format!(
@@ -543,26 +588,44 @@ impl Board {
         Ok(())
     }
 
-    pub fn say(&mut self, words: String) -> Result<(), String> {
+    /// The agent's answer, with one visual at most: a page already checked, or a chart.
+    pub fn say(
+        &mut self,
+        words: String,
+        show: Option<String>,
+        chart: Option<crate::refine::Chart>,
+    ) -> Result<(), String> {
         text("the message", &words, true)?;
+        if show.is_some() && chart.is_some() {
+            return Err("an answer has show or chart, not both".into());
+        }
+        if let Some(chart) = &chart {
+            crate::refine::check_chart(chart).map_err(|e| format!("the answer's chart {e}"))?;
+        }
         // Where you last spoke, because that is where you look for the answer.
-        let page = self
+        let (page, step) = self
             .chat
             .iter()
             .rev()
             .find(|l| l.mine)
-            .map_or(0, |l| l.page);
-        self.line(false, words, page);
+            .map_or((0, String::new()), |l| (l.page, l.step.clone()));
+        self.line(false, words, page, step);
+        if let Some(said) = self.chat.last_mut() {
+            (said.show, said.chart) = (show, chart);
+        }
         Ok(())
     }
 
-    fn line(&mut self, mine: bool, text: String, page: usize) {
+    fn line(&mut self, mine: bool, text: String, page: usize, step: String) {
         let aside = mine && self.open().next().is_some();
         self.chat.push(Line {
             mine,
             text,
             page,
+            step,
             aside,
+            show: None,
+            chart: None,
         });
         if self.chat.len() > MAX_CHAT {
             self.chat.remove(0);
@@ -643,10 +706,15 @@ impl Board {
                 q.answer = Some(words.clone());
                 Some((ANSWER, id, words))
             }
-            Say::Chat { text: words, page } => {
+            Say::Chat {
+                text: words,
+                page,
+                step,
+            } => {
                 text("the message", &words, true)?;
+                short("the step", &step, 40)?;
                 let about = self.page_name(page);
-                self.line(true, words.clone(), page);
+                self.line(true, words.clone(), page, step);
                 Some((CHAT, about, words))
             }
             Say::Drop { n, dropped } => {
@@ -777,6 +845,7 @@ mod tests {
         Chapter {
             title: title.into(),
             text: "what it does".into(),
+            check: "is it right?".into(),
             places: Vec::new(),
             before: String::new(),
             now: String::new(),
@@ -811,6 +880,13 @@ mod tests {
         let mut two = good.clone();
         two.show = Some("a.html".into());
         assert!(says(two).contains("more than one of"));
+        let mut tour = chapter("tour");
+        tour.check.clear();
+        let refused = check_chapters(&[chapter("why"), tour.clone()], "").unwrap_err();
+        assert!(refused.contains("no `check`"), "{refused}");
+        (tour.check, tour.text) = ("right?".into(), "w".repeat(MAX_STEP + 1));
+        let refused = check_chapters(&[chapter("why"), tour], "").unwrap_err();
+        assert!(refused.contains("401 characters"), "{refused}");
         let later = check_chapters(&[chapter("why"), good], "").unwrap_err();
         assert!(later.contains("those are chapter 0's"), "{later}");
     }
@@ -866,6 +942,7 @@ mod tests {
         Say::Chat {
             text: text.into(),
             page: 1,
+            step: "look".into(),
         }
     }
 
@@ -877,8 +954,13 @@ mod tests {
         assert_eq!((told.0, told.1.as_str()), (CHAT, "chapter 1: core"));
         assert_eq!(b.summary().open, 1, "a message settled the question");
         assert!(b.chat[0].aside);
-        b.say("it reads the callers too".into()).unwrap();
-        assert_eq!(b.chat[1].page, 1, "the answer is where you asked");
+        b.say("it reads the callers too".into(), None, None)
+            .unwrap();
+        assert_eq!(
+            (b.chat[1].page, b.chat[1].step.as_str()),
+            (1, "look"),
+            "the answer is where you asked"
+        );
 
         let answer = || Say::Answer {
             id: "q1".into(),

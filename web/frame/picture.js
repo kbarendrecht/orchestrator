@@ -22,7 +22,7 @@
     const own = Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(';');
     sheet.textContent = `
       :root{${own}}
-      body[data-orch-figure]{margin:0;width:640px;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans)}
+      body[data-orch-figure]{margin:0;box-sizing:border-box;width:640px;padding:14px;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans)}
       [data-orch-figure] svg{display:block;width:100%;height:auto}
       [data-orch-figure] svg text{font:14px var(--sans);fill:var(--text)}
       [data-orch-figure] svg .dim{fill:var(--dim)}

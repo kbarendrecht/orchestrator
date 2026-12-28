@@ -37,8 +37,12 @@ const TALLEST = 0.45;
 const MARGIN = 32;
 const MOST_ZOOM = 1.6;
 
-/** @type {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: Pictured } | null} */
-let now = null;
+/** @typedef {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: Pictured }} Picture */
+
+/** The picture on the question that is asked. */
+let now = /** @type {Picture | null} */ (null);
+/** Every picture on the page: that one, and the ones in the agent's answers. */
+const drawn = /** @type {Set<Picture>} */ (new Set());
 
 /** The page an answer shows: its own, else the question's. */
 const pageOf = (/** @type {Pictured} */ q, /** @type {number} */ i) => q.options[i]?.show ?? q.show;
@@ -50,31 +54,56 @@ export function pictureFor(/** @type {SessionView} */ s, /** @type {Pictured} */
   if (!paths.length) return null;
   const key = JSON.stringify([s.id, q.id, q.round, paths, q.focus]);
   if (now?.key === key && now.box.isConnected) return now.box;
+  if (now) forget(now);
+  now = draw(s, q, key, paths);
+  return now.box;
+}
+
+/** A picture in an answer, beside the one on the question. A new one per call, so the
+ *  caller keeps it where it is. */
+export function figureIn(/** @type {SessionView} */ s, /** @type {string} */ path) {
+  for (const p of drawn) if (p !== now && !p.box.isConnected) forget(p);
+  const p = draw(s, { id: path, round: 0, show: path, focus: null, options: [] }, path, [path]);
+  p.shown = path;
+  return p.box;
+}
+
+function forget(/** @type {Picture} */ p) {
+  resized.unobserve(p.box);
+  drawn.delete(p);
+}
+
+function draw(/** @type {SessionView} */ s, /** @type {Pictured} */ q, /** @type {string} */ key, /** @type {string[]} */ paths) {
   const box = el('div', 'rf-pic');
-  now = { key, box, pages: new Map(), focus: q.focus ?? null, shown: null, q };
+  const pic = /** @type {Picture} */ ({ key, box, pages: new Map(), focus: q.focus ?? null, shown: null, q });
   for (const path of paths) {
     const frame = /** @type {HTMLIFrameElement} */ (el('iframe', 'rf-page'));
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.tabIndex = -1;
     frame.title = path;
-    now.pages.set(path, { frame, screen: SCREEN, view: SCREEN });
+    pic.pages.set(path, { frame, screen: SCREEN, view: SCREEN });
     box.appendChild(frame);
-    void load(s, path, frame, box);
+    void load(s, path, frame, pic);
   }
-  resized.disconnect();
+  drawn.add(pic);
   resized.observe(box);
-  return box;
+  return pic;
 }
 
-async function load(/** @type {SessionView} */ s, /** @type {string} */ path, /** @type {HTMLIFrameElement} */ frame, /** @type {HTMLElement} */ box) {
+async function load(/** @type {SessionView} */ s, /** @type {string} */ path, /** @type {HTMLIFrameElement} */ frame, /** @type {Picture} */ pic) {
   const at = checkoutOf(s.id) ?? activeCheckout();
   try {
     const { token } = await callOn(at, '/api/preview', { workspace: s.workspace, path, picture: true });
+    // An empty frame is a white sheet, so it shows once its page is in.
+    frame.onload = () => { frame.dataset.loaded = '1'; fit(pic); };
     frame.src = `${at.base}/preview/${token}/${path.split('/').map(encodeURIComponent).join('/')}`;
   } catch (e) {
     // In the card rather than a toast: the question is still there to answer.
-    box.appendChild(el('div', 'rf-picerr', `no picture: ${reason(e)}`));
+    frame.remove();
+    pic.pages.delete(path);
+    pic.box.style.height = '';
+    pic.box.appendChild(el('div', 'rf-picerr', `no picture: ${reason(e)}`));
   }
 }
 
@@ -82,16 +111,15 @@ async function load(/** @type {SessionView} */ s, /** @type {string} */ path, /*
 export function showAnswer(/** @type {number} */ i) {
   if (!now) return;
   now.shown = pageOf(now.q, i) ?? null;
-  fit();
+  fit(now);
 }
 
 /** Scale the page shown to the card, or the part of it that has the focus. */
-function fit() {
-  if (!now) return;
-  const page = now.shown === null ? undefined : now.pages.get(now.shown);
-  for (const p of now.pages.values()) p.frame.classList.toggle('on', p === page);
-  const width = now.box.clientWidth;
-  const pane = now.box.closest('.refinepane');
+function fit(/** @type {Picture} */ pic) {
+  const page = pic.shown === null ? undefined : pic.pages.get(pic.shown);
+  for (const p of pic.pages.values()) p.frame.classList.toggle('on', p === page && !!p.frame.dataset.loaded);
+  const width = pic.box.clientWidth;
+  const pane = pic.box.closest('.refinepane');
   if (!page || !width || !pane) return;
   const { screen } = page;
   const { y, h } = page.view;
@@ -99,7 +127,7 @@ function fit() {
   // A part narrower than the card shows more of the page beside it, not an empty edge.
   const w = Math.min(screen.w, width / zoom);
   const x = Math.min(screen.w - w, Math.max(0, page.view.x - (w - page.view.w) / 2));
-  now.box.style.height = `${Math.round(h * zoom)}px`;
+  pic.box.style.height = `${Math.round(h * zoom)}px`;
   const { style } = page.frame;
   style.width = `${screen.w}px`;
   style.height = `${screen.h}px`;
@@ -108,8 +136,9 @@ function fit() {
   style.transform = `translate(${(width - w * zoom) / 2 - x * zoom}px, ${-y * zoom}px) scale(${zoom})`;
 }
 
-const resized = new ResizeObserver(() => fit());
-window.addEventListener('resize', () => fit());
+const fitAll = () => { for (const p of drawn) fit(p); };
+const resized = new ResizeObserver(fitAll);
+window.addEventListener('resize', fitAll);
 
 /** The part of the screen around an element, kept on the screen. */
 function around(/** @type {Rect} */ r) {
@@ -123,9 +152,11 @@ function around(/** @type {Rect} */ r) {
 /* `event.source` is the whole check: any window can post here, and only the card's
    own page may say where its element is (`web/frame/picture.js`). */
 window.addEventListener('message', (e) => {
-  const page = [...(now?.pages.values() ?? [])].find((p) => p.frame.contentWindow === e.source);
+  const of = (/** @type {Picture} */ p) => [...p.pages.values()].find((x) => x.frame.contentWindow === e.source);
+  const pic = [...drawn].find(of);
+  const page = pic && of(pic);
   const m = e.data;
-  if (!now || !page || !m || m.orch !== true) return;
+  if (!pic || !page || !m || m.orch !== true) return;
   if (m.type === 'ready' && m.figure === true) {
     const own = getComputedStyle(document.documentElement);
     const vars = Object.fromEntries(COLOURS.map((name) => [name, own.getPropertyValue(name).trim()]));
@@ -133,14 +164,14 @@ window.addEventListener('message', (e) => {
   } else if (m.type === 'size' && Number.isFinite(m.height) && m.height > 0) {
     page.screen = { x: 0, y: 0, w: FIGURE, h: Math.min(m.height, 2000) };
     page.view = page.screen;
-    fit();
+    fit(pic);
   } else if (m.type === 'ready') {
-    if (now.focus) page.frame.contentWindow?.postMessage({ orch: true, type: 'where', selector: now.focus }, '*');
+    if (pic.focus) page.frame.contentWindow?.postMessage({ orch: true, type: 'where', selector: pic.focus }, '*');
   } else if (m.type === 'at' && m.rect) {
     const { x, y, w, h } = m.rect;
     if (![x, y, w, h].every(Number.isFinite)) return;
     page.view = around({ x, y, w, h });
-    fit();
+    fit(pic);
   }
 });
 

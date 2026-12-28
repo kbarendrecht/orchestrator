@@ -392,7 +392,7 @@ chromium; `ORCH_CHROME_FLAGS` adds flags, such as --no-sandbox in a container.
 "##;
 
 const HELP_REVIEW: &str = r##"orch review chapters | ask | findings | draft --file <json>
-orch review say --text <words>
+orch review say --text <words> | --file <json>
 orch review payload
 orch review posted [--url <url>]
 
@@ -404,7 +404,8 @@ chapters  Every chapter so far, in order; a later call replaces them all.
   {"base": "main",                the PR's baseRefName
    "more": true,                  others follow; leave it out on the last call
    "chapters": [{"title": "...",
-     "text": "markdown",          what it does and what it causes
+     "text": "markdown",          what it does and what it causes, 400 characters
+     "check": "...",              the one question to judge here, 140; not on chapter 0
      "places": [{"path": "src/a.rs", "from": 120, "to": 148}]}],
    "rest": "markdown"}            about the files no chapter names
   Chapter 0 is the intent, and short: its text is 450 characters at most. It alone also
@@ -416,6 +417,8 @@ chapters  Every chapter so far, in order; a later call replaces them all.
   A diagram you changed needs a new file name, or the tab keeps the old one.
   The app takes the code from the PR's diff, so quote none. `from` and `to` are
   new-side lines, the old side's with "old": true; without them it is the whole file.
+  Up to 7 chapters, and 90 lines of code in one: only what its check is judged by. The
+  tab shows one visual at a time, so beside a diagram the code waits until it is asked for.
   A place that holds no change is refused. Changes in no chapter are folded on the
   last page, and the answer names them.
 
@@ -427,7 +430,10 @@ findings  All of the review's findings, once every chapter is in. An empty list 
   [{"n": 1, "chapter": 2, "critical": true, "title": "...", "text": "markdown",
     "at": "src/a.rs:130"}]        chapter counts from 0; none gives it a page of its own
 
-say       Answer a message, on the page it was sent from.
+say       Answer a message, on the page it was sent from. With --file it can draw too:
+  {"text": "markdown", "show": "..."}          or "chart", as in a chapter. Code goes in
+                                  the text, in a fence that names its place:
+                                  ```rust src/a.rs:120
 
 draft     The exact comments, for the human to read before they press Post.
   {"body": "...", "comments": [{"path": "src/a.rs", "line": 130, "body": "..."}],
@@ -2158,6 +2164,14 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                         None => v,
                     };
                     json!({ "do": "findings", "findings": list })
+                }
+                "say" if a.value("--file").is_some() => {
+                    let mut v = json_file(a)?;
+                    if !v.is_object() {
+                        return Err("say takes an object with \"text\" in it".into());
+                    }
+                    v["do"] = json!("say");
+                    v
                 }
                 "say" => json!({ "do": "say", "text": words("--text") }),
                 "draft" => json!({ "do": "draft", "draft": json_file(a)? }),

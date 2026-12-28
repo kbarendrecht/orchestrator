@@ -9,7 +9,8 @@ The arguments are the PR number, then `language=<language>,` when one is set, th
 line that starts this checkout's review: `$ARGUMENTS`. Without a number, use `$ORCH_PR`. Without a line, use `/orchd:review`
 with the number.
 
-You explain the change so a person can read it in order. **You do not judge it**: the
+You explain the change so a person can decide on it quickly: they have many to
+read, and their attention goes to what only they can judge. **You do not judge it**: the
 review named in the arguments has the rules, and this file adds none.
 
 Everything you have for the person goes on the app's **Review tab**, which covers this
@@ -53,37 +54,47 @@ what it is.
 
   A second subject in the PR gets its own chapter, and half a sentence here. What is not
   done, not proven or asked by the author comes up in the chapter it is about.
-- **Then the core of the change**, and after it what follows from it. A chapter builds
-  only on chapters before it.
-- **A chapter is one step somebody would recognise**, not a file. A file can be in two
-  chapters, and a test goes with the code it covers.
-- **Two to six chapters** after the intent. A change of a few hunks gets one.
+- **Then only what somebody has to judge**, one thing per chapter, the riskiest first. A
+  chapter is a decision, a rule or a behaviour that could be wrong, not a file and not a
+  stop on a tour. Ask of each one: what goes wrong when nobody looks at this? Nothing
+  means it is no chapter.
+- **One to four chapters** after the intent, and six at most. A small PR gets one. What is
+  mechanical, such as renames, moves, wiring, tests that follow the code and generated
+  files, stays out and is folded on the last page.
 
-A title says what the step does, as a sentence. The text is a few sentences: what
-changes, and what it causes elsewhere. `places` names the lines, new side unless they
-were removed; the app shows the code itself, so do not quote it.
+A chapter has:
+
+- `title`: what it does, as a sentence.
+- `text`: two or three sentences, 400 characters at most. What changes, and what it causes
+  elsewhere. Leave out what they can ask you about.
+- `check`: the one question to judge here, which they answer with looks good or not good.
+  Make it about this code and answerable from what is on screen: "Is an hour long enough
+  before another run's folders are deleted?", never "Is this correct?". Do not answer it.
+- `places`: only the lines the check is judged by, at most 90 and best under 30. New side,
+  unless they were removed. The app shows the code itself, so do not quote it.
 
 ### Pick the visual
 
-Code shows what a step is, a drawing shows what it does. Decide per chapter, and give it
-at most one:
+They see **one visual at a time**, and it has to help answer the check. Decide per chapter:
 
-| The step is about | Give it |
+| The check is about | Give it |
 |---|---|
 | what calls what, the order things happen in, states, who waits for whom | `show`: a diagram |
 | the same moment going differently, on chapter 0 | `before` and `now` |
 | an amount: time, size, how often | `chart`, only from numbers the PR or you measured |
 | a few cases with their outcome | a table in `text` |
-| a few lines that speak for themselves | nothing, the code is the visual |
+| the exact condition, query or value | nothing, the code is the visual |
 
-The core chapter nearly always has a flow or an order worth drawing; look there first.
+Beside a diagram or a chart the code waits behind "Show the code"; still give `places`.
+Longer code is shown a block at a time, so every line you leave out is a press saved.
 Chapter 0 takes a diagram instead of `before` and `now` when the PR adds something new.
 A diagram that repeats the text's sentence is noise.
 
-A diagram has at most about seven boxes. Name the real functions and files, use `mark`
-for what this PR adds or changes and `bad` for where it went wrong, and keep it in the
-tab's language apart from the code. Write it to `.plan/review/<n>/<name>.html`; `orch
-refine --help` has the page to start from, its classes, and the chart's JSON.
+A diagram has at most about seven boxes, and its words fit in them. Name the real
+functions and files, use `mark` for what this PR adds or changes and `bad` for where it
+went wrong, and keep it in the tab's language apart from the code. Write it to
+`.plan/review/<n>/<name>.html`; `orch refine --help` has the page to start from, its
+classes, and the chart's JSON.
 
 ### Send them
 
@@ -94,9 +105,8 @@ orch review chapters --file "$TMPDIR/chapters.json"
 ```
 
 Then send the whole list. The answer to the last call names the files with changes in no
-chapter. Put what matters there in the chapter where it belongs and send the list again.
-What stays is folded on the last page, for who wants it: imports, generated files,
-renames, formatting, lock files. Say in `rest` what they are, in one sentence.
+chapter. Look once whether something there has to be judged, and add only that. The rest is
+folded on the last page. Say in `rest` what it is, in one sentence.
 
 ## 4. Run the review
 
@@ -122,8 +132,9 @@ What `orch wait` brings back can be a message instead of the answer (`review-cha
 ## 5. Put the findings in their chapters
 
 Send every finding the review made, with its own number, and the chapter it belongs to.
-One that touches no chapter gets none. Do not add, merge, reword or drop a finding here; putting it in the tab's language is
-not rewording.
+One that touches no chapter gets none. Give each its `at`: the tab shows those lines beside
+it. Do not merge, reword or drop a finding here; putting it in the tab's language is not
+rewording. The only ones you add are the person's own, from "not good" in a chapter.
 Nothing found is an empty list, and still has to be sent.
 
 ```bash
@@ -134,9 +145,17 @@ orch review findings --file "$TMPDIR/findings.json"
 
 Run `orch wait`, and after everything it brings back, run it again:
 
-- `review-chat`: a question about a chapter or a finding. Answer it from the code with
-  `orch review say`. When it shows a finding is wrong, say so, and send the findings
-  again with that one corrected.
+- `review-chat`: a message about a chapter or a finding. Answer from the code with
+  `orch review say`, in a few sentences. **Show it when that is quicker to read**: a
+  diagram or a chart with `--file`, or the lines themselves in a fence. A question about
+  how something flows, why it is so, or what happens when, nearly always is.
+  When it shows a finding is wrong, say so, and send the findings again with that one
+  corrected.
+- `review-chat` saying a chapter or the approach **is not good**: they want a comment on it.
+  Check it against the code. Holds: add it to the findings with the next free number, in
+  their point and your precise words, send the findings again, and say in one sentence
+  that it is in. Does not hold: say why, and add it only when they still want it. When the
+  review is not done yet, send it along with its findings.
 - `review-finish`: the verdict and the findings that go in. Write exactly what would
   post, by the review's own rules for comments, and show it:
   `orch review draft --file "$TMPDIR/draft.json"`. **Post nothing.** A message about the

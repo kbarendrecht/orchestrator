@@ -632,6 +632,10 @@ export type ReviewChapter = { title: string,
  */
 text: string, 
 /**
+ * The one question the reader has to judge here. The intent has its own.
+ */
+check: string, 
+/**
  * The lines it is about. The intent has none.
  */
 places: Array<ReviewPlace>, 
@@ -691,9 +695,17 @@ mine: boolean, text: string,
  */
 page: number, 
 /**
+ * The step of that page, in the page's own words for it (`steps` in `review.js`).
+ */
+step: string, 
+/**
  * A question was open when you said it, which this did not answer.
  */
-aside: boolean, };
+aside: boolean, 
+/**
+ * What the agent draws with its answer, as a chapter has it.
+ */
+show: string | null, chart: RefineChart | null, };
 
 export type ReviewOption = { label: string, detail: string, };
 

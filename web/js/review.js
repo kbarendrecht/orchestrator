@@ -2,12 +2,14 @@
 //
 // The board is the daemon's (`crate::review_tab`): the agent writes the chapters, the
 // findings and the draft, and the code beside them is cut from the PR's own diff. Only
-// the page you are on is kept here.
+// where you are is kept here.
 //
-// **Everything you decide is asked in one box, above the footer**: the agent's question,
-// what to do with a finding, the verdict, the post. The page above it is only read. It is
-// the page's one main action and settling it goes on to the next page; Next is the main
-// one only when nothing is asked.
+// **A chapter is walked in steps, and a step is one visual and one question** (`steps`):
+// the diagram or the first block of code, more blocks when it does not fit in one, and
+// then each finding beside its own lines. Next to a diagram the code waits until you ask.
+//
+// **Every step ends in the same box, above the footer**, and one press on a row in it goes
+// on. The page above it is only read, and the footer holds no second way on.
 //
 // **Answering and asking are two places.** Pressing an answer in the box gives it. The
 // line under it talks to the agent and leaves the question open, which it says before you
@@ -15,14 +17,13 @@
 //
 // **Nothing goes to GitHub before Post**, on the last page, under the exact comments.
 //
-// Bare keys while it is up: ←→ turn the page, a digit gives that answer, ↑↓ mark one and
-// Enter gives it, Esc goes to the agent. Without a question ↑↓ scroll, and a digit
-// is for the marked finding (j and k move that) or, on the last page, the verdict.
+// Bare keys while it is up: ←→ a step back or on, a digit or Enter for a row of the box,
+// ↑↓ scroll, or mark an answer while the agent asks something. Esc goes to the agent.
 
 import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
 import { langFor, lineTokens, paintRanges } from './source.js';
 import { chartEl } from './chart.js';
-import { pictureFor, showAnswer } from './picture.js';
+import { figureIn, pictureFor, showAnswer } from './picture.js';
 import { bubble, mine, prose, typing } from './said.js';
 
 /** @typedef {import('../snapshot').SessionView} SessionView */
@@ -42,17 +43,21 @@ const state = {
   opt: 0,
   /** Which question the card was built for, so a new one starts on its own mark. */
   asked: /** @type {string | null} */ (null),
-  /** The finding the digits are for, by its number. */
-  on: /** @type {number | null} */ (null),
   /** The changes in no chapter are folded open, on the last page. */
   rest: false,
   /** You want another verdict than the one the draft is for. */
   again: false,
 };
 
-/** Where you are in each review: the page, the ones you have seen, the findings you
- *  chose to keep, and how many lines of the talk. Page memory only; a reload starts at the first chapter. */
-const places = /** @type {Map<string, { at: number, seen: Set<number>, kept: Set<number>, heard: number }>} */ (new Map());
+/** @typedef {{ at: number, step: string, code: Set<number>, seen: Set<number>, kept: Set<number>, heard: number }} Place */
+
+/** Where you are in each review: the page and the step on it, the pages whose code you
+ *  asked for, the ones you have seen, the findings you chose to keep, and how many lines of
+ *  the talk. Page memory only; a reload starts at the first chapter. */
+const places = /** @type {Map<string, Place>} */ (new Map());
+
+/** The most lines of code one step shows. */
+const BLOCK = 20;
 
 /** Each chapter's code. The commits are in the key, because they are what it is cut from. */
 const codes = /** @type {Map<string, FileDiff[] | 'loading' | { error: string }>} */ (new Map());
@@ -67,7 +72,7 @@ const endpoint = (/** @type {string} */ id) => checkoutOf(id) ?? activeCheckout(
 
 function place(/** @type {string} */ id) {
   let p = places.get(id);
-  if (!p) places.set(id, p = { at: 0, seen: new Set(), kept: new Set(), heard: 0 });
+  if (!p) places.set(id, p = { at: 0, step: '', code: new Set(), seen: new Set(), kept: new Set(), heard: 0 });
   return p;
 }
 
@@ -152,18 +157,80 @@ const pageName = (/** @type {Board} */ b, /** @type {number} */ at) =>
 
 const openQuestion = () => state.board?.questions.find((q) => !q.answer) ?? null;
 
-function turnTo(/** @type {number} */ at) {
+/** The steps of the page you are on, by name, and which one is up. */
+function steps(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {ReturnType<typeof codeFor>} */ code) {
+  const c = b.chapters[me.at];
+  const all = [];
+  const drawnOne = !!(c?.show || c?.chart);
+  if (drawnOne) all.push('look');
+  if (c && (!drawnOne || me.code.has(me.at))) blocks(code).forEach((_, i) => all.push(`block:${i}`));
+  // A chapter's words are a step of their own when nothing is drawn or read beside them.
+  if (c && !all.length) all.push('look');
+  for (const f of findingsOn(b, me.at)) all.push(`finding:${f.n}`);
+  if (!all.length) all.push('page');
+  const i = me.step === 'last' ? all.length - 1 : Math.max(0, all.indexOf(me.step));
+  return { all, i, up: all[i] ?? 'page' };
+}
+
+const cutUp = /** @type {WeakMap<FileDiff[], FileDiff[][]>} */ (new WeakMap());
+
+/** A chapter's code in blocks of a screen each: one when it fits, and long hunks cut at
+ *  an empty line where there is one. */
+function blocks(/** @type {ReturnType<typeof codeFor>} */ code) {
+  if (!Array.isArray(code) || !code.length) return [];
+  const known = cutUp.get(code);
+  if (known) return known;
+  const out = /** @type {FileDiff[][]} */ ([]);
+  let room = 0;
+  const put = (/** @type {FileDiff} */ f, /** @type {FileDiff['hunks']} */ hunks, /** @type {number} */ rows) => {
+    if (!out.length || rows > room) { out.push([]); room = BLOCK; }
+    const block = /** @type {FileDiff[]} */ (out.at(-1));
+    const last = block.at(-1);
+    if (last?.path === f.path) block[block.length - 1] = { ...last, hunks: [...last.hunks, ...hunks] };
+    else block.push({ ...f, hunks });
+    room -= rows;
+  };
+  for (const f of code) {
+    if (!f.hunks.length) put(f, [], 1);
+    for (const h of f.hunks) {
+      for (let from = 0; from < h.rows.length;) {
+        let to = Math.min(h.rows.length, from + BLOCK);
+        if (to < h.rows.length) {
+          const empty = h.rows.slice(from, to).map((r) => !r.text.trim()).lastIndexOf(true);
+          if (empty > BLOCK / 2) to = from + empty + 1;
+        }
+        put(f, [{ ...h, rows: h.rows.slice(from, to) }], to - from);
+        from = to;
+      }
+    }
+  }
+  cutUp.set(code, out);
+  return out;
+}
+
+function turnTo(/** @type {number} */ at, step = '') {
   if (!state.open) return;
-  place(state.open).at = at;
+  const me = place(state.open);
+  Object.assign(me, { at, step });
+  // Entered anew, a chapter shows its diagram and not the code you once asked for.
+  if (!step) me.code.delete(at);
   paint();
   $('reviewpane').focus({ preventScroll: true });
 }
 
-function turn(/** @type {number} */ by) {
-  if (!state.open || !state.board) return;
-  const all = pages(state.board);
-  const to = all[all.indexOf(place(state.open).at) + by];
-  if (to !== undefined) turnTo(to);
+/** One step on or back, and past the last one the next page. `past` skips the code that
+ *  is left. */
+function go(/** @type {1 | -1} */ by, past = false) {
+  const { open: id, board: b } = state;
+  if (!id || !b?.chapters.length) return;
+  const me = place(id);
+  const { all, i } = steps(b, me, codeFor(id, b, me.at));
+  let to = i + by;
+  while (past && all[to]?.startsWith('block:')) to++;
+  const step = all[to];
+  if (step) { turnTo(me.at, step); return; }
+  const page = pages(b)[pages(b).indexOf(me.at) + by];
+  if (page !== undefined) turnTo(page, by < 0 ? 'last' : '');
 }
 
 /* ---------- drawing ---------- */
@@ -189,45 +256,66 @@ function paint() {
     for (const name of ['rv-head', 'rv-body', 'rv-card']) pane.appendChild(el('div', name));
     // The picture is a part of its own: a frame that is moved or rebuilt loads again.
     const col = el('div', 'rv-col');
-    for (const name of ['rv-say', 'rv-look', 'rv-more']) col.appendChild(el('div', name));
+    for (const name of ['rv-say', 'rv-look', 'rv-more', 'rv-talk', 'rv-wait']) col.appendChild(el('div', name));
     pane.querySelector('.rv-body')?.appendChild(col);
     const foot = pane.appendChild(el('div', 'rv-foot'));
-    foot.append(el('div', 'rv-back'), askStrip(s.id), el('div', 'rv-fwd'));
+    foot.append(el('div', 'rv-back'), askStrip(s.id));
   }
   const b = state.board;
   const me = place(s.id);
   if (b?.chapters.length) {
     // The last two pages can go away again, when the agent writes the chapters anew.
-    if (!pages(b).includes(me.at)) me.at = 0;
+    if (!pages(b).includes(me.at)) Object.assign(me, { at: 0, step: '' });
     me.seen.add(me.at);
   }
-  part('rv-head', [b?.chapters.map((c) => c.title), b?.complete, b?.rest_files, b?.findings, b?.chat.length, me.at, [...me.seen], me.heard],
-    () => (b?.chapters.length ? head(b, me) : []));
-
-  const scroll = /** @type {HTMLElement} */ (pane.querySelector('.rv-body'));
   // What no chapter names is read once you ask for it, on the last page.
   const from = !b ? 0 : me.at === finishAt(b) && state.rest ? restAt(b) : me.at;
-  const code = b?.chapters.length && (me.at !== restAt(b)) ? codeFor(s.id, b, from) : null;
-  const talk = b?.chat.filter((l) => l.page === me.at) ?? [];
-  const page = String(me.at);
-  const was = { page: scroll.dataset.page, talk: Number(scroll.dataset.talk ?? 0), top: scroll.scrollTop };
-  const here = b ? findingsOn(b, me.at) : [];
-  if (!here.some((f) => f.n === state.on)) state.on = here[0]?.n ?? null;
-  const live = [s.alive, s.state.state, s.queue.waiting, s.queue.sent, snapshotFor(s.id)?.walk?.running];
+  const code = b?.chapters.length && me.at !== restAt(b) ? codeFor(s.id, b, from) : null;
+  const walk = b?.chapters.length ? steps(b, me, code) : { all: ['page'], i: 0, up: 'page' };
+  // A read that lands moves you nowhere: the step has its name from here on.
+  if (code !== 'loading') me.step = walk.up;
+  const f = b ? findingAt(b, me.at, walk.up) : null;
+  const block = walk.up.startsWith('block:') ? Number(walk.up.slice(6)) : null;
+
+  part('rv-head', [b?.chapters.map((c) => c.title), b?.complete, b?.rest_files, b?.findings, b?.chat.length, me.at, [...me.seen], me.heard, walk],
+    () => (b?.chapters.length ? head(b, me, walk) : []));
+
+  const scroll = /** @type {HTMLElement} */ (pane.querySelector('.rv-body'));
+  // On the step it was asked on; one that is gone leaves its talk to the first.
+  const talk = b?.chat.filter((l) => l.page === me.at && stepOf(l, walk) === walk.up) ?? [];
+  const page = `${me.at} ${walk.up}`;
+  const was = { page: scroll.dataset.page, top: scroll.scrollTop };
   const c = b?.chapters[me.at] ?? null;
-  const rest = !!b?.chapters.length && me.at === restAt(b);
-  const said = part('rv-say', [me.at, c, rest], () => (c || rest ? words(c, me.at) : []));
-  part('rv-look', c && (c.show || c.chart) ? [s.id, b?.head, me.at, c] : null, () => (c ? look(s, me.at, c) : []));
-  const more = part('rv-more', [b && { ...b, chat: talk, version: 0, questions: 0 }, me.at, code, live, [...me.kept], state.again, state.rest, state.on, !!openQuestion()],
-    () => column(s, b, me.at, code, talk));
-  if (said || more) {
-    scroll.dataset.page = page;
-    scroll.dataset.talk = String(talk.length);
-    if (was.page !== page) scroll.scrollTop = 0;
-    else if (talk.length > was.talk) scroll.scrollTop = scroll.scrollHeight;
-    else scroll.scrollTop = was.top;
+  // The words stand on the first step; after it the title is enough to know where you are.
+  const brief = walk.i > 0 && !!c;
+  part('rv-say', [me.at, c, brief, !!f], () => (c || f ? words(c, me.at, brief) : []));
+  const drawnOne = walk.up === 'look' && (c?.show || c?.chart) ? c : null;
+  part('rv-look', drawnOne && [s.id, b?.head, me.at, drawnOne], () => (drawnOne ? look(s, me.at, drawnOne) : []));
+  const beside = b && f ? codeFor(s.id, b, me.at, f) : null;
+  const live = [s.alive, s.state.state, s.queue.waiting, s.queue.sent, snapshotFor(s.id)?.walk?.running];
+  part('rv-more', [b && { ...b, chat: 0, version: 0, questions: 0 }, page, code, beside, b?.chapters.length ? 0 : live, [...me.kept], state.again, state.rest], () => {
+    if (!b?.chapters.length) return [b ? waitingForOne(s) : el('div', 'rf-empty', 'Reading the review…')];
+    const col = el('div');
+    if (me.at === finishAt(b)) finish(col, b, code);
+    else if (f) { col.appendChild(findingEl(f)); codeEls(col, beside); }
+    else if (block !== null) codeEls(col, blocks(code)[block] ?? null);
+    else if (!c?.show && !c?.chart) codeEls(col, code);
+    return [...col.childNodes];
+  });
+  const more = said(s, page, talk);
+  part('rv-wait', [talk.at(-1)?.mine, live], () => {
+    if (!talk.at(-1)?.mine || !s.alive) return [];
+    if (s.queue.sent) return [el('div', 'rv-quiet', 'The agent is busy, and reads this when it is done.')];
+    return s.queue.waiting ? [] : [typing('Answering')];
+  });
+  scroll.dataset.page = page;
+  if (was.page !== page) scroll.scrollTop = 0;
+  else {
+    scroll.scrollTop = was.top;
+    // An answer is read from its start, and yours only has to be seen.
+    if (more) pane.querySelector('.rv-talk')?.lastElementChild?.scrollIntoView({ block: talk.at(-1)?.mine ? 'nearest' : 'start' });
   }
-  if (b) me.heard = Math.max(me.heard, b.chat.reduce((n, l, i) => (l.page === me.at ? i + 1 : n), 0));
+  if (b) me.heard = Math.max(me.heard, b.chat.reduce((n, l, i) => (l.page === me.at && stepOf(l, walk) === walk.up ? i + 1 : n), 0));
 
   const q = openQuestion();
   if (q && q.id !== state.asked) {
@@ -235,93 +323,87 @@ function paint() {
     state.opt = q.recommended ?? 0;
   }
   // Of the board only what the box shows: a chat line must not take your own words with it.
-  part('rv-card', q ? [q] : [asksInTerminal(s), me.at, here, state.on, [...me.kept], state.again, live.at(-1), b?.chapters.length,
-    b?.verdict, b?.draft?.rev, b?.approved, b?.posted], () => asked(s, b, me.at));
+  part('rv-card', q ? [q] : [asksInTerminal(s), page, walk, f, rows(code), [...me.kept], state.again, live.at(-1), b?.chapters.map((c) => [c.title, c.check]), b?.complete,
+    b?.findings?.length ?? null, b?.verdict, b?.draft?.rev, b?.approved, b?.posted], () => asked(s, b, me, walk, code));
   markAnswer();
-  const around = b?.chapters.length ? nav(b, me.at) : { back: null, fwd: null };
-  // One main action a page: what is asked, and Next once nothing is.
-  const toSettle = here.find((f) => f.n === state.on);
-  const asks = !!q || asksInTerminal(s) || (!!toSettle && !toSettle.dropped && !me.kept.has(toSettle.n) && !b?.approved && !b?.posted);
-  part('rv-back', around.back, () => navButton('opbtn ghost', around.back, -1));
-  part('rv-fwd', around.fwd && [around.fwd, asks], () => navButton(asks ? 'opbtn ghost' : 'rv-next', around.fwd, 1));
+  const back = me.at > 0 || walk.i > 0;
+  part('rv-back', b?.chapters.length ? [back] : null, () => [backButton(back)]);
   const input = /** @type {HTMLInputElement} */ (pane.querySelector('.rv-ask input'));
   input.placeholder = q ? 'Ask the agent something, the question above stays open' : 'Ask the agent something about this page';
 }
 
-function head(/** @type {Board} */ b, /** @type {{ at: number, seen: Set<number>, heard: number }} */ me) {
+/** The step a line of the talk is on. */
+const stepOf = (/** @type {import('../snapshot').ReviewLine} */ l, /** @type {ReturnType<typeof steps>} */ walk) =>
+  (walk.all.includes(l.step) ? l.step : walk.all[0]);
+
+/** The finding a step is about. */
+const findingAt = (/** @type {Board} */ b, /** @type {number} */ at, /** @type {string} */ up) =>
+  findingsOn(b, at).find((f) => up === `finding:${f.n}`) ?? null;
+
+const rows = (/** @type {ReturnType<typeof codeFor>} */ code) =>
+  (Array.isArray(code) ? code : []).reduce((n, f) => n + f.hunks.reduce((m, h) => m + h.rows.length, 0), 0);
+
+function head(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {ReturnType<typeof steps>} */ walk) {
   const all = pages(b);
-  const steps = el('div', 'rv-steps');
+  const bar = el('div', 'rv-steps');
   for (const at of all) {
-    const step = steps.appendChild(el('button', 'rv-step'));
+    const step = bar.appendChild(el('button', 'rv-step'));
     step.type = 'button';
     step.classList.toggle('now', at === me.at);
     step.classList.toggle('seen', me.seen.has(at));
     // Something to look at on a page you are not on: an answer, or a finding.
-    const answered = b.chat.some((l, i) => l.page === at && !l.mine && i >= me.heard);
-    step.classList.toggle('news', at !== me.at && (answered || (!me.seen.has(at) && findingsOn(b, at).length > 0)));
+    const answered = b.chat.find((l, i) => l.page === at && !l.mine && i >= me.heard && (at !== me.at || stepOf(l, walk) !== walk.up));
+    step.classList.toggle('news', !!answered || (at !== me.at && (!me.seen.has(at) && findingsOn(b, at).length > 0)));
     step.title = pageName(b, at);
     step.setAttribute('aria-label', pageName(b, at));
-    step.onclick = () => turnTo(at);
+    step.onclick = () => turnTo(at, answered?.step);
   }
   const n = b.chapters.length - 1;
-  const found = findingsOn(b, me.at).length;
+  const cut = walk.all.filter((x) => x.startsWith('block:'));
+  const found = findingsOn(b, me.at);
+  const f = findingAt(b, me.at, walk.up);
   const words = [
     me.at === 0 || me.at > n ? pageName(b, me.at) : `Chapter ${me.at} of ${n}${b.complete ? '' : ' so far'}`,
-    found ? `${found} finding${found === 1 ? '' : 's'}` : '',
+    f ? `finding ${found.indexOf(f) + 1} of ${found.length}` : cut.length > 1 && walk.up !== 'look' ? `code ${cut.indexOf(walk.up) + 1} of ${cut.length}` : '',
     b.complete && !b.findings ? 'the review is still running' : '',
   ];
-  return [steps, el('span', 'rv-where', words.filter(Boolean).join(' · '))];
+  return [bar, el('span', 'rv-where', words.filter(Boolean).join(' · '))];
 }
 
-/** What Back and Next say, and whether they go anywhere. They stand in the footer, in the
- *  same place on every page. */
-function nav(/** @type {Board} */ b, /** @type {number} */ at) {
-  const all = pages(b);
-  const i = all.indexOf(at);
-  const next = all[i + 1];
-  return {
-    back: { label: 'Back', on: i > 0 },
-    fwd: next !== undefined ? { label: next < restAt(b) ? 'Next chapter' : pageName(b, next), on: true }
-      : b.complete ? null : { label: 'Next chapter', on: false },
-  };
+/** Back is the one step without a row in the box. */
+function backButton(/** @type {boolean} */ on) {
+  const back = el('button', 'opbtn ghost', 'Back');
+  back.type = 'button';
+  back.disabled = !on;
+  back.onclick = () => go(-1);
+  return back;
 }
 
-function navButton(/** @type {string} */ cls, /** @type {{ label: string, on: boolean } | null} */ says, /** @type {number} */ by) {
-  if (!says) return [];
-  const go = el('button', cls, says.label);
-  go.type = 'button';
-  go.disabled = !says.on;
-  go.onclick = () => turn(by);
-  return [go];
+/** The talk of a step. Lines are only ever added to what is there, because a diagram in one
+ *  loads again when it is moved. Answers whether one was. */
+function said(/** @type {SessionView} */ s, /** @type {string} */ page, /** @type {import('../snapshot').ReviewLine[]} */ talk) {
+  const box = /** @type {HTMLElement} */ ($('reviewpane').querySelector('.rv-talk'));
+  if (box.dataset.page !== page || box.childElementCount > talk.length) box.replaceChildren();
+  const same = box.dataset.page === page;
+  box.dataset.page = page;
+  const fresh = talk.slice(box.childElementCount);
+  for (const l of fresh) box.appendChild(lineEl(s, l));
+  box.hidden = !talk.length;
+  return same && fresh.length > 0;
 }
 
-function column(
-  /** @type {SessionView} */ s,
-  /** @type {Board | null} */ b,
-  /** @type {number} */ at,
-  /** @type {ReturnType<typeof codeFor>} */ code,
-  /** @type {import('../snapshot').ReviewLine[]} */ talk,
-) {
-  const col = el('div');
-  if (!b?.chapters.length) {
-    col.appendChild(b ? waitingForOne(s) : el('div', 'rf-empty', 'Reading the review…'));
-  } else if (at === finishAt(b)) {
-    finish(col, s, b, code);
-  } else {
-    codeAndFindings(col, b, at, code);
+function lineEl(/** @type {SessionView} */ s, /** @type {import('../snapshot').ReviewLine} */ l) {
+  if (l.mine) {
+    const box = mine(l.text, true, null);
+    const stat = box.querySelector('.rf-stat');
+    if (stat) stat.textContent = l.aside ? 'asked, not an answer' : 'asked';
+    return box;
   }
-  for (const l of talk) {
-    if (l.mine) {
-      const box = col.appendChild(mine(l.text, true, null));
-      const stat = box.querySelector('.rf-stat');
-      if (stat) stat.textContent = l.aside ? 'asked, not an answer' : 'asked';
-    } else col.appendChild(bubble()).appendChild(prose(l.text));
-  }
-  if (talk.at(-1)?.mine && s.alive) {
-    if (s.queue.sent) col.appendChild(el('div', 'rv-quiet', 'The agent is busy, and reads this when it is done.'));
-    else if (!s.queue.waiting) col.appendChild(typing('Answering'));
-  }
-  return [...col.childNodes];
+  const box = bubble(l.show || l.chart ? 'full' : '');
+  box.appendChild(prose(l.text));
+  if (l.chart) box.appendChild(chartEl({ options: [] }, l.chart));
+  else if (l.show) box.appendChild(figureIn(s, l.show));
+  return box;
 }
 
 /** Before the first chapter. An agent that stopped will not write one, so that is said
@@ -340,12 +422,14 @@ function toAgent() {
   return go;
 }
 
-/** A page's own words: its title and text, and on the intent the change and its choices. */
-function words(/** @type {import('../snapshot').ReviewChapter | null} */ c, /** @type {number} */ at) {
+/** A page's own words: its title and text, and on the intent the change and its choices.
+ *  `brief` is the title alone. */
+function words(/** @type {import('../snapshot').ReviewChapter | null} */ c, /** @type {number} */ at, /** @type {boolean} */ brief) {
   const col = el('div');
   const title = col.appendChild(el('h2', 'rv-title'));
   if (at && c) title.appendChild(el('span', 'rv-n', String(at)));
   title.append(c?.title ?? 'Findings outside the chapters');
+  if (brief) return [...col.childNodes];
   if (c?.text) {
     const said = col.appendChild(prose(c.text));
     if (!at) said.classList.add('rv-lead');
@@ -384,20 +468,16 @@ function codeEls(/** @type {HTMLElement} */ col, /** @type {ReturnType<typeof co
   else for (const f of code ?? []) col.appendChild(fileEl(f));
 }
 
-function codeAndFindings(/** @type {HTMLElement} */ col, /** @type {Board} */ b, /** @type {number} */ at, /** @type {ReturnType<typeof codeFor>} */ code) {
-  codeEls(col, code);
-  for (const f of findingsOn(b, at)) col.appendChild(findingEl(f));
-}
-
-/** The chapter's code: what is known of it now, and a read when nothing is. */
-function codeFor(/** @type {string} */ id, /** @type {Board} */ b, /** @type {number} */ at) {
+/** The code of a chapter, or the lines around a finding: what is known of it now, and a
+ *  read when nothing is. */
+function codeFor(/** @type {string} */ id, /** @type {Board} */ b, /** @type {number} */ at, /** @type {Finding | null} */ f = null) {
   const rest = at === restAt(b);
-  if (at > restAt(b) || (rest ? !b.rest_files : !b.chapters[at]?.places.length)) return null;
-  const key = JSON.stringify([id, b.base, b.head, rest ? b.chapters.map((c) => c.places) : b.chapters[at]?.places, rest]);
+  if (f ? !f.at : at > restAt(b) || (rest ? !b.rest_files : !b.chapters[at]?.places.length)) return null;
+  const key = JSON.stringify([id, b.base, b.head, f ? [f.n, f.at] : rest ? b.chapters.map((c) => c.places) : b.chapters[at]?.places, rest]);
   const known = codes.get(key);
   if (known) return known;
   codes.set(key, 'loading');
-  getOn(endpoint(id), `/api/session/${id}/review/code?chapter=${at}`).then(
+  getOn(endpoint(id), `/api/session/${id}/review/code?chapter=${at}${f ? `&finding=${f.n}` : ''}`).then(
     (files) => { codes.set(key, files); },
     (e) => { codes.set(key, { error: reason(e) }); },
   ).finally(paint);
@@ -431,7 +511,6 @@ function fileEl(/** @type {FileDiff} */ f) {
 function findingEl(/** @type {Finding} */ f) {
   const box = el('div', 'rv-find');
   box.classList.toggle('dropped', f.dropped);
-  box.classList.toggle('on', f.n === state.on);
   const top = box.appendChild(el('div', 'rv-findhead'));
   top.appendChild(el('span', f.critical ? 'rv-sev bad' : 'rv-sev', f.critical ? 'Critical' : 'Advisory'));
   top.appendChild(el('span', 'rv-findname', `${f.n}. ${f.title}`));
@@ -439,20 +518,7 @@ function findingEl(/** @type {Finding} */ f) {
   if (f.text) box.appendChild(prose(f.text));
   const kept = place(state.open ?? '').kept.has(f.n);
   if (f.dropped || kept) top.appendChild(el('span', 'rv-quiet', f.dropped ? 'dropped' : 'kept'));
-  box.onclick = () => { state.on = f.n; paint(); };
   return box;
-}
-
-/** To the next finding of the page, or the one before. Answers whether there was one. */
-function stepFinding(/** @type {number} */ by) {
-  if (!state.open || !state.board) return false;
-  const here = findingsOn(state.board, place(state.open).at);
-  const to = here[here.findIndex((f) => f.n === state.on) + by];
-  if (!to) return false;
-  state.on = to.n;
-  paint();
-  $('reviewpane').querySelector('.rv-find.on')?.scrollIntoView({ block: 'nearest' });
-  return true;
 }
 
 /* ---------- the last page ---------- */
@@ -463,7 +529,7 @@ const VERDICTS = /** @type {[Verdict, string, string][]} */ ([
   ['APPROVE', 'Approve', 'It can merge, with the comments you kept.'],
 ]);
 
-function finish(/** @type {HTMLElement} */ col, /** @type {SessionView} */ s, /** @type {Board} */ b, /** @type {ReturnType<typeof codeFor>} */ code) {
+function finish(/** @type {HTMLElement} */ col, /** @type {Board} */ b, /** @type {ReturnType<typeof codeFor>} */ code) {
   const all = b.findings ?? [];
   const kept = all.filter((f) => !f.dropped).length;
   col.appendChild(el('h2', 'rv-title', b.posted ? 'Posted' : 'Finish the review'));
@@ -476,7 +542,7 @@ function finish(/** @type {HTMLElement} */ col, /** @type {SessionView} */ s, /*
     row.appendChild(el('span', f.critical ? 'rv-sev bad' : 'rv-sev', f.critical ? 'Critical' : 'Advisory'));
     row.appendChild(el('span', 'rv-findname', `${f.n}. ${f.title}`));
     row.appendChild(el('span', 'rv-quiet', f.dropped ? 'dropped' : ''));
-    row.onclick = () => turnTo(f.chapter ?? restAt(b));
+    row.onclick = () => turnTo(f.chapter ?? restAt(b), `finding:${f.n}`);
   }
   if (all.length) col.appendChild(list);
   if (b.rest_files) col.appendChild(leftOver(b, code));
@@ -488,27 +554,23 @@ function finish(/** @type {HTMLElement} */ col, /** @type {SessionView} */ s, /*
       a.target = '_blank';
       a.rel = 'noreferrer';
     }
-  } else if (b.approved) col.appendChild(typing('Posting'));
-  else if (b.draft && !state.again) draft(col, b, b.draft);
-  else if (b.verdict && !state.again) col.appendChild(typing('Writing the comments'));
+  } else if (b.draft && !state.again) draft(col, b, b.draft);
 }
 
 /** Finished with this PR: close it, and on to the next. */
-function doneButton(/** @type {SessionView} */ s, /** @type {string} */ cls, /** @type {string} */ label) {
-  const done = el('button', cls, label);
-  done.type = 'button';
-  done.onclick = () => {
-    done.disabled = true;
+function done(/** @type {SessionView} */ s) {
+  void once(async () => {
     // On to the next one first: once this one is gone, the app picks a session itself.
     const next = nextWalkthrough(s.id);
     const closing = callOn(endpoint(s.id), `/api/session/${s.id}/review/done`, {});
     if (next) setSelected(next.id);
-    closing.then(() => toast('closed; the next one is being prepared'), (e) => {
-      done.disabled = false;
+    try {
+      await closing;
+      toast('closed; the next one is being prepared');
+    } catch (e) {
       toast(`review: ${reason(e)}`, true);
-    });
-  };
-  return done;
+    }
+  });
 }
 
 /** The walkthrough to go on with: the one that has been ready the longest. Without one,
@@ -555,9 +617,10 @@ function draft(/** @type {HTMLElement} */ col, /** @type {Board} */ b, /** @type
 const asksInTerminal = (/** @type {SessionView} */ s) =>
   s.state.state === 'your_turn' && !s.interaction && (s.state.reason === 'asked_a_question' || s.state.reason === 'needs_permission');
 
-/** The one box you decide in, whatever is asked: what it is, and its answers. */
-function askBox(/** @type {string} */ title, /** @type {string} */ tag, /** @type {{ label: string, detail?: string, tag?: string, marked?: boolean, press: () => void }[]} */ answers) {
-  const box = el('div', 'rv-q');
+/** The one box every page ends in: what it wants from you, and a numbered row for each way
+ *  on. One press on a row does it. `calm` when nothing waits on an answer. */
+function askBox(/** @type {string} */ title, /** @type {string} */ tag, /** @type {{ label: string, detail?: string, tag?: string, marked?: boolean, press: () => void }[]} */ answers, calm = false) {
+  const box = el('div', calm ? 'rv-q calm' : 'rv-q');
   const top = box.appendChild(el('div', 'rv-qhead'));
   top.appendChild(el('span', 'rv-qname', title));
   if (tag) top.appendChild(el('span', 'rv-needs', tag));
@@ -575,87 +638,116 @@ function askBox(/** @type {string} */ title, /** @type {string} */ tag, /** @typ
   return box;
 }
 
-/** What waits on you on this page, one thing at a time: the agent's question before a
- *  finding, and on the last page the verdict and the post. */
-function asked(/** @type {SessionView} */ s, /** @type {Board | null} */ b, /** @type {number} */ at) {
+/** What waits on you on this step, one thing at a time, and the agent's question first. */
+function asked(/** @type {SessionView} */ s, /** @type {Board | null} */ b, /** @type {Place} */ me, /** @type {ReturnType<typeof steps>} */ walk, /** @type {ReturnType<typeof codeFor>} */ code) {
   const q = openQuestion();
   if (q) return [questionBox(q)];
   if (asksInTerminal(s)) {
-    const box = askBox('The agent asks something in its terminal', '', []);
-    box.querySelector('.rv-qhead')?.appendChild(toAgent());
-    return [box];
+    return [askBox('The agent asks something in its terminal', 'needs your answer', [{ label: 'Go to the agent', marked: true, press: close }])];
   }
   if (!b?.chapters.length) return [];
-  if (at === finishAt(b)) return finishBox(s, b);
-  const here = findingsOn(b, at);
-  const f = here.find((x) => x.n === state.on);
-  return f && !b.approved && !b.posted ? [findingBox(f, here)] : [];
+  if (me.at === finishAt(b)) return finishBox(s, b);
+  const f = findingAt(b, me.at, walk.up);
+  return [f && !b.approved && !b.posted ? findingBox(b, me, f) : readBox(b, me, walk, code)];
 }
 
-function findingBox(/** @type {Finding} */ f, /** @type {Finding[]} */ here) {
-  const { kept } = place(state.open ?? '');
+/** Start a message to the agent, and leave the rest of it to you. */
+function startAsking(/** @type {string} */ lead) {
+  const input = /** @type {HTMLInputElement} */ ($('reviewpane').querySelector('.rv-ask input'));
+  if (!input.value.startsWith(lead)) input.value = lead + input.value;
+  input.focus();
+}
+
+/** What the chapter wants judged, under the visual to judge it by. */
+function readBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {ReturnType<typeof steps>} */ walk, /** @type {ReturnType<typeof codeFor>} */ code) {
+  const c = b.chapters[me.at];
+  const all = pages(b);
+  const to = all[all.indexOf(me.at) + 1];
+  const found = findingsOn(b, me.at).length;
+  const left = walk.all.slice(walk.i + 1).filter((x) => x.startsWith('block:')).length;
+  const answers = [];
+  if (left) answers.push({ label: 'Next block', tag: `${left} more`, marked: true, press: () => go(1) });
+  if (found && walk.up.startsWith('finding:')) answers.push({ label: 'Next', marked: true, press: () => go(1) });
+  else if (found || to !== undefined) {
+    answers.push({
+      label: 'Looks good',
+      tag: found ? `on to ${found === 1 ? 'the finding' : `the ${found} findings`} here` : `on to: ${to === finishAt(b) ? 'your verdict' : pageName(b, to ?? 0)}`,
+      marked: !left,
+      press: () => go(1, true),
+    });
+  }
+  if (c && !b.approved && !b.posted) {
+    answers.push({ label: 'Not good', tag: 'say why, and it becomes a comment', press: () => startAsking(me.at ? `Chapter ${me.at} is not good: ` : 'The approach is not good: ') });
+  }
+  const n = rows(code);
+  if (walk.up === 'look' && n && !me.code.has(me.at) && (c?.show || c?.chart)) {
+    answers.push({ label: 'Show the code', tag: `${n} lines`, press: () => { me.code.add(me.at); turnTo(me.at, 'block:0'); } });
+  }
+  const waits = found || to !== undefined ? '' : b.complete ? 'the review is still running' : 'the next chapter is being written';
+  return askBox(c?.check || (me.at ? 'Is this step right?' : 'Is this the right approach?'), waits, answers, true);
+}
+
+function findingBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {Finding} */ f) {
+  const here = findingsOn(b, me.at);
   // Settled is on to the next: the finding after it, or the page.
   const settle = (/** @type {boolean} */ dropped) => {
-    if (dropped) kept.delete(f.n);
-    else kept.add(f.n);
+    if (dropped) me.kept.delete(f.n);
+    else me.kept.add(f.n);
     void say({ do: 'drop', n: f.n, dropped });
-    if (!stepFinding(1)) turn(1);
+    go(1);
   };
-  return askBox(`${f.n}. ${f.title}`, here.length > 1 ? `${here.indexOf(f) + 1} of ${here.length}` : '', [
+  return askBox('Does this go in the review?', here.length > 1 ? `${here.indexOf(f) + 1} of ${here.length}` : '', [
     // Keep is what happens anyway, so it is marked only once you pressed it.
-    { label: 'Keep', marked: !f.dropped && kept.has(f.n), press: () => settle(false) },
+    { label: 'Keep', marked: !f.dropped && me.kept.has(f.n), press: () => settle(false) },
     { label: 'Drop', marked: f.dropped, press: () => settle(true) },
-    { label: 'Ask about it', press: () => {
-      const input = /** @type {HTMLInputElement} */ ($('reviewpane').querySelector('.rv-ask input'));
-      const lead = `About finding ${f.n}: `;
-      if (!input.value.startsWith(lead)) input.value = lead + input.value;
-      input.focus();
-    } },
+    { label: 'Ask about it', press: () => startAsking(`About finding ${f.n}: `) },
   ]);
 }
 
 function finishBox(/** @type {SessionView} */ s, /** @type {Board} */ b) {
   // Only a walk has a next one to prepare.
   const walking = !!snapshotFor(s.id)?.walk?.running;
-  const row = el('div', 'rv-send');
   if (b.posted) {
-    if (!walking) return [];
-    const box = askBox('Posted', '', []);
-    box.querySelector('.rv-qhead')?.appendChild(doneButton(s, 'oqsend rv-done', 'Done, prepare the next one'));
-    return [box];
+    return [askBox('Posted', '', walking ? [{ label: 'Done, prepare the next one', detail: 'Closes this session.', marked: true, press: () => done(s) }] : [], true)];
   }
-  if (b.approved) return [];
-  if (walking) row.appendChild(doneButton(s, 'opbtn ghost rv-done', 'Done without posting'));
+  if (b.approved) return [askBox('Posting…', '', [], true)];
+  const leave = walking ? [{ label: 'Done without posting', detail: 'Closes this session, and nothing goes to GitHub.', press: () => done(s) }] : [];
   if (b.verdict && !state.again) {
     const d = b.draft;
-    if (!d) return [];
-    const box = askBox('Post these comments?', '', []);
-    const other = row.appendChild(el('button', 'opbtn ghost', 'Change the verdict'));
-    other.type = 'button';
-    other.onclick = () => { state.again = true; paint(); };
-    // No number: a digit too many must not post.
-    const go = row.appendChild(el('button', 'oqsend', `Post to #${b.pr}`));
-    go.type = 'button';
-    go.onclick = async () => {
-      go.disabled = true;
-      if (!await say({ do: 'post', rev: d.rev })) go.disabled = false;
-    };
-    box.appendChild(row);
-    return [box];
+    if (!d) return [askBox('The agent is writing the comments', '', [], true)];
+    // What a digit may post has been on screen first: the same key brought you here.
+    const shown = performance.now();
+    return [askBox('Post these comments?', 'nothing is posted yet', [
+      { label: `Post to #${b.pr}`, detail: 'Exactly what is on this page.', press: () => {
+        if (performance.now() - shown > SEEN) void once(async () => { await say({ do: 'post', rev: d.rev }); });
+      } },
+      { label: 'Change the verdict', press: () => { state.again = true; paint(); } },
+      ...leave,
+    ])];
   }
-  const box = askBox('Your verdict', 'you read the comments before they are posted', VERDICTS.map(([verdict, label, detail]) => ({
-    label,
-    detail,
-    press: async () => {
-      if (box.hasAttribute('inert')) return;
-      box.setAttribute('inert', '');
-      if (await say({ do: 'finish', verdict })) state.again = false;
-      box.removeAttribute('inert');
-      paint();
-    },
-  })));
-  if (row.firstChild) box.appendChild(row);
-  return [box];
+  return [askBox('Your verdict', 'nothing is posted yet', [
+    ...VERDICTS.map(([verdict, label, detail]) => ({
+      label,
+      detail,
+      press: () => once(async () => {
+        if (await say({ do: 'finish', verdict })) state.again = false;
+        paint();
+      }),
+    })),
+    ...leave,
+  ])];
+}
+
+/** How long a draft is on screen before a press can post it, in ms. */
+const SEEN = 800;
+
+/** Do what a row says once: a second press waits for the first. */
+async function once(/** @type {() => Promise<void>} */ act) {
+  const box = $('reviewpane').querySelector('.rv-q');
+  if (!box || box.hasAttribute('inert')) return;
+  box.setAttribute('inert', '');
+  await act();
+  box.removeAttribute('inert');
 }
 
 function questionBox(/** @type {Question} */ q) {
@@ -679,8 +771,8 @@ function questionBox(/** @type {Question} */ q) {
     e.preventDefault();
     void answer();
   };
-  // Your own words are the one answer a press cannot give.
-  const go = box.appendChild(el('div', 'rv-send')).appendChild(el('button', 'oqsend', 'Answer in your own words'));
+  // In the row it sends, and only once there are words in it.
+  const go = row.appendChild(el('button', 'opbtn ghost rv-own', 'Answer'));
   go.type = 'button';
   go.onclick = () => { void answer(); };
   return box;
@@ -704,11 +796,10 @@ function mark(/** @type {number} */ i) {
 function markAnswer() {
   if (!openQuestion()) return;
   const box = $('reviewpane').querySelector('.rv-q');
-  const go = /** @type {HTMLButtonElement | null | undefined} */ (box?.querySelector('.oqsend'));
+  const go = /** @type {HTMLButtonElement | null | undefined} */ (box?.querySelector('.rv-own'));
   if (!box || !go) return;
   box.querySelectorAll('.rf-opt').forEach((o, i) => o.classList.toggle('marked', i === state.opt));
-  /** @type {HTMLElement} */ (go.parentElement).hidden = state.opt < (openQuestion()?.options.length ?? 0);
-  go.disabled = !marked();
+  go.hidden = !ownBox()?.value.trim();
 }
 
 async function answer() {
@@ -719,12 +810,13 @@ async function answer() {
   // One answer: a second press would answer a question that is no longer open.
   card.setAttribute('inert', '');
   const id = state.open;
-  const at = id && place(id).at;
+  const where = () => JSON.stringify(id && [place(id).at, place(id).step]);
+  const at = where();
   const went = await say({ do: 'answer', id: q.id, text });
   card.removeAttribute('inert');
   $('reviewpane').focus({ preventScroll: true });
-  // On to the next page, unless you turned it yourself or this one still asks something.
-  if (went && id && state.open === id && place(id).at === at && !openQuestion() && state.on === null) turn(1);
+  // On to the next step, unless you went there yourself or the agent asks on.
+  if (went && id && state.open === id && where() === at && !openQuestion()) go(1);
 }
 
 /** The box that talks. Built once per session, so what you are typing stays. */
@@ -738,7 +830,7 @@ function askStrip(/** @type {string} */ id) {
     const text = input.value.trim();
     if (!text || go.disabled) return;
     go.disabled = true;
-    if (await say({ do: 'chat', text, page: place(id).at })) input.value = '';
+    if (await say({ do: 'chat', text, page: place(id).at, step: place(id).step })) input.value = '';
     go.disabled = false;
   };
   go.onclick = () => { void send(); };
@@ -761,25 +853,22 @@ export function key(/** @type {KeyboardEvent} */ e) {
     return true;
   }
   if (box || e.ctrlKey || e.altKey || e.metaKey) return false;
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { turn(e.key === 'ArrowLeft' ? -1 : 1); return true; }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { go(e.key === 'ArrowLeft' ? -1 : 1); return true; }
   // Held down, one press would answer the next question too.
   if (/^[1-9]$/.test(e.key) && !e.repeat) {
-    const pane = $('reviewpane');
-    const finding = openQuestion() ? null : pane.querySelector('.rv-find.on');
-    // One below the fold is shown first: a digit does not settle what you have not seen.
-    const seen = pane.querySelector('.rv-body')?.getBoundingClientRect();
-    if (finding && seen && finding.getBoundingClientRect().top >= seen.bottom) {
-      finding.scrollIntoView({ block: 'nearest' });
-      return true;
-    }
-    const opt = /** @type {HTMLElement | undefined} */ (pane.querySelectorAll('.rv-card .rf-opt')[Number(e.key) - 1]);
+    const opt = /** @type {HTMLElement | undefined} */ ($('reviewpane').querySelectorAll('.rv-card .rf-opt')[Number(e.key) - 1]);
     opt?.click();
     return !!opt;
   }
-  if ((e.key === 'j' || e.key === 'k') && state.on !== null) { stepFinding(e.key === 'j' ? 1 : -1); return true; }
   const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
   const q = openQuestion();
   if (!q) {
+    // The marked row is the one way on; a verdict or a post has none, so Enter never gives one.
+    if (e.key === 'Enter' && !e.repeat && !at.closest?.('button')) {
+      const go = /** @type {HTMLElement | null} */ ($('reviewpane').querySelector('.rv-card .rf-opt.marked'));
+      go?.click();
+      return !!go;
+    }
     if (by) $('reviewpane').querySelector('.rv-body')?.scrollBy(0, by * 60);
     return !!by;
   }
