@@ -2,7 +2,7 @@
 
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
-import { justCreated, markAt, slideMark, $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, copyRow, EASE_OUT, leave, stillMotion, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
+import { dropPanel, justCreated, markAt, slideMark, $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, copyRow, EASE_OUT, leave, stillMotion, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
 import { onBadgesChange } from './js/badges.js';
 import { APP_ZOOM, appZoom, onAppZoom, onScaleChange, saveAppZoom, setAppZoom } from './js/zoom.js';
 import { onThemeChange } from './js/theme.js';
@@ -944,7 +944,7 @@ async function showQueued(/** @type {import('./snapshot').SessionView} */ s, /**
     close();
   });
   function close() {
-    panel.remove();
+    dropPanel(panel);
     window.removeEventListener('mousedown', away, true);
     closeQueued = null;
     anchor.focus();
@@ -2223,6 +2223,12 @@ function keymap(/** @type {KeyboardEvent} */ e) {
      box is drawn. */
   if (/^[1-9]$/.test(e.key) && digitAnswers(e)) {
     e.preventDefault();
+    return;
+  }
+  // The waiting prompts hang over the tabs, so they go first.
+  if (e.key === 'Escape' && closeQueued) {
+    e.preventDefault();
+    closeQueued();
     return;
   }
   /* The Refine tab, over the terminal: its bare keys while it is up, and Esc back

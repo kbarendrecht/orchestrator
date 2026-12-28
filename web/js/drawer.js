@@ -26,6 +26,28 @@ let slidFor = null;
 /** @type {Animation | null} */
 let sliding = null;
 
+/** Where each tab stands, by its key. */
+const tabPlaces = () => new Map([.../** @type {NodeListOf<HTMLElement>} */ ($('dtabs').querySelectorAll('.dtab'))]
+  .map((t) => [t.dataset.key ?? '', t.getBoundingClientRect().left]));
+
+/** Close the gap a tab left, and bring in a new one. Only when a tab came or went, or
+ *  the strip was built again on the way: a tab whose word grew just pushes the rest.
+ *  **Short, because the next ✕ slides under the pointer**, and a press on it counts.
+ *  @param {Map<string, number>} was @param {boolean} moving */
+function closeUp(was, moving) {
+  if (stillMotion() || !was.size) return;
+  const now = tabPlaces();
+  if (!moving && was.size === now.size && [...now.keys()].every((k) => was.has(k))) return;
+  for (const t of /** @type {NodeListOf<HTMLElement>} */ ($('dtabs').querySelectorAll('.dtab'))) {
+    const key = t.dataset.key ?? '';
+    const from = was.get(key);
+    const by = from === undefined ? 0 : from - (now.get(key) ?? from);
+    if (from !== undefined && Math.abs(by) < 1) continue;
+    t.animate([from === undefined ? { opacity: 0, transform: 'translateX(-10px)' } : { transform: `translateX(${by}px)` }, { transform: 'none' }],
+      { id: 'tab', duration: 160, easing: EASE_OUT });
+  }
+}
+
 /** Slide the drawer over the session, up or down, from where it was (`before`).
  *
  *  **It takes no more than its bar from the column for the whole slide**: a
@@ -247,6 +269,9 @@ export function renderDrawer() {
     return;
   }
   const tabs = $('dtabs');
+  // Another workspace's tabs are other tabs.
+  const places = slidFor === wsId ? tabPlaces() : new Map();
+  const moving = tabs.getAnimations({ subtree: true }).some((a) => a.id === 'tab');
   tabs.replaceChildren();
 
   /* The workspace's path, with a home directory as `~`. Display only: the page
@@ -428,6 +453,7 @@ export function renderDrawer() {
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
+  closeUp(places, moving);
   // After the tabs, which give the bar its height, and before the terminal is fitted.
   if (before) slide(drawer, before, !collapsed);
   const shown = Term.show(activeCheckout(), active ? `proc:${active}` : null, $('drawerbody'));

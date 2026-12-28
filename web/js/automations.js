@@ -13,7 +13,7 @@
 // something that would be refused.
 
 import { badgeKey, checkoutBadge } from './badges.js';
-import { leave as fade, turnIn, $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptyState, getOn, icon, onSelection, openMenu, reason, returnFocus, selected, setPendingSelect, snapshotOf, toast, unchanged } from './core.js';
+import { leave as fade, turnIn, $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptyState, getOn, icon, onSelection, openMenu, reason, returnFocus, selected, setPendingSelect, snapshotOf, toast, unchanged, foldOut, growIn, settle } from './core.js';
 
 /** @typedef {import('../snapshot').Rule} Rule */
 /** @typedef {import('../snapshot').RuleRun} Run */
@@ -974,6 +974,7 @@ function card(/** @type {Rule} */ d, /** @type {Part} */ part, /** @type {number
   const on = state.card?.part === part && state.card.i === i;
   const box = el('div', 'autocard' + (on ? ' on' : '') + (c.off ? ' off' : ''));
   box.id = `autocard-${part}-${i}`;
+  cardIs.set(box, part === 'do' ? 'do' : d[part][i]);
   const b = el('button', 'autocardb');
   b.type = 'button';
   b.setAttribute('aria-expanded', String(on));
@@ -1014,10 +1015,37 @@ function cardMenu(/** @type {MouseEvent} */ e, /** @type {Part} */ part, /** @ty
   ]);
 }
 
+/** What each card is about, which is what it is known by when its place changes. The
+ *  action is one, and is replaced as a whole. @type {WeakMap<Element, unknown>} */
+const cardIs = new WeakMap();
+const cardNodes = () => /** @type {[unknown, HTMLElement][]} */ (
+  [...$('autocards').querySelectorAll('.autocard:not(.leaving)')].map((n) => [cardIs.get(n), n]));
+
+/** Draw the cards after one came, went or moved, and show which. */
+function drawMoved() {
+  const was = cardNodes();
+  const d = state.draft;
+  if (!d) return;
+  const has = new Set(/** @type {unknown[]} */ ([...d.when, ...d.if, ...(hasAction(d) ? ['do'] : [])]));
+  const known = new Set(was.map(([k]) => k));
+  if (has.size === known.size && [...has].every((k) => known.has(k))) return settle(cardNodes, drawCards, null);
+  drawCards();
+  for (const [k, n] of was) {
+    if (has.has(k)) continue;
+    // Back at its own place, for as long as it takes to fold: over the card that has
+    // its number now, or the button under the last one.
+    const [, part, i] = n.id.split('-');
+    n.removeAttribute('id');
+    (document.getElementById(`autocard-${part}-${i}`) ?? $('autocards').querySelector(`.autoaddbtn[data-part="${part}"]`))?.before(n);
+    foldOut(n);
+  }
+  for (const [k, n] of cardNodes()) if (!known.has(k)) growIn(n, 200);
+}
+
 /** The cards themselves changed, so an open one may no longer be the one it was. */
 function reshape() {
   state.card = null;
-  drawCards();
+  drawMoved();
   drawSide();
   moved();
 }
@@ -1441,7 +1469,10 @@ function take(/** @type {Part} */ part, /** @type {string} */ key) {
   }
   else d.if.push(TESTS[key]?.make());
   closeAdd();
-  pickCard({ part, i: part === 'do' ? 0 : d[part].length - 1 });
+  state.card = { part, i: part === 'do' ? 0 : d[part].length - 1 };
+  drawMoved();
+  drawSide();
+  $('autoside').scrollTop = 0;
   $(`autocard-${part}-${state.card?.i}`).scrollIntoView({ block: 'nearest' });
   moved();
 }

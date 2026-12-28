@@ -793,14 +793,17 @@ const paneFolds = new WeakMap();
 /** Fold or open a bottom pane of a side column, by its own height.
  *
  *  `draw` puts it in its new state, and the rows of a pane that shuts have to stay
- *  in it until `done`: `.folding` is what still shows them.
+ *  in it until `done`: `.folding` is what still shows them. What is taller than the
+ *  window moves by a window at most: past that nobody sees it, and a long file would
+ *  cross the screen in its first frame.
  *  @param {HTMLElement} block @param {() => void} draw @param {() => void} [done] */
 export function foldPane(block, draw, done) {
-  const from = block.getBoundingClientRect().height;
+  const tall = () => Math.min(block.getBoundingClientRect().height, window.innerHeight);
+  const from = tall();
   paneFolds.get(block)?.cancel();
   block.classList.remove('folding');
   draw();
-  const to = block.getBoundingClientRect().height;
+  const to = tall();
   if (stillMotion() || Math.abs(to - from) < 1) {
     paneFolds.delete(block);
     done?.();
@@ -885,6 +888,29 @@ export function turnIn(box, by) {
   for (const a of box.getAnimations()) if (a.id === 'turn') a.cancel();
   box.animate([{ opacity: 0, transform: by ? `translateX(${by}px)` : 'none' }, { opacity: 1, transform: 'none' }],
     { id: 'turn', duration: 220, easing: EASE_OUT });
+}
+
+/** Fade from one of two stacked nodes to the other. `now` shows already and `old` does
+ *  not, by `visibility`, so whichever stands on top is the one that fades: fading both
+ *  would let the ground shine through half way, and hide what stayed the same.
+ *  @param {Element | null | undefined} old @param {Element | null | undefined} now */
+export function swapIn(old, now) {
+  if (!old || !now || old === now || stillMotion()) return;
+  for (const n of [old, now]) for (const a of n.getAnimations()) if (a.id === 'swap') a.cancel();
+  const over = !!(old.compareDocumentPosition(now) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const run = { id: 'swap', duration: 160, easing: 'ease-out' };
+  if (over) now.animate([{ opacity: 0 }, { opacity: 1 }], run);
+  old.animate([{ visibility: 'visible', opacity: 1 }, { visibility: 'visible', opacity: over ? 1 : 0 }], run);
+}
+
+/** Take down a panel that hangs under its button, fading. **It has another class from
+ *  the first frame**, so nothing finds it as the open one. @param {HTMLElement} panel */
+export function dropPanel(panel) {
+  if (stillMotion() || !panel.isConnected) return panel.remove();
+  panel.className = 'notelist-away';
+  panel.inert = true;
+  panel.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-4px) scale(.98)' }], { duration: 110, easing: 'ease-in', fill: 'forwards' })
+    .finished.catch(() => {}).finally(() => panel.remove());
 }
 
 /** The highlight of a segmented control or a list's cursor, slid from where it was

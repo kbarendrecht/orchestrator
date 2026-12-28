@@ -18,7 +18,7 @@
 // out as wide as one and as tall as it is, in the app's own colours, which it is
 // handed because its origin cannot read them.
 
-import { activeCheckout, callOn, checkoutOf, el, reason } from './core.js';
+import { activeCheckout, callOn, checkoutOf, el, reason, swapIn } from './core.js';
 
 /** What has a picture: a refinement's question, or a review's chapter as one with a single
  *  answer.
@@ -120,7 +120,9 @@ export function showAnswer(/** @type {number} */ i) {
 /** Scale the page shown to the card, or the part of it that has the focus. */
 function fit(/** @type {Picture} */ pic) {
   const page = pic.shown === null ? undefined : pic.pages.get(pic.shown);
+  const was = pic.box.querySelector('.rf-page.on');
   for (const p of pic.pages.values()) p.frame.classList.toggle('on', p === page && !!p.frame.dataset.loaded);
+  if (page?.frame.dataset.loaded) swapIn(was, page.frame);
   const width = pic.box.clientWidth;
   const pane = pic.box.closest('.refinepane');
   if (!page || !width || !pane) return;

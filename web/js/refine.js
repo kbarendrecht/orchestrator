@@ -30,7 +30,7 @@
 
 import * as PrTab from './prtab.js';
 import { chartEl } from './chart.js';
-import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, reviewWaiting, slideMark, toast } from './core.js';
+import { $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, el, getOn, refineWaiting, reason, reviewWaiting, slideMark, stillMotion, swapIn, toast } from './core.js';
 import { bubble, evidence, mine, prose, typing } from './said.js';
 import * as Review from './review.js';
 import { keepIn, pictureFor, showAnswer } from './picture.js';
@@ -60,6 +60,11 @@ const state = {
   /** The option whose picture or code is up: the marked one, or the last one looked
    *  at while your own words are marked, which have none. */
   look: 0,
+  /** The answer code that is up, for the next one to fade over. */
+  shown: { q: '', look: 0 },
+  /** The answer on its way from the bar into the thread: where it was pressed, and
+   *  when it was first drawn, which is 0 until then. */
+  went: /** @type {{ id: string, x: number, y: number, pressed: number, at: number } | null} */ (null),
   /** What the snapshot said when the board was last fetched; a change refetches. */
   fetched: '',
   /** What the pane last drew; the same again draws nothing. */
@@ -199,9 +204,55 @@ function stage(/** @type {string} */ source, /** @type {string} */ ref, /** @typ
 function pick(/** @type {RefineQuestion} */ q, /** @type {number} */ i) {
   const choice = q.options[i];
   if (!choice) return;
+  goesUp(q, $('refinepane').querySelectorAll('.rf-opt')[i]?.querySelector('.ol'));
   stage(ANSWER, q.id, choice.label);
   select(nextUnanswered(q.id));
   paint();
+}
+
+/** How long an answer takes from the bar to its place in the thread, in ms. */
+const UP_MS = 260;
+
+/** Remember where an answer was given, before the bar asks the next question. */
+function goesUp(/** @type {RefineQuestion} */ q, /** @type {Element | null | undefined} */ from) {
+  const r = from?.getBoundingClientRect();
+  state.went = r?.width && !stillMotion() ? { id: q.id, x: r.left, y: r.top, pressed: performance.now(), at: 0 } : null;
+}
+
+/** Draw the answer on its way up, and the next question coming in under it.
+ *
+ *  **Asked by every paint, because the daemon answers sooner than it lands**: the board
+ *  is read again within a few ms of the press and builds the thread anew, so what is
+ *  drawn goes on from `at`. A copy flies, over the pane, because the thread clips what
+ *  is still under it. The real one keeps its place, unseen until then. */
+function rise(/** @type {HTMLElement} */ pane) {
+  pane.querySelector('.rf-fly')?.remove();
+  const w = state.went;
+  if (!w) return;
+  const now = performance.now();
+  const past = w.at ? now - w.at : 0;
+  const said = /** @type {HTMLElement | null | undefined} */ (
+    [...pane.querySelectorAll('.rf-turn')].find((t) => /** @type {HTMLElement} */ (t).dataset.q === w.id)?.querySelector('.rf-mine'));
+  if (!said || past >= UP_MS || (!w.at && now - w.pressed > 1000)) { state.went = null; return; }
+  w.at ||= now;
+  const at = said.getBoundingClientRect();
+  const box = pane.getBoundingClientRect();
+  const fly = /** @type {HTMLElement} */ (said.cloneNode(true));
+  fly.classList.add('rf-fly');
+  fly.inert = true;
+  Object.assign(fly.style, { left: `${at.left - box.left}px`, top: `${at.top - box.top}px`, width: `${at.width}px`, height: `${at.height}px` });
+  pane.appendChild(fly);
+  // From the words themselves, which stand inside the bubble's own padding.
+  const start = `translate(${w.x - at.left - 15}px, ${w.y - at.top - 8}px)`;
+  // A tall next question can push the thread up past its place.
+  const seen = at.bottom > box.top;
+  const run = fly.animate([{ transform: start, opacity: 1 }, { transform: 'none', opacity: seen ? 1 : 0 }], { duration: UP_MS, easing: EASE_OUT, fill: 'forwards' });
+  const wait = said.animate([{ opacity: 0 }, { opacity: 0 }], { duration: UP_MS });
+  const next = pane.querySelector('.rf-turn.asking')?.animate(
+    [{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }],
+    { duration: UP_MS - 60, delay: 60, easing: EASE_OUT, fill: 'backwards' });
+  for (const a of [run, wait, next]) if (a) a.currentTime = past;
+  run.finished.catch(() => {}).finally(() => fly.remove());
 }
 
 /** Stage your own words as the answer. Emptied, they go, and an option you picked
@@ -277,6 +328,7 @@ export function open(/** @type {string} */ id) {
   state.drawn = '';
   state.fetched = '';
   state.sel = null;
+  state.went = null;
   paint();
   renderTabs();
   void fetchBoard(id);
@@ -382,14 +434,22 @@ function showFor(/** @type {number} */ i) {
   if (!q) return;
   if (i < q.options.length) state.look = i;
   showAnswer(state.look);
+  const was = state.shown;
+  state.shown = { q: q.id, look: state.look };
   for (const one of $('refinepane').querySelectorAll('[data-answer]')) {
     one.classList.toggle('on', /** @type {HTMLElement} */ (one).dataset.answer === String(one.closest('.rf-codes') ? state.look : i));
+  }
+  const codes = $('refinepane').querySelector('.rf-codes');
+  // Two answers can share the question's own code, and then nothing changed.
+  if (codes && was.q === q.id && codes.children[was.look]?.textContent !== codes.children[state.look]?.textContent) {
+    swapIn(codes.children[was.look], codes.children[state.look]);
   }
 }
 
 /** One question's turn: the agent asks, your note and its replies, your answer. */
 function turn(/** @type {SessionView} */ s, /** @type {RefineQuestion} */ q, /** @type {number} */ n, /** @type {number} */ total, /** @type {boolean} */ asking) {
-  const out = el('div', 'rf-turn');
+  const out = el('div', asking ? 'rf-turn asking' : 'rf-turn');
+  out.dataset.q = q.id;
   const answer = saidTo(q.id);
   const ask = out.appendChild(bubble(asking ? 'full' : ''));
   const qn = ask.appendChild(el('span', 'rf-qn', asking ? `Q${n} of ${total}` : `Q${n}`));
@@ -505,6 +565,7 @@ function ownAnswer(/** @type {RefineQuestion} */ q) {
     const words = area.value.trim();
     area.blur();
     if (!words) return;
+    goesUp(q, area);
     saveOwn(q, words);
     select(nextUnanswered(q.id));
     paint();
@@ -618,6 +679,7 @@ function paint() {
   // Read from the bottom, like the terminal it covers.
   const shown = slot && was ? was : scroll;
   shown.scrollTop = shown.scrollHeight;
+  rise(pane);
 }
 
 /** The pane's own keys, asked by `keymap` while it is open. Answers whether it

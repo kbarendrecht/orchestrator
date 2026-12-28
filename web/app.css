@@ -1203,7 +1203,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
   content:'';position:absolute;left:8px;top:50%;width:6px;height:6px;margin-top:-3px;
   border-radius:50%;background:var(--text);
 }
-.notebox,.notelist{
+.notebox,.notelist,.notelist-away{
   position:fixed;z-index:30;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);
   box-shadow:0 12px 32px -8px rgba(0,0,0,.6);font-family:var(--sans);
 }
@@ -1216,7 +1216,10 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .notebox-foot,.notelist-foot{display:flex;align-items:center;gap:6px;padding:6px 8px 8px 12px}
 .notebox-hint{flex:1;min-width:0;font-size:var(--t-body);color:var(--faint-solid)}
 .notebox-add{border-color:var(--faint-solid)}
-.notelist{width:min(440px, calc(100vw - 16px));padding:4px;display:flex;flex-direction:column}
+.notelist,.notelist-away{width:min(440px, calc(100vw - 16px));padding:4px;display:flex;flex-direction:column;transform-origin:50% 0}
+/* A panel drops from the button it hangs under; `dropPanel` takes it back. */
+.notelist,.prsug{animation:sheetpop .16s cubic-bezier(.2,.8,.2,1) backwards}
+.notelist-away{pointer-events:none}
 .notelist-rows{flex:1 1 auto;min-height:0;overflow-y:auto}
 .notelist-head{display:flex;align-items:center;padding:8px 12px 4px;font-size:var(--t-body);color:var(--faint-solid)}
 .notelist-head>span{flex:1}
@@ -1512,6 +1515,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
 .rf-agent .oqd{max-height:none}
 .rf-mine-wrap{align-self:flex-end;display:flex;flex-direction:column;align-items:flex-end;gap:3px;max-width:75%}
 .rf-mine{text-align:left;background:var(--raised);border:1px solid var(--line);border-radius:14px 14px 4px 14px;padding:7px 14px;color:var(--text);white-space:pre-wrap}
+.rf-fly{position:absolute;z-index:2;pointer-events:none;box-sizing:border-box;margin:0;max-width:none}
 .rf-mine.staged{background:none;border:1px dashed var(--ghost);color:var(--dim)}
 button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rf-stat{font-family:var(--sans);font-size:var(--t-meta);color:var(--ghost);padding-right:2px}
@@ -2722,6 +2726,8 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 @keyframes menupop{from{opacity:0;transform:scale(.96)}}
 .ctxmenu.fading{pointer-events:none}
 .ctxmenu.fading .ctxmenu{animation:none !important}
+.head-btn.saved{display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--ok)}
+.head-btn.saved>span{display:inline-flex}
 .ctxmenu-item.copied{display:flex;align-items:center;gap:6px;color:var(--ok)}
 .ctxmenu-item.copied>span{display:inline-flex}
 /* A field that cannot be submitted as it is, and the line saying why. */
@@ -2729,7 +2735,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .dlghint{margin-top:6px;font-size:var(--t-meta);color:var(--bad)}
 .dlghint:empty{display:none}
 .notebox-hint.bad{color:var(--bad)}
-@media (prefers-reduced-motion:reduce){.ctxmenu:not([hidden]){animation:none}}
+@media (prefers-reduced-motion:reduce){.ctxmenu:not([hidden]),.notelist,.prsug{animation:none}}
 
 /* Update nudge: a quiet pill top-centre, out of the way but not a toast that
    vanishes before you act on it. */

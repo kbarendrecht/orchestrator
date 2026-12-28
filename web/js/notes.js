@@ -17,7 +17,7 @@
 // its scroll. The + is one button moved to the hovered row, a note row is a mark
 // in its gutter, and the box is a popover under the line.
 
-import { MOD_LABEL, activeCheckout, callFor, confirmBox, currentSession, EASE_OUT, el, reason, refuse, stillMotion, toast, told } from './core.js';
+import { MOD_LABEL, activeCheckout, callFor, confirmBox, currentSession, dropPanel, EASE_OUT, el, reason, refuse, stillMotion, toast, told } from './core.js';
 import * as Split from './split.js';
 
 /** @typedef {{ side: 'new' | 'old', line: number, text: string }} Anchor */
@@ -399,7 +399,7 @@ function openList(/** @type {string} */ ws, /** @type {HTMLElement} */ anchor, /
     close();
   };
   function close() {
-    panel.remove();
+    dropPanel(panel);
     window.removeEventListener('mousedown', away, true);
     closeList = null;
     anchor.focus();

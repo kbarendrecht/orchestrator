@@ -16,7 +16,7 @@
 // checkout you have opened before, whose config is already written and is the
 // daemon's to read, not this screen's to re-answer.
 
-import { $, CHECKOUTS, callHost, chooseBox, confirmBox, el, ctl, getHost, icon, reason, toast } from './core.js';
+import { $, CHECKOUTS, callHost, chooseBox, confirmBox, el, ctl, getHost, icon, leave, reason, toast, turnIn } from './core.js';
 
 /** The overlay, built once on first use.
  *
@@ -53,8 +53,17 @@ export const isOpen = () => root !== null && !root.hidden;
 export function close() {
   if (!root || root.hidden) return false;
   if (!anyCheckoutOpen()) return false;
-  root.hidden = true;
+  hide();
   return true;
+}
+
+/** Take the screen down, fading. The blur is first: hiding what has the focus makes
+ *  Chrome settle the styles, and the card would then play its opening again. */
+function hide() {
+  if (!root || root.hidden) return;
+  if (root.contains(document.activeElement)) /** @type {HTMLElement} */ (document.activeElement).blur();
+  root.hidden = true;
+  leave(root, { opacity: 0 });
 }
 
 /** Whether the host has a checkout to go back to.
@@ -104,7 +113,6 @@ export async function reviewAndAdd(path) {
     toPanel('welcome');
     return;
   }
-  toPanel('review');
   /** @type {import('../serve').Detected} */
   let found;
   try {
@@ -114,8 +122,12 @@ export async function reviewAndAdd(path) {
     toPanel('welcome');
     return;
   }
+  // Closed while it was looked at: then it stays closed.
+  if (!isOpen()) return;
   reviewing = found.path;
   fillReview(found);
+  // Filled before it comes in, so it does not slide in empty and jump.
+  toPanel('review');
   setMessage('');
 }
 
@@ -135,11 +147,15 @@ function build() {
 
 /** @param {'welcome' | 'review'} which */
 function toPanel(which) {
+  const up = isOpen();
   build();
+  const box = $(which === 'review' ? 'opreview' : 'opwelcome');
+  const turned = up && box.hidden;
   $('opwelcome').hidden = which !== 'welcome';
   $('opreview').hidden = which !== 'review';
   // Only with somewhere to go back to, which is the rule `close` keeps.
   $('opclose').hidden = !anyCheckoutOpen();
+  if (turned) turnIn(box, which === 'review' ? 24 : -24);
 }
 
 /** The product's mark, as the titlebar draws it: two chevrons and a cursor, the amber
@@ -538,7 +554,7 @@ async function add(path, settings, resume) {
       return;
     }
     toast(`opened ${result.checkout.name}`);
-    if (root) root.hidden = true;
+    hide();
   } catch (e) {
     setMessage(reason(e), true);
     toPanel(reviewing ? 'review' : 'welcome');

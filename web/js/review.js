@@ -20,7 +20,7 @@
 // Bare keys while it is up: ←→ a step back or on, a digit or Enter for a row of the box,
 // ↑↓ to mark another row, PageUp and PageDown to scroll. Esc goes to the agent.
 
-import { turnIn, $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, stillMotion, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
+import { turnIn, foldPane, $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, stillMotion, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
 import { langFor, lineTokens, paintRanges } from './source.js';
 import { chartEl } from './chart.js';
 import { figureIn, fitAll, pictureFor, showAnswer } from './picture.js';
@@ -345,6 +345,14 @@ function part(/** @type {string} */ name, /** @type {unknown} */ shows, /** @typ
   return true;
 }
 
+/** Paint, with one part going to its new height instead of jumping there: you asked for
+ *  more of it, and what is under it has to be seen to move down. */
+function opens(/** @type {string} */ name) {
+  const box = /** @type {HTMLElement | null} */ ($('reviewpane').querySelector(`.${name}`));
+  if (box && isOpen()) foldPane(box, paint);
+  else paint();
+}
+
 /** A page that was turned comes in from the side it lies on. Only the parts that
  *  changed: the title stays put from one step of a chapter to the next. Code and
  *  pictures fade in where they stand, because a wall of code that moves is hard to
@@ -559,7 +567,7 @@ function words(/** @type {import('../snapshot').ReviewChapter | null} */ c, /** 
     if (folded) {
       const more = col.appendChild(el('button', 'rv-fold', 'Read more'));
       more.type = 'button';
-      more.onclick = () => { me.more.add(at); paint(); };
+      more.onclick = () => { me.more.add(at); opens('rv-say'); };
     }
   }
   if (c?.before && c.now) {
@@ -585,9 +593,10 @@ function words(/** @type {import('../snapshot').ReviewChapter | null} */ c, /** 
 /** The height a diagram may take: what the page's words leave of it. */
 function pictureRoom() {
   const pane = $('reviewpane');
-  const tall = (/** @type {string} */ name) => /** @type {HTMLElement | null} */ (pane.querySelector(name))?.clientHeight ?? 0;
+  const tall = (/** @type {string} */ name) => /** @type {HTMLElement | null} */ (pane.querySelector(name))?.scrollHeight ?? 0;
+  // The words by their full height, which they are still opening to after "Read more".
   // The body's padding, the gap over the card and its border.
-  return Math.max(140, tall('.rv-body') - tall('.rv-say') - 56);
+  return Math.max(140, (pane.querySelector('.rv-body')?.clientHeight ?? 0) - tall('.rv-say') - 56);
 }
 
 /** The chapter's one visual: the agent's diagram, or a chart from its numbers. */
@@ -616,7 +625,7 @@ function codeFor(/** @type {string} */ id, /** @type {Board} */ b, /** @type {nu
   getOn(endpoint(id), `/api/session/${id}/review/code?chapter=${at}${f ? `&finding=${f.n}` : ''}`).then(
     (files) => { codes.set(key, files); },
     (e) => { codes.set(key, { error: reason(e) }); },
-  ).finally(paint);
+  ).finally(() => (rest && state.rest ? opens('rv-more') : paint()));
   return /** @type {const} */ ('loading');
 }
 
@@ -776,7 +785,7 @@ function leftOver(/** @type {Board} */ b, /** @type {ReturnType<typeof codeFor>}
   fold.type = 'button';
   fold.setAttribute('aria-expanded', String(state.rest));
   fold.prepend(icon('', 1.5, state.rest ? 'M4 6l4 4 4-4' : 'M6 4l4 4-4 4'));
-  fold.onclick = () => { state.rest = !state.rest; paint(); };
+  fold.onclick = () => { state.rest = !state.rest; opens('rv-more'); };
   if (state.rest) {
     if (b.rest) box.appendChild(prose(b.rest));
     codeEls(box, code);

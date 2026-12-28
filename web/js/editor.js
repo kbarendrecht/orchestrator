@@ -17,7 +17,7 @@
 // editing underneath you, and a mismatch is refused at the write. That is §5's
 // invalidation, in the direction that loses work.
 
-import { appMod, call, confirmBox, el, get, IS_MAC, MOD_LABEL, reason, toast } from './core.js';
+import { appMod, call, confirmBox, EASE_OUT, el, get, icon, IS_MAC, MOD_LABEL, reason, stillMotion, toast } from './core.js';
 import { commentFor, indent, indentUnit, newline, toggleComment } from './editkeys.js';
 import { hasMarkers, merge3 } from './merge.js';
 import { STATE_MAX, hlTokens, langFor, lineTokens, paintRanges } from './source.js';
@@ -77,6 +77,33 @@ export const state = {
   mountWas: null,
 };
 
+/** How long the button says a save was good, in ms. */
+const SAVED_MS = 1200;
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let savedTimer;
+
+/** What the Save button says. The one way to set it, so a word typed while it still
+ *  says "Saved" is not covered by the label coming back.
+ *  @param {Host} host @param {string} text */
+function label(host, text) {
+  clearTimeout(savedTimer);
+  host.save.classList.remove('saved');
+  host.save.style.minWidth = '';
+  host.save.textContent = text;
+}
+
+/** Said on the button you pressed or whose key you used, and not in a toast. It keeps
+ *  its width, or the buttons beside it would move twice. @param {Host} host */
+function saySaved(host) {
+  const b = host.save;
+  label(host, SAVE_LABEL);
+  b.style.minWidth = `${b.getBoundingClientRect().width}px`;
+  b.classList.add('saved');
+  b.replaceChildren(icon('', 1.8, 'M3.5 8.5l3 3 6-7'), 'Saved');
+  if (!stillMotion()) b.animate([{ opacity: .3, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: EASE_OUT });
+  savedTimer = setTimeout(() => label(host, SAVE_LABEL), SAVED_MS);
+}
+
 /** The `/api/file` query for whatever is open. One place, so the read, the poll
  *  and the write cannot disagree about which file they mean.
  *
@@ -124,7 +151,7 @@ export async function open(host) {
   state.marks = { list: [], cur: -1 };
   state.dirty = false;
   host.save.hidden = false;
-  host.save.textContent = SAVE_LABEL;
+  label(host, SAVE_LABEL);
   host.edit.textContent = 'Cancel';
 
   const body = host.mount;
@@ -151,7 +178,7 @@ export async function open(host) {
   ta.spellcheck = false;
   ta.oninput = () => {
     state.dirty = true;
-    host.save.textContent = 'Save •';
+    label(host, 'Save •');
   };
   const lang = langFor(host.path);
   body.appendChild(decorate(ta, lang && live.content.length <= COLOUR_MAX ? lang : null));
@@ -218,7 +245,7 @@ function catchUp(now) {
     ? merge3(state.base ?? '', ta.value, now.content)
     : { text: now.content, conflicts: 0 };
   if (!merged) {
-    host.save.textContent = 'Save (conflict)';
+    label(host, 'Save (conflict)');
     toast('this file changed on disk and is too far from your buffer to merge here. Saving will be refused.', true);
     return;
   }
@@ -230,7 +257,7 @@ function catchUp(now) {
   state.version = now.version;
   state.base = now.content;
   state.dirty = wasDirty;
-  host.save.textContent = wasDirty ? 'Save •' : SAVE_LABEL;
+  label(host, wasDirty ? 'Save •' : SAVE_LABEL);
   if (!wasDirty) return toast('the file changed on disk, the buffer follows it');
   if (merged.conflicts) {
     return toast(`the file changed on disk: ${merged.conflicts} conflict${merged.conflicts === 1 ? '' : 's'} marked in your buffer, fix and save`, true);
@@ -255,7 +282,7 @@ export async function close(silent) {
   state.host = null;
   if (host) {
     host.save.hidden = true;
-    host.save.textContent = SAVE_LABEL;
+    label(host, SAVE_LABEL);
     host.edit.textContent = 'Edit';
     // Before `onClosed`, so a caller that redraws into the mount finds the class
     // it had rather than the editor's.
@@ -301,8 +328,7 @@ export async function save() {
   state.version = out.version;
   state.base = content;
   state.dirty = false;
-  host.save.textContent = SAVE_LABEL;
-  toast('saved');
+  saySaved(host);
   await host.onSaved?.();
 }
 

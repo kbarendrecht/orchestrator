@@ -2889,6 +2889,14 @@ try {
     fs.readFileSync(path.join(tree, 'haystack.txt'), 'utf8') === 'the frobnicate word moved\n',
     'the write reached the workspace the read came from',
   )
+  check(await page.textContent('#fvsave') === 'Saved', 'and the button you pressed says so')
+  await page.fill('#fvsrc .editarea', 'the frobnicate word moved again\n')
+  check(await page.textContent('#fvsave') === 'Save •', 'until you type')
+  await press('#fvsave')
+  await page.waitForFunction(() => document.getElementById('fvsave')?.textContent === 'Saved', null, { timeout: 5000 })
+  await page.fill('#fvsrc .editarea', 'the frobnicate word moved\n')
+  await press('#fvsave')
+  await page.waitForFunction(() => document.getElementById('fvsave')?.textContent === 'Saved', null, { timeout: 5000 })
 
   // Cancel goes back to the viewer, on the file as it now is rather than the copy
   // the band was built from.
@@ -5036,6 +5044,17 @@ try {
       .then(() => page.$$eval('.notelist .queued-row', (rows) => rows.map((r) => r.textContent))).catch(() => null)
     check(JSON.stringify(shown) === '["told mid-turn"]' && (await t.session(selectedId))?.inbox === 1,
       `a click on the chip lists what waits and sends nothing, got ${JSON.stringify(shown)}`)
+    // Over a tab that has an Esc of its own, which used to answer in its place.
+    await page.keyboard.press('Escape')
+    await page.locator('#ctxtabs button', { hasText: 'PRs' }).click()
+    await page.click('#ctxqueued')
+    await page.waitForSelector('.notelist', { timeout: 3000 })
+    await page.keyboard.press('Escape')
+    check(!(await page.$('.notelist')) && await page.isVisible('#prtabpane'), 'Esc takes the list down, and not the tab under it')
+    await page.keyboard.press('Escape')
+    check(await page.isHidden('#prtabpane'), 'and the next Esc is the tab\'s')
+    await page.click('#ctxqueued')
+    await page.waitForSelector('.notelist', { timeout: 3000 })
     await page.click('.notelist .notebox-add').catch(() => {})
     const sentNow = await page.waitForFunction(() => document.getElementById('ctxqueued')?.hidden, null, { timeout: 5000 })
       .then(() => true).catch(() => false)

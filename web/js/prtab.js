@@ -5,7 +5,7 @@
 // is one: hiding the terminal would give xterm no size, and a refit at zero
 // columns resizes the agent's pty.
 
-import { $, activeCheckout, checkoutOf, copyRow, currentSession, el, getOn, icon, openMenu, prSeverity, prState, prsOf, safeHref, snapshotFor, toast } from './core.js';
+import { $, activeCheckout, checkoutOf, copyRow, currentSession, el, foldOut, getOn, growIn, icon, openMenu, prSeverity, prState, prsOf, safeHref, snapshotFor, toast } from './core.js';
 import * as Rail from './rail.js';
 
 /** @typedef {import('../snapshot').SessionView} SessionView */
@@ -18,7 +18,14 @@ const state = {
   /** The session the link input is open for. A snapshot lands every few seconds,
    *  and a rebuild would throw the half-typed number away. */
   linking: /** @type {string | null} */ (null),
+  /** The PR you linked or unlinked here, for its row to open or fold when the
+   *  snapshot brings it, and when that was first drawn. One an agent links just
+   *  stands there: you did not ask for it. */
+  yours: /** @type {{ n: number, at: number } | null} */ (null),
 };
+
+/** How long a row takes to open, in ms. */
+const OPEN_MS = 200;
 
 let onClose = () => {};
 /** The tabs live in refine.js, which imports this module, so they hear of an Esc here. */
@@ -28,6 +35,7 @@ export const isOpen = () => state.open !== null && state.open === currentSession
 
 export function open(/** @type {string} */ id) {
   state.open = id;
+  state.yours = null;
   state.drawn = '';
   paint();
   // Off the terminal, so Esc reaches the pane and not the pty under it.
@@ -70,12 +78,14 @@ export const count = (/** @type {SessionView} */ s) => prsOf(s).length;
 const dotOf = (/** @type {string} */ sev) => `dot sdot ${sev === 'bad' ? 'build' : sev || 'pr'}`;
 
 function unlink(/** @type {SessionView} */ s, /** @type {number} */ n) {
+  state.yours = { n, at: 0 };
   void Rail.editPrs(s, { remove: [n] });
 }
 
 function row(/** @type {SessionView} */ s, /** @type {ReturnType<typeof prsOf>[number]} */ p) {
   const sev = prSeverity(p);
   const a = el('a', 'pr-row');
+  a.dataset.n = String(p.number);
   a.href = safeHref('url' in p ? p.url : '');
   a.target = '_blank';
   a.rel = 'noreferrer';
@@ -121,7 +131,24 @@ function paint() {
   add.type = 'button';
   add.append(icon('addic', 1.6, 'M8 3.5v9M3.5 8h9'), 'Link a PR');
   add.onclick = () => openLinkInput(s, add);
+  const y = state.yours;
+  const find = (/** @type {number} */ n) => /** @type {HTMLElement | null} */ (pane.querySelector(`.pr-row:not(.leaving)[data-n="${n}"]`));
+  const was = y && find(y.n);
+  const i = was ? [...pane.querySelectorAll('.pr-row:not(.leaving)')].indexOf(was) : -1;
   pane.replaceChildren(list);
+  if (!y) return;
+  const now = find(y.n);
+  if (was && !now) {
+    state.yours = null;
+    list.insertBefore(was, list.children[i] ?? null);
+    foldOut(was);
+  } else if (now && (!was || y.at)) {
+    y.at ||= performance.now();
+    // The poll fills in its title while it opens, and that builds the row again.
+    const past = performance.now() - y.at;
+    if (past < OPEN_MS) growIn(now, OPEN_MS, {}, past);
+    else state.yours = null;
+  }
 }
 
 /* **Suggestions from the project's open PRs**, by number, title or branch, so a
@@ -205,6 +232,7 @@ function openLinkInput(/** @type {SessionView} */ s, /** @type {HTMLElement} */ 
   };
   const link = (/** @type {number} */ n) => {
     state.linking = null;
+    if (!linked.has(n)) state.yours = { n, at: 0 };
     list.remove();
     void Rail.editPrs(s, { add: [n] }).then(done);
   };
