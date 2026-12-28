@@ -294,7 +294,7 @@ watch per workspace on `.git/HEAD`; no tree walks. No PR is a normal state.
 | `Notification` | `idle_prompt` | → `YourTurn { TurnComplete }` |
 | `Stop` | — | → `YourTurn { TurnComplete }` or `BuildFailing`; git reconcile. **The primary attention event.** |
 | `SubagentStop` | — | **no-op** — see below |
-| `StopFailure` | — | → `Error`, carry error type |
+| `StopFailure` | — | → `Error`, carry error type; between turns only logged |
 | `SessionEnd` | — | → `Exited`, release main, retain buffer |
 
 > **`SubagentStop` must never reach the state machine.** A `Task` call finishing

@@ -1116,6 +1116,13 @@ pub async fn subagent_stop(
     ok()
 }
 
+/// A request to the model failed.
+///
+/// **Only a turn's failure is the session's.** Claude Code also makes requests
+/// between turns, a background compact is one, and a failure there leaves nothing
+/// for you to do. Shown as an error it stayed until the next prompt, because no
+/// `Stop` follows to clear it. The payload does not say which request failed, so
+/// the state decides, and the log line is where to read what was sent.
 pub async fn stop_failure(
     AxState(app): AxState<Arc<AppState>>,
     headers: HeaderMap,
@@ -1128,8 +1135,14 @@ pub async fn stop_failure(
             .map(|e| e.to_string())
             .or(payload.message.clone())
             .unwrap_or_else(|| "stop failure".to_string());
-        app.with_session(id, |s| s.set_state(State::Error { message }))
-            .await;
+        app.with_session(id, |s| {
+            let shown = !s.state.between_turns();
+            tracing::info!(session = %id, state = ?s.state, %message, shown, "StopFailure");
+            if shown {
+                s.set_state(State::Error { message });
+            }
+        })
+        .await;
     }
     app.notify().await;
     ok()
@@ -2387,6 +2400,52 @@ mod tests {
         );
         assert!(inner.sessions[&claude].agent_session_id.is_none());
         drop(inner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A failure between turns leaves the wait and its clock alone, under a red build
+    /// too. One during a turn, or after an escape that may not have landed, is shown.
+    #[tokio::test]
+    async fn only_a_failure_during_a_turn_marks_the_session_as_failed() {
+        let dir = orchd::testutil::scratch("stop-failure");
+        let app = orchd::testutil::app_at(&dir, "");
+        let id = Uuid::new_v4();
+        app.inner
+            .write()
+            .await
+            .sessions
+            .insert(id, Session::new(id, MAIN.to_string(), dir.clone(), None));
+        let since = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let waiting = |reason| State::YourTurn { since, reason };
+        let red = |covers| State::BuildFailing {
+            summary: "red".into(),
+            covers,
+        };
+
+        for (before, shown) in [
+            (waiting(TurnReason::TurnComplete), false),
+            (waiting(TurnReason::Ready), false),
+            (red(TurnReason::TurnComplete), false),
+            (State::Working, true),
+            (waiting(TurnReason::Interrupted), true),
+            (waiting(TurnReason::NeedsPermission), true),
+            (red(TurnReason::AskedAQuestion), true),
+        ] {
+            app.with_session(id, |s| s.state = before.clone()).await;
+            let mut headers = HeaderMap::new();
+            headers.insert("x-orch-session", id.to_string().parse().unwrap());
+            let payload = HookPayload {
+                error: Some(json!("server_error")),
+                ..HookPayload::default()
+            };
+            let _ = stop_failure(AxState(app.clone()), headers, Json(payload)).await;
+            let after = app.inner.read().await.sessions[&id].state.clone();
+            if shown {
+                assert!(matches!(after, State::Error { .. }), "hidden: {before:?}");
+            } else {
+                assert_eq!(after, before, "a failure between turns moved it");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

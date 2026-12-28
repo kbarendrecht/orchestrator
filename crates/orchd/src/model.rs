@@ -469,6 +469,19 @@ impl State {
         }
     }
 
+    /// Whether the last turn is over and no other has begun, so a failure arriving
+    /// now is not a turn's.
+    ///
+    /// `Interrupted` is not here: an escape the agent did not take leaves the turn
+    /// running, and that turn can still fail.
+    pub fn between_turns(&self) -> bool {
+        matches!(
+            self,
+            State::YourTurn { reason, .. } | State::BuildFailing { covers: reason, .. }
+                if matches!(reason, TurnReason::TurnComplete | TurnReason::Ready)
+        )
+    }
+
     pub fn is_live(&self) -> bool {
         !matches!(self, State::Exited | State::Archived { .. })
     }
