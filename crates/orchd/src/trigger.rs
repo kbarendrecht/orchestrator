@@ -32,6 +32,7 @@ use crate::model::{Pass, Session, State, TurnReason};
 use crate::proc::LocalTime;
 use crate::reviews::Review;
 use crate::tracker::{List, Owner, Story};
+use crate::trigger_date;
 use crate::usage::Reading;
 
 /// The most rules a checkout holds. They and their runs ride in every snapshot.
@@ -99,6 +100,15 @@ pub enum Kind {
     /// Every few hours between two times of the day.
     #[serde(rename = "clock.every")]
     ClockEvery,
+    /// On a day of the month.
+    #[serde(rename = "clock.month")]
+    ClockMonth,
+    /// On one date.
+    #[serde(rename = "clock.once")]
+    ClockOnce,
+    /// The session limit of Claude starts again, by what a session here last said.
+    #[serde(rename = "clock.limit")]
+    ClockLimit,
     /// A story is in the epic that was not in it a minute ago.
     #[serde(rename = "story.added")]
     StoryAdded,
@@ -137,7 +147,11 @@ impl Source {
 impl Kind {
     pub fn source(self) -> Source {
         match self {
-            Kind::ClockAt | Kind::ClockEvery => Source::Clock,
+            Kind::ClockAt
+            | Kind::ClockEvery
+            | Kind::ClockMonth
+            | Kind::ClockOnce
+            | Kind::ClockLimit => Source::Clock,
             Kind::StoryAdded | Kind::StoryAssigned | Kind::StoryState => Source::Stories,
             Kind::EpicOver => Source::Epic,
             _ => Source::Prs,
@@ -182,17 +196,45 @@ pub struct Schedule {
     pub to: String,
     #[serde(default)]
     pub hours: u16,
+    /// For the kinds with days: every so many weeks, counted from the week `date` is in.
+    #[serde(default = "every_week")]
+    pub weeks: u8,
+    /// `2026-12-25`: the day of a [`Kind::ClockOnce`], or the start of the count above.
+    #[serde(default)]
+    pub date: String,
+    /// The day of a [`Kind::ClockMonth`]; 0 is the last workday.
+    #[serde(default)]
+    pub month_day: u8,
+}
+
+fn every_week() -> u8 {
+    1
 }
 
 impl Schedule {
     /// The minutes of the day `kind` starts at, or why there are none.
     fn minutes(&self, kind: Kind) -> Result<Vec<u16>, String> {
         let at = |s: &str| minute(s).ok_or("a time looks like 08:00".to_string());
-        let from = at(&self.from)?;
-        if !self.days.contains(&true) {
+        let has_days = !matches!(kind, Kind::ClockMonth | Kind::ClockOnce);
+        if has_days && !self.days.contains(&true) {
             return Err("choose a day".into());
         }
-        if kind == Kind::ClockAt {
+        if has_days && !(1..=4).contains(&self.weeks) {
+            return Err("a rule starts every 1 to 4 weeks".into());
+        }
+        let needs_date = kind == Kind::ClockOnce || (has_days && self.weeks > 1);
+        if needs_date && trigger_date::parse(&self.date).is_none() {
+            return Err("a date looks like 2026-12-25".into());
+        }
+        if self.month_day > 31 {
+            return Err("a month has at most 31 days".into());
+        }
+        // Its times are Claude's.
+        if kind == Kind::ClockLimit {
+            return Ok(Vec::new());
+        }
+        let from = at(&self.from)?;
+        if kind != Kind::ClockEvery {
             return Ok(vec![from]);
         }
         let to = at(&self.to)?;
@@ -203,6 +245,22 @@ impl Schedule {
             return Err("the last time is later than the first".into());
         }
         Ok((from..=to).step_by(usize::from(self.hours) * 60).collect())
+    }
+
+    /// Whether `now` is on a day `kind` starts on.
+    fn on_day(&self, kind: Kind, now: LocalTime) -> bool {
+        match kind {
+            Kind::ClockMonth => trigger_date::is_nth(now.day, now.weekday, self.month_day),
+            Kind::ClockOnce => trigger_date::parse(&self.date) == Some(now.day),
+            _ => {
+                // `weekday` counts from Sunday, as the C library does.
+                let today = usize::from((now.weekday + 6) % 7);
+                let counted = trigger_date::parse(&self.date).map_or(0, trigger_date::week);
+                let weeks = i64::from(self.weeks.max(1));
+                self.days.get(today) == Some(&true)
+                    && (trigger_date::week(now.day) - counted).rem_euclid(weeks) == 0
+            }
+        }
     }
 }
 
@@ -743,8 +801,8 @@ pub struct Store {
 }
 
 /// A minute of a day as one number that only goes up.
-fn slot(now: LocalTime, minute: u16) -> u64 {
-    u64::from(now.day) * 10_000 + u64::from(minute)
+fn slot(day: u32, minute: u16) -> u64 {
+    u64::from(day) * 10_000 + u64::from(minute)
 }
 
 /// The PR or review an event is about, with what a condition can ask of it.
@@ -1300,21 +1358,37 @@ impl Rule {
         self.source() == Source::Clock
     }
 
-    /// The newest time today that has passed, over its clock triggers.
-    fn passed(&self, now: LocalTime) -> Option<(u16, Kind)> {
-        // `weekday` counts from Sunday, as the C library does.
-        let today = usize::from((now.weekday + 6) % 7);
+    /// The newest time that has passed, over its clock triggers: of today, and of an
+    /// earlier day for a trigger that has only one. `reset` is when the limit of Claude
+    /// last started again.
+    fn passed(&self, now: LocalTime, reset: Option<LocalTime>) -> Option<(u32, u16, Kind)> {
         self.when
             .iter()
             .filter(|t| !t.off)
             .filter_map(|t| Some((t.kind, t.clock.as_ref()?)))
-            .filter(|(_, c)| c.days.get(today) == Some(&true))
-            .flat_map(|(k, c)| {
-                let all = c.minutes(k).unwrap_or_default();
-                all.into_iter().map(move |m| (m, k))
+            .flat_map(|(kind, c)| {
+                let (day, all) = match kind {
+                    Kind::ClockLimit => {
+                        let at = reset.filter(|r| c.on_day(kind, *r));
+                        (
+                            at.map(|r| r.day),
+                            at.map(|r| r.minute).into_iter().collect(),
+                        )
+                    }
+                    Kind::ClockOnce => (
+                        trigger_date::parse(&c.date),
+                        c.minutes(kind).unwrap_or_default(),
+                    ),
+                    _ => (
+                        c.on_day(kind, now).then_some(now.day),
+                        c.minutes(kind).unwrap_or_default(),
+                    ),
+                };
+                let on = move |m| day.map(|d| (d, m, kind));
+                all.into_iter().filter_map(on).collect::<Vec<_>>()
             })
-            .filter(|(m, _)| *m <= now.minute)
-            .max_by_key(|(m, _)| *m)
+            .filter(|(day, m, _)| (*day, *m) <= (now.day, now.minute))
+            .max_by_key(|(day, m, _)| (*day, *m))
     }
 }
 
@@ -1614,6 +1688,7 @@ impl Store {
         &mut self,
         rules: &Rules,
         now: LocalTime,
+        reset: Option<LocalTime>,
         on_watch: bool,
         at_ms: u64,
     ) -> (Vec<Fire>, bool) {
@@ -1624,12 +1699,13 @@ impl Store {
             let done = self
                 .clock
                 .entry(r.id)
-                .or_insert_with(|| slot(now, now.minute));
-            let Some((m, on)) = r.passed(now).filter(|(m, _)| slot(now, *m) > *done) else {
+                .or_insert_with(|| slot(now.day, now.minute));
+            let news = |(day, m, _): &(u32, u16, Kind)| slot(*day, *m) > *done;
+            let Some((day, m, on)) = r.passed(now, reset).filter(news) else {
                 continue;
             };
-            *done = slot(now, m);
-            if on_watch || now.minute - m <= LATE {
+            *done = slot(day, m);
+            if on_watch || (day == now.day && now.minute - m <= LATE) {
                 fires.push(Fire {
                     rule: r.id,
                     on,
@@ -1783,7 +1859,7 @@ impl Store {
                 .get(r.id)
                 .is_some_and(|w| w.on == r.on && w.when == r.when);
             if !kept {
-                self.clock.insert(r.id, slot(now, now.minute));
+                self.clock.insert(r.id, slot(now.day, now.minute));
             }
         }
     }
@@ -2789,6 +2865,9 @@ mod tests {
             from: from.into(),
             to: to.into(),
             hours,
+            weeks: 1,
+            date: String::new(),
+            month_day: 0,
         });
         r.action = Action {
             skill: None,
@@ -2809,7 +2888,7 @@ mod tests {
 
     /// The kinds that start, with the clock looked at a minute ago or not.
     fn look(s: &mut Store, r: &Rules, now: LocalTime, on_watch: bool) -> Vec<Kind> {
-        let (fires, _) = s.saw_clock(r, now, on_watch, 0);
+        let (fires, _) = s.saw_clock(r, now, None, on_watch, 0);
         fires.iter().map(|f| f.on).collect()
     }
 
@@ -2851,6 +2930,80 @@ mod tests {
         // summer time skipped while the app was running.
         assert_eq!(look(&mut s, &r, at(12, 3, "08:01"), false).len(), 1);
         assert_eq!(look(&mut s, &r, at(13, 4, "08:30"), true).len(), 1);
+    }
+
+    /// One rule for each, looked at every day at its time from Monday 2026-12-28.
+    #[test]
+    fn a_rule_starts_on_its_weeks_its_day_of_the_month_or_its_date() {
+        let starts = |kind, set: &dyn Fn(&mut Schedule)| {
+            let mut r = clock_rule(kind, "08:00", "", 0);
+            let clock = r.when[0].clock.as_mut().unwrap();
+            clock.days = [true, false, false, false, false, false, false];
+            set(clock);
+            r.check().unwrap();
+            let r = one(r);
+            let mut s = Store::default();
+            s.clock_from_now(&Rules::default(), &r, at(2_026_360, 0, "08:00"));
+            let mut on = vec![];
+            for n in 0..70 {
+                let day = if n < 4 { 2_026_361 + n } else { 2_026_996 + n };
+                let weekday = ((n + 1) % 7) as u8;
+                if !look(&mut s, &r, at(day, weekday, "08:00"), true).is_empty() {
+                    on.push(n);
+                }
+            }
+            on
+        };
+        assert_eq!(starts(Kind::ClockAt, &|_| ()).len(), 10);
+        let two = |c: &mut Schedule| {
+            c.weeks = 2;
+            // Any day of the first week will do.
+            c.date = "2027-01-07".into();
+        };
+        assert_eq!(starts(Kind::ClockAt, &two), [7, 21, 35, 49, 63]);
+        // The last workdays of December, January and February; the 31st of a month.
+        assert_eq!(starts(Kind::ClockMonth, &|_| ()), [3, 32, 60]);
+        assert_eq!(starts(Kind::ClockMonth, &|c| c.month_day = 31), [3, 34, 62]);
+        let day = |c: &mut Schedule| c.date = "2027-01-01".into();
+        assert_eq!(starts(Kind::ClockOnce, &day), [4]);
+    }
+
+    /// The day after it, a date is still told: there is no next one.
+    #[test]
+    fn a_date_the_app_slept_through_is_told() {
+        let mut r = clock_rule(Kind::ClockOnce, "08:00", "", 0);
+        r.when[0].clock.as_mut().unwrap().date = "2027-01-01".into();
+        let r = one(r);
+        let mut s = Store::default();
+        s.clock_from_now(&Rules::default(), &r, at(2_026_360, 0, "08:00"));
+        assert!(look(&mut s, &r, at(2_027_002, 0, "07:00"), false).is_empty());
+        let runs = view(&r, &s, |_| None).runs;
+        assert_eq!(runs[0].text, "Skipped, the app did not run at 08:00");
+        assert!(look(&mut s, &r, at(2_027_003, 1, "09:00"), true).is_empty());
+        assert_eq!(view(&r, &s, |_| None).runs.len(), 1);
+    }
+
+    #[test]
+    fn a_reset_of_the_limit_starts_once() {
+        let r = one(clock_rule(Kind::ClockLimit, "", "", 0));
+        r.check().unwrap();
+        let mut s = Store::default();
+        s.clock_from_now(&Rules::default(), &r, at(11, 2, "10:00"));
+        let mut tick = |now: &str, reset: Option<LocalTime>| {
+            let (fires, _) = s.saw_clock(&r, at(11, 2, now), reset, true, 0);
+            fires.len()
+        };
+        assert_eq!(tick("10:01", None), 0);
+        assert_eq!(
+            tick("10:02", Some(at(11, 2, "09:00"))),
+            0,
+            "before the rule"
+        );
+        assert_eq!(tick("14:00", Some(at(11, 2, "14:00"))), 1);
+        assert_eq!(tick("14:01", Some(at(11, 2, "14:00"))), 0);
+        // On Saturday it does not.
+        let (fires, _) = s.saw_clock(&r, at(15, 6, "14:00"), Some(at(15, 6, "14:00")), true, 0);
+        assert!(fires.is_empty());
     }
 
     #[test]
@@ -2910,6 +3063,9 @@ mod tests {
             "08:00",
         );
         no(&|r| r.when[0].kind = Kind::ClockEvery, "08:00");
+        no(&|r| r.when[0].kind = Kind::ClockOnce, "2026-12-25");
+        no(&|r| r.when[0].clock.as_mut().unwrap().weeks = 2, "a date");
+        no(&|r| r.when[0].clock.as_mut().unwrap().weeks = 5, "weeks");
         no(&|r| r.action.prompt = "read {pr}".into(), "{pr}");
         no(&|r| r.action.place = Place::OwnWorktree, "no worktree");
         no(

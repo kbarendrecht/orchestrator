@@ -687,7 +687,19 @@ from: string,
 /**
  * The last time a [`Kind::ClockEvery`] may start.
  */
-to: string, hours: number, };
+to: string, hours: number, 
+/**
+ * For the kinds with days: every so many weeks, counted from the week `date` is in.
+ */
+weeks: number, 
+/**
+ * `2026-12-25`: the day of a [`Kind::ClockOnce`], or the start of the count above.
+ */
+date: string, 
+/**
+ * The day of a [`Kind::ClockMonth`]; 0 is the last workday.
+ */
+month_day: number, };
 
 /**
  * What must be true. The name before the dot says what it can be asked of.
@@ -1108,7 +1120,7 @@ covers: TurnReason, } | { "state": "error", message: string, } | { "state": "exi
 /**
  * What a rule listens for.
  */
-export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.conflict" | "pr.merged" | "pr.parent_merged" | "review.requested" | "clock.at" | "clock.every" | "story.added" | "story.assigned" | "story.state" | "epic.over";
+export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.conflict" | "pr.merged" | "pr.parent_merged" | "review.requested" | "clock.at" | "clock.every" | "clock.month" | "clock.once" | "clock.limit" | "story.added" | "story.assigned" | "story.state" | "epic.over";
 
 /**
  * Why a session is waiting on you.

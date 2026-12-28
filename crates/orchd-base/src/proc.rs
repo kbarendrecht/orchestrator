@@ -377,15 +377,19 @@ pub struct LocalTime {
 }
 
 /// The computer's own clock. `None` when the C library will not say.
-///
-/// A libc call, because `std` has no time zones and one question does not justify a
-/// date crate.
 pub fn local_time() -> Option<LocalTime> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    let now = libc::time_t::try_from(now).ok()?;
+        .ok()?;
+    local_time_at(now.as_secs())
+}
+
+/// What the computer's own clock says at a unix time.
+///
+/// A libc call, because `std` has no time zones and one question does not justify a
+/// date crate.
+pub fn local_time_at(secs: u64) -> Option<LocalTime> {
+    let now = libc::time_t::try_from(secs).ok()?;
     let mut out = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: both pointers are to live locals of the right type, and `out` is read
     // only once `localtime_r` says that it filled it.

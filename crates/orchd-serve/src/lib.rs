@@ -2267,8 +2267,12 @@ fn start_clock(app: Arc<AppState>, probed: Option<tokio::task::JoinHandle<()>>) 
             if let Some(now) = now {
                 let mut inner = app.inner.write().await;
                 if inner.trigger_rules.rules.iter().any(|r| r.on_clock()) {
+                    // To the nearest minute: two answers can differ a second on it.
+                    let reset = (inner.triggers.claude)
+                        .filter(|r| r.resets_at <= ms / 1000)
+                        .and_then(|r| orchd::proc::local_time_at(r.resets_at + 30));
                     let (fires, noted) = inner.with_triggers("the clock", |s, rules| {
-                        s.saw_clock(rules, now, on_watch, ms)
+                        s.saw_clock(rules, now, reset, on_watch, ms)
                     });
                     drop(inner);
                     trigger_run::start_all(&app, fires);

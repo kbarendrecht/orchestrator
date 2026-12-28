@@ -26,7 +26,7 @@ import { $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptySta
 /** @typedef {import('../repo').TrackerBoard} Board */
 /** @typedef {'pr' | 'clock' | 'story' | 'epic'} Source */
 /** @typedef {'when' | 'if' | 'do'} Part */
-/** @typedef {{ label: string, key: string, options?: [any, string][], number?: [number, number], long?: boolean, pick?: keyof Board, labels?: boolean }} Field
+/** @typedef {{ label: string, key: string, options?: [any, string][], number?: [number, number], long?: boolean, pick?: keyof Board, labels?: boolean, date?: boolean }} Field
  *    One control of a card's settings. `options` is a select of value and word, and `pick`
  *    one of what the tracker has. */
 /** @typedef {{ group: string, glyph: string, name: string, about: string, say: (c: any) => string, fields: Field[], make: () => any }} Def */
@@ -88,15 +88,37 @@ function daysSay(/** @type {boolean[]} */ days) {
   return on.length ? `on ${on.join(', ')}` : 'on no day';
 }
 
+/** `2026-12-25`, as the daemon and a date box write it. */
+const isoDay = (/** @type {Date} */ d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+
+/** @returns {Date | null} */
+function dayFrom(/** @type {string} */ iso) {
+  const [, y, m, d] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) ?? [];
+  const at = y ? new Date(Number(y), Number(m) - 1, Number(d)) : null;
+  return at && isoDay(at) === iso ? at : null;
+}
+
+const weeksSay = (/** @type {Schedule} */ c) => `${daysSay(c.days)}${c.weeks > 1 ? `, every ${c.weeks} weeks` : ''}`;
+
+/** The clock triggers that ask which weekdays. */
+const HAS_DAYS = ['clock.at', 'clock.every', 'clock.limit'];
+
 /** @type {(kind: Kind, name: string, about: string, start: object, fields: Field[], say: (c: Schedule) => string) => Def} */
 const clock = (kind, name, about, start, fields, say) => ({
   group: 'Clock', glyph: 'clock', name, about, fields,
-  say: (t) => `${say(t.clock)} ${daysSay(t.clock.days)}`,
+  say: (t) => (HAS_DAYS.includes(kind) ? `${say(t.clock)} ${weeksSay(t.clock)}` : say(t.clock)),
   make: () => ({
     ...BLANK, type: kind,
-    clock: { days: WEEK.map((_, i) => i < 5), from: '08:00', to: '', hours: 0, ...start },
+    clock: {
+      days: WEEK.map((_, i) => i < 5), from: '08:00', to: '', hours: 0,
+      weeks: 1, date: isoDay(new Date()), month_day: 0, ...start,
+    },
   }),
 });
+
+const MONTH_DAYS = /** @type {[any, string][]} */ ([[0, 'the last workday'], ...Array.from({ length: 31 }, (_, i) => [i + 1, `day ${i + 1}`])]);
+const WEEKS = /** @type {[any, string][]} */ ([[1, 'every week'], [2, 'every 2 weeks'], [3, 'every 3 weeks'], [4, 'every 4 weeks']]);
+const TIME = { label: 'Time', key: 'from' };
 
 const watched = (/** @type {{ watch?: Watch | null }} */ c) => c.watch?.name || '…';
 
@@ -120,11 +142,18 @@ const TRIGGERS = {
     [{ label: 'Also when the description names it after', key: 'parent_text' }]),
   'review.requested': trigger('review.requested', 'eye', 'My review is requested', 'By name or through a team'),
   'clock.at': clock('clock.at', 'At a time', 'Once a day, on the days you choose', {},
-    [{ label: 'Time', key: 'from' }], (c) => `At ${c.from}`),
+    [TIME], (c) => `At ${c.from}`),
   'clock.every': clock('clock.every', 'Every few hours', 'Between two times, on the days you choose',
     { from: '09:00', to: '17:00', hours: 2 },
     [{ label: 'Hours between', key: 'hours', number: [1, 12] }, { label: 'From', key: 'from' }, { label: 'Until', key: 'to' }],
     (c) => `Every ${c.hours === 1 ? 'hour' : `${c.hours} hours`} from ${c.from} to ${c.to}`),
+  'clock.month': clock('clock.month', 'Once a month', 'On a day of the month, or its last workday', {},
+    [{ label: 'Day', key: 'month_day', options: MONTH_DAYS }, TIME], (c) => `At ${c.from} on ${word(MONTH_DAYS, c.month_day)} of the month`),
+  'clock.once': clock('clock.once', 'On a date', 'Once, and never again', {},
+    [{ label: 'Date', key: 'date', date: true }, TIME],
+    (c) => `At ${c.from} on ${dayFrom(c.date)?.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) ?? '…'}`),
+  'clock.limit': clock('clock.limit', 'The Claude limit starts again', 'When a new session limit begins, on the days you choose',
+    { days: WEEK.map(() => true) }, [], () => 'The Claude limit starts again'),
   'story.added': story('story.added', 'story', 'A story is added to an epic', 'Starts for each story, one at a time', [EPIC],
     (t) => `A story is added to ${watched(t)}`),
   'story.assigned': story('story.assigned', 'user', 'A story is assigned to me', 'Starts for each story, one at a time', [],
@@ -285,19 +314,46 @@ const minuteOf = (/** @type {string} */ hhmm) => {
   return h && m && Number(h) < 24 && Number(m) < 60 ? Number(h) * 60 + Number(m) : null;
 };
 
+/** The Monday `at` is in the week of, as a number of weeks. */
+const weekOf = (/** @type {Date} */ at) => Math.floor((Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / DAY + 3) / 7);
+
+/** Whether the trigger starts on `day`, as `Schedule::on_day` has it. */
+function onDay(/** @type {Kind} */ kind, /** @type {Schedule} */ c, /** @type {Date} */ day) {
+  if (kind === 'clock.once') return isoDay(day) === c.date;
+  if (kind === 'clock.month') {
+    const last = new Date(day.getFullYear(), day.getMonth() + 1, 0);
+    if (c.month_day) return day.getDate() === Math.min(c.month_day, last.getDate());
+    while (last.getDay() % 6 === 0) last.setDate(last.getDate() - 1);
+    return day.getDate() === last.getDate();
+  }
+  if (!c.days[(day.getDay() + 6) % 7]) return false;
+  if (c.weeks <= 1) return true;
+  const from = dayFrom(c.date);
+  return !!from && (weekOf(day) - weekOf(from)) % c.weeks === 0;
+}
+
 /** The next `n` times a rule on the clock starts. For the eye: the daemon decides, in
  *  `Schedule::minutes`. @returns {Date[]} */
 function nextStarts(/** @type {Rule} */ r, /** @type {number} */ n) {
   const now = new Date();
   const out = new Set();
-  // Eight days hold a week and the rest of today.
-  for (let d = 0; d < 8; d++) {
+  const single = /** @type {number[]} */ ([]);
+  const reset = choicesNow()?.claude?.resets_at;
+  for (const t of r.when) {
+    const one = t.type === 'clock.limit' && reset ? new Date(reset * 1000)
+      : t.type === 'clock.once' && t.clock ? dayFrom(t.clock.date) : null;
+    if (!one || !t.clock || t.off) continue;
+    if (t.type === 'clock.once') one.setMinutes(minuteOf(t.clock.from) ?? NaN);
+    if (one > now && onDay(t.type, t.clock, one)) single.push(one.getTime());
+  }
+  // Half a year holds five months, and five times four weeks.
+  for (let d = 0; d < 185 && out.size < n; d++) {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
     for (const t of r.when) {
       const c = t.clock;
-      if (t.off || !c?.days[(day.getDay() + 6) % 7]) continue;
+      if (t.off || !c || t.type === 'clock.once' || t.type === 'clock.limit' || !onDay(t.type, c, day)) continue;
       const from = minuteOf(c.from);
-      const to = t.type === 'clock.at' ? from : minuteOf(c.to);
+      const to = t.type === 'clock.every' ? minuteOf(c.to) : from;
       if (from === null || to === null) continue;
       for (let m = from; m <= to; m += Math.max(1, c.hours) * 60) {
         const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, m);
@@ -305,7 +361,7 @@ function nextStarts(/** @type {Rule} */ r, /** @type {number} */ n) {
       }
     }
   }
-  return [...out].sort((a, b) => a - b).slice(0, n).map((ms) => new Date(ms));
+  return [...new Set([...out, ...single])].sort((a, b) => a - b).slice(0, n).map((ms) => new Date(ms));
 }
 
 const hhmm = (/** @type {Date} */ at) => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -314,7 +370,8 @@ const hhmm = (/** @type {Date} */ at) => at.toLocaleTimeString([], { hour: '2-di
 function dayOf(/** @type {Date} */ at) {
   const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY);
   if (days < 2) return days ? 'Tomorrow' : 'Today';
-  return `${at.toLocaleDateString('en', { weekday: 'short' })} ${at.getDate()}`;
+  const month = days < 28 ? '' : ` ${at.toLocaleDateString('en', { month: 'short' })}`;
+  return `${at.toLocaleDateString('en', { weekday: 'short' })} ${at.getDate()}${month}`;
 }
 
 /** Whether the condition `key` can be asked of every trigger. */
@@ -897,7 +954,8 @@ function startsBox(/** @type {Rule} */ d) {
     t.append(el('span', 'autoname', hhmm(at)), el('span', 'autosub', dayOf(at)));
     return t;
   }));
-  box.append(el('h2', null, 'Next starts'), next.length ? list : el('p', 'autohint', 'No start. Choose a day and a time like 08:00.'));
+  box.append(el('h2', null, 'Next starts'), next.length ? list : el('p', 'autohint', d.when.every((t) => t.type === 'clock.limit')
+    ? 'Not known until Claude answers in a session here.' : 'No start. Choose a day and a time like 08:00.'));
   return box;
 }
 
@@ -1025,6 +1083,7 @@ function control(id, on, f, after) {
   i.id = id;
   i.value = String(on[f.key] ?? '');
   i.spellcheck = !!f.long;
+  if (f.date && i instanceof HTMLInputElement) i.type = 'date';
   if (f.labels) {
     const known = el('datalist');
     known.id = `${id}-known`;
@@ -1087,7 +1146,7 @@ function drawSettings(d, at, side) {
         : f;
       form.append(...control(`autof-${f.key}`, it.clock ?? (f.key === 'over' ? it.watch : it), field, again));
     }
-    if (it.clock) form.append(...dayFields(it.clock, again));
+    if (it.clock) form.append(...dayFields(it.type, it.clock, again));
     if (at.part === 'when' && def.group === 'Stories') {
       form.append(el('p', 'autohint', it.type === 'epic.over'
         ? 'The app looks every minute. It starts when the number goes over this, once for all the open stories.'
@@ -1128,7 +1187,9 @@ function pickField(it, from, name, again) {
   });
 }
 
-function dayFields(/** @type {Schedule} */ c, /** @type {() => void} */ again) {
+function dayFields(/** @type {Kind} */ kind, /** @type {Schedule} */ c, /** @type {() => void} */ again) {
+  const closed = el('p', 'autohint', 'On the clock of this computer. If the app is closed at that time, the rule does not start later.');
+  if (!HAS_DAYS.includes(kind)) return [closed];
   const row = el('div', 'autodays');
   row.setAttribute('role', 'group');
   row.setAttribute('aria-label', 'Days');
@@ -1141,10 +1202,17 @@ function dayFields(/** @type {Schedule} */ c, /** @type {() => void} */ again) {
     show();
     return b;
   }));
-  return [
-    el('p', 'autohint', 'Days'), row,
-    el('p', 'autohint', 'On the clock of this computer. If the app is closed at that time, the rule does not start later.'),
-  ];
+  const days = [el('p', 'autohint', 'Days'), row];
+  if (kind === 'clock.limit') {
+    return [...days, ...usageNow('claude'), el('p', 'autohint', 'A session this rule starts begins the next limit, so on a day with it on this comes back every few hours.'), closed];
+  }
+  const weeks = control('autof-weeks', c, { label: 'Weeks', key: 'weeks', options: WEEKS }, () => {
+    drawSide();
+    $('autof-weeks').focus();
+    again();
+  });
+  const from = c.weeks > 1 ? control('autof-date', c, { label: 'Counted from the week of', key: 'date', date: true }, again) : [];
+  return [...days, ...weeks, ...from, closed];
 }
 
 function usageNow(/** @type {'claude' | 'codex'} */ agent) {

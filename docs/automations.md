@@ -11,7 +11,7 @@ This file holds what was decided and what was proven. What is open is in
 
 | Part | File |
 | --- | --- |
-| Rules, changes between polls, conditions, runs | `crates/orchd/src/trigger.rs` |
+| Rules, changes between polls, conditions, runs | `crates/orchd/src/trigger.rs`, and the days of the clock in `crates/orchd/src/trigger_date.rs` |
 | The minute ticker | `start_clock` in `crates/orchd-serve/src/lib.rs` |
 | The look at the tracker each minute | `start_tracker_poller` there, and `crates/orchd/src/trigger_look.rs` |
 | The tracker seam, and Shortcut behind it | `crates/orchd-repo/src/tracker/` |
@@ -88,6 +88,11 @@ This file holds what was decided and what was proven. What is open is in
 
 - Two triggers: "At a time" and "Every few hours", each on chosen days. At least one hour
   between two starts.
+- Weekdays can be every 1 to 4 weeks, counted from the week of a date you choose. Once a
+  month is on a day of the month, the last day when the month is shorter, or on the last
+  day from Monday to Friday; holidays are not known. A date starts once.
+- "The Claude limit starts again" follows what a session here last said. The session the
+  rule starts begins the next limit, so it comes back every few hours.
 - A rule listens to the clock or to pull requests, not to both. So `{pr}`, the skills that
   need a pull request, and the conditions about one are refused on the clock.
 - A time that passed while the app was closed does not start later. The run is "skipped"

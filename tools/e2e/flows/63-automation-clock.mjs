@@ -25,7 +25,14 @@ export async function run(t) {
   const rounds = rule('rounds', 'clock.every', { from: '10:00', to: '16:00', hours: 2 }, 'new-worktree')
   // Its time went by before it was made, so it waits for tomorrow.
   const early = rule('early', 'clock.at', { from: '07:30' }, 'new-worktree')
-  await t.api('POST', '/api/automations', { revision: 0, rules: [morning, rounds, early] })
+  const limit = rule('limit', 'clock.limit', { from: '' }, 'new-worktree')
+  await t.api('POST', '/api/automations', { revision: 0, rules: [morning, rounds, early, limit] })
+  // What Claude Code gives the status line, of a session limit that ends in a moment.
+  const told = await fetch(`http://127.0.0.1:${t.port}/hooks/status-line`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rate_limits: { five_hour: { used_percentage: 99, resets_at: Math.floor(Date.now() / 1000) + 2 } } }),
+  })
+  assert.ok(told.ok)
 
   const runs = async (r) => (await t.state()).automations.runs.filter((x) => x.rule === r.id)
   const context = async () => JSON.stringify((await t.state()).automations.runs)
@@ -42,6 +49,9 @@ export async function run(t) {
   assert.equal((await t.session(first.session)).name, 'morning')
   await until('the line', async () => typed(morning) === 1)
   await t.settled(first.session)
+  const reset = await ran(limit, 1)
+  assert.equal(reset.state, 'done', reset.text)
+  await t.settled(reset.session)
 
   // Closed at 10:00 and 12:00, open again just before 14:00.
   t.setClock('13:59:46')
@@ -51,6 +61,7 @@ export async function run(t) {
   assert.equal(typed(rounds), 0, 'and it does not start later')
   assert.equal((await runs(morning)).length, 1, 'eight o\'clock did not start again')
   assert.equal((await runs(early)).length, 0)
+  assert.equal((await runs(limit)).length, 1, 'one reset is one start')
 
   // At work when 14:00 comes, so that one is skipped.
   const hold = path.join(t.root, 'hold')
