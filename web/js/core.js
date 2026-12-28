@@ -693,7 +693,7 @@ export function tick() {
  *  change while the app runs. */
 export const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const EASE_OUT = 'cubic-bezier(.2,.8,.2,1)';
+export const EASE_OUT = 'cubic-bezier(.2,.8,.2,1)';
 const SPRING = 'cubic-bezier(.34,1.4,.64,1)';
 
 /** A block's place in the flow, and nothing: the two ends `growIn` and `foldOut`
@@ -760,7 +760,8 @@ export function foldOut(node, ms = 180) {
     .finished.catch(() => {}).finally(() => node.remove());
 }
 
-/** The highlight of a segmented control, slid from where it was to `to`.
+/** The highlight of a segmented control or a list's cursor, slid from where it was
+ *  to `to`.
  *
  *  A copy of the highlight rather than one persistent pill, because two of the
  *  three controls rebuild their buttons on change (`grill.renderTabs`) and a
@@ -768,30 +769,110 @@ export function foldOut(node, ms = 180) {
  *  `to`'s own fill and shadow, so it needs no colour of its own, and `to` shows
  *  none while it runs (`.slid`). The box is `isolation:isolate` in the
  *  stylesheet, which is what lets the copy sit under the labels at `z-index:-1`.
- *  @param {HTMLElement} box @param {DOMRect | null | undefined} from @param {HTMLElement | null | undefined} to */
-export function slideMark(box, from, to) {
+ *  @param {HTMLElement} box @param {DOMRect | null | undefined} from @param {HTMLElement | null | undefined} to @param {number} [ms] */
+export function slideMark(box, from, to, ms = 200) {
   if (!from || !to || stillMotion() || !to.isConnected) return;
   const at = to.getBoundingClientRect();
-  if (!from.width || !at.width || (Math.abs(at.left - from.left) < 1 && Math.abs(at.width - from.width) < 1)) return;
+  if (!from.width || !at.width || (Math.abs(at.left - from.left) < 1 && Math.abs(at.top - from.top) < 1
+    && Math.abs(at.width - from.width) < 1)) return;
   for (const old of box.querySelectorAll(':scope > .slidemark')) old.remove();
   const b = box.getBoundingClientRect();
   const cs = getComputedStyle(to);
   const mark = el('span', 'slidemark');
   Object.assign(mark.style, {
     left: `${at.left - b.left - box.clientLeft + box.scrollLeft}px`,
-    top: `${at.top - b.top - box.clientTop}px`,
+    top: `${at.top - b.top - box.clientTop + box.scrollTop}px`,
     width: `${at.width}px`, height: `${at.height}px`,
     background: cs.backgroundColor, boxShadow: cs.boxShadow, borderRadius: cs.borderRadius,
+    // The palette's cursor is its left edge as much as its fill.
+    borderLeft: cs.borderLeft,
   });
   box.appendChild(mark);
   to.classList.add('slid');
   mark.animate([
-    { transform: `translateX(${from.left - at.left}px)`, width: `${from.width}px` },
+    { transform: `translate(${from.left - at.left}px, ${from.top - at.top}px)`, width: `${from.width}px` },
     { transform: 'none', width: `${at.width}px` },
-  ], { duration: 200, easing: EASE_OUT }).finished.catch(() => {}).finally(() => {
+  ], { duration: ms, easing: EASE_OUT }).finished.catch(() => {}).finally(() => {
     mark.remove();
     to.classList.remove('slid');
   });
+}
+
+/** Where a list's cursor is drawn now, for `slideMark` to start from: the copy on
+ *  its way when a held arrow key moves it again, else the row itself.
+ *  @param {HTMLElement} box @param {string} sel */
+export const markAt = (box, sel) =>
+  (box.querySelector(':scope > .slidemark') ?? box.querySelector(sel))?.getBoundingClientRect() ?? null;
+
+/** Whether a `settle` is drawing, which is one move and not rows that open and fold. */
+let settling = false;
+
+/** Draw a list in its new order, and glide every row from where it was.
+ *
+ *  **By key and not by node**: the order is in each rail row's signature, so a
+ *  drop rebuilds all of them and the node that was measured is gone. `lead` is the
+ *  row you let go of; it is under the pointer already, so it settles in place
+ *  rather than flying in from where the drag began.
+ *  @param {() => [unknown, HTMLElement][]} find @param {() => void} draw @param {unknown} lead */
+export function settle(find, draw, lead) {
+  if (stillMotion()) return draw();
+  const was = new Map(find().map(([k, n]) => [k, n.getBoundingClientRect().top]));
+  settling = true;
+  try { draw(); } finally { settling = false; }
+  const rows = find();
+  for (const [, n] of rows) for (const a of n.getAnimations()) if (a.id === 'settle') a.cancel();
+  // Every place is read before the first row moves, or each read costs a layout.
+  const now = rows.map(([, n]) => n.getBoundingClientRect().top);
+  rows.forEach(([k, n], i) => {
+    const from = was.get(k);
+    const by = from === undefined ? 0 : from - /** @type {number} */ (now[i]);
+    if (k !== lead && Math.abs(by) < 1) return;
+    n.animate([{ transform: k === lead ? 'scale(1.03)' : `translateY(${by}px)` }, { transform: 'none' }],
+      { id: 'settle', duration: 260, easing: EASE_OUT });
+  });
+}
+
+/** How long a line you jumped to stays lit, the length of `landed` in app.css. */
+const LANDED_MS = 900;
+
+/** Light the line a jump landed on, once. `at` is when it landed, so a row that is
+ *  drawn again meanwhile goes on from there instead of starting over.
+ *  @param {HTMLElement} row @param {number} [at] */
+export function landOn(row, at = performance.now()) {
+  const past = performance.now() - at;
+  if (past >= LANDED_MS || stillMotion()) return;
+  row.classList.remove('landed');
+  void row.offsetWidth; // the same line again starts again
+  row.style.setProperty('--landed', `${-past}ms`);
+  row.classList.add('landed');
+  row.addEventListener('animationend', () => row.classList.remove('landed'), { once: true });
+}
+
+/** A wait shorter than this was never seen, so its list just appears. */
+const SEEN_MS = 200;
+
+/** Whether `box` has been showing a spinner long enough to be seen. Asked before
+ *  the list is drawn over it. @param {HTMLElement} box */
+export function waited(box) {
+  const spin = /** @type {HTMLElement | null} */ (box.querySelector('.qspin'));
+  return !!spin && performance.now() - Number(spin.dataset.since) > SEEN_MS;
+}
+
+/** Bring in a list that was waited for, from the top. Only the first rows: what is
+ *  below them is off the screen, or arrives with the last of them.
+ *  @param {HTMLElement} box */
+export function arrive(box) {
+  if (stillMotion()) return;
+  [...box.children].slice(0, 14).forEach((n, i) => n.animate(
+    [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 180, delay: i * 25, easing: EASE_OUT, fill: 'backwards' }));
+}
+
+/** A spinner that knows when it appeared, for `waited`. */
+function spinner() {
+  const spin = el('span', 'qspin');
+  spin.dataset.since = String(performance.now());
+  return spin;
 }
 
 /** The last number each counter showed, by what it counts, so a change rolls and
@@ -1548,7 +1629,7 @@ export function reconcile(parent, items, motion = false) {
   /** @type {HTMLElement[]} */
   let gone = [];
   let grow = false;
-  if (motion && keyed.has(parent) && cache.size && !stillMotion()) {
+  if (motion && !settling && keyed.has(parent) && cache.size && !stillMotion()) {
     const wanted = new Set(items.map((it) => it.key));
     gone = [...cache].filter(([k, v]) => !wanted.has(k) && v.node.parentNode === parent).map(([, v]) => v.node);
     grow = !gone.length;
@@ -1844,6 +1925,35 @@ export async function copyText(/** @type {string} */ text) {
   }
 }
 
+/** What each copying menu row copies, by its handler. @type {WeakMap<Function, string>} */
+const copying = new WeakMap();
+
+/** A menu row that copies `text`, greyed when there is none.
+ *
+ *  **It says so itself**: the row you pressed turns into "Copied" while the menu
+ *  fades, in place of a toast at the other end of the window. A copy with no menu
+ *  to answer in still toasts, and a refused one always does (`copyText`).
+ *  @param {string} label @param {string | null | undefined} text @returns {MenuItem} */
+export function copyRow(label, text) {
+  if (!text) return [label, null, null];
+  const run = () => {};
+  copying.set(run, text);
+  return [label, null, run];
+}
+
+/** How long the menu stays to be read once it says "Copied". */
+const COPIED_MS = 420;
+
+async function copyFrom(/** @type {HTMLElement} */ item, /** @type {string} */ text) {
+  const ok = await copyText(text);
+  // Dismissed while the clipboard was asked: another menu may be up by now.
+  if (!item.isConnected || !menuOpen()) return;
+  if (!ok) return closeMenu();
+  item.classList.add('copied');
+  item.replaceChildren(icon('', 1.8, 'M3.5 8.5l3 3 6-7'), 'Copied');
+  shutMenu(COPIED_MS);
+}
+
 /** What a menu calls an agent, and the pane header beside the session's name. */
 export const AGENT_LABEL = /** @type {Record<import('../repo').Agent, string>} */ ({ claude: 'Claude Code', codex: 'Codex' });
 
@@ -1855,6 +1965,8 @@ export function openMenu(/** @type {MouseEvent} */ ev, /** @type {MenuItem[]} */
   ev.preventDefault();
   const menu = $('ctxmenu');
   menuAnchor?.removeAttribute('data-menu-open');
+  // One still saying "Copied" would sit under the new one.
+  for (const old of document.querySelectorAll('body > .ctxmenu.fading')) old.remove();
   menuAnchor = /** @type {HTMLElement} */ (ev.currentTarget || ev.target);
   // The row the menu is about stays marked while it is open, so a menu opened over
   // a list of look-alike rows says which one it will act on.
@@ -1983,7 +2095,9 @@ function menuRow(/** @type {MenuItem} */ [label, cls, handler]) {
   const item = el('button', 'ctxmenu-item' + (cls ? ` ${cls}` : ''), label);
   item.setAttribute('role', 'menuitem');
   if (!Array.isArray(handler)) {
-    if (handler) item.onclick = () => { closeMenu(); handler(); };
+    const text = handler && copying.get(handler);
+    if (text) item.onclick = () => void copyFrom(item, text);
+    else if (handler) item.onclick = () => { closeMenu(); handler(); };
     else item.disabled = true;
     return item;
   }
@@ -2061,10 +2175,12 @@ function menuRow(/** @type {MenuItem} */ [label, cls, handler]) {
   return group;
 }
 
-export function closeMenu() {
+export function closeMenu() { shutMenu(0); }
+
+function shutMenu(/** @type {number} */ hold) {
   const menu = $('ctxmenu');
   if (!menu.hidden && menuAnchor) closed = { on: menuAnchor, at: performance.now() };
-  if (!menu.hidden) fadeCopy(menu);
+  if (!menu.hidden) fadeCopy(menu, hold);
   menu.hidden = true;
   // A panel set its own width; a context menu opened next sizes to its items.
   menu.classList.remove('panel');
@@ -2078,16 +2194,26 @@ export function closeMenu() {
  *  **The menu itself is hidden at once**, as it always was: every caller and the
  *  e2e flows read `#ctxmenu.hidden` straight after a close, and the next menu
  *  opens into the same element. The copy has no id and is `inert`, so nothing
- *  can find it or click it while it goes. */
-function fadeCopy(/** @type {HTMLElement} */ menu) {
-  if (stillMotion()) return;
+ *  can find it or click it while it goes. `hold` keeps it readable first, for a
+ *  row that answered, and that part is there without motion too. */
+function fadeCopy(/** @type {HTMLElement} */ menu, /** @type {number} */ hold) {
+  const still = stillMotion();
+  if (still && !hold) return;
+  const width = menu.getBoundingClientRect().width;
   const ghost = /** @type {HTMLElement} */ (menu.cloneNode(true));
   ghost.removeAttribute('id');
   for (const n of ghost.querySelectorAll('[id]')) n.removeAttribute('id');
   ghost.inert = true;
   ghost.classList.add('fading');
+  // The label that answered is shorter than the one it replaced.
+  ghost.style.width = `${width}px`;
   document.body.appendChild(ghost);
-  ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(.97)' }], { duration: 110, easing: 'ease-in', fill: 'forwards' })
+  /* **No transform under an open level.** One makes the menu the containing block of
+     its `position:fixed` levels, from the first frame and through the delay too, so
+     the level moves and its menu clips it: "Copied" was there and not on screen. */
+  const flat = still || !!ghost.querySelector('.ctxmenu-sub:not([hidden])');
+  ghost.animate([{ opacity: 1 }, flat ? { opacity: 0 } : { opacity: 0, transform: 'scale(.97)' }],
+    { duration: still ? 1 : 110, delay: hold, easing: 'ease-in', fill: 'forwards' })
     .finished.catch(() => {}).finally(() => ghost.remove());
 }
 
@@ -2446,7 +2572,7 @@ export function emptyState({ glyph, title, text, action }) {
  *  A live region, as nothing else tells a screen reader the list is on its way. */
 export function loadingState(/** @type {string} */ title) {
   const box = el('div', 'estate');
-  box.append(el('span', 'qspin'), el('div', 'estate-t quiet', title));
+  box.append(spinner(), el('div', 'estate-t quiet', title));
   box.setAttribute('aria-live', 'polite');
   return box;
 }
@@ -2458,7 +2584,7 @@ export function loadingState(/** @type {string} */ title) {
  *  @param {{ glyph: string[] | null, title: string, action?: { label: string, run: () => void } }} o */
 export function quietState({ glyph, title, action }) {
   const box = el('div', 'qstate');
-  box.append(glyph ? icon('estate-ic', 1.4, ...glyph) : el('span', 'qspin'), el('span', null, title));
+  box.append(glyph ? icon('estate-ic', 1.4, ...glyph) : spinner(), el('span', null, title));
   if (!glyph) box.setAttribute('aria-live', 'polite');
   if (action) {
     const b = el('button', 'qstate-a', action.label);
@@ -2484,29 +2610,48 @@ export const GLYPH = {
  *  **For buttons that are only an icon**, which have no visible name: the native
  *  `title` takes a second and a half and cannot show a chord as keys. 400ms, so a
  *  pointer crossing the bar on its way somewhere else does not set one off. The
- *  `title` is taken off and kept as `aria-label`, or the two would both show. */
+ *  `title` is taken off and kept as `aria-label`, or the two would both show.
+ *
+ *  **Only the first one waits.** With a name up, the next icon along the bar gets
+ *  the same tip at once, slid over to it: by then you are reading the bar. */
 let tipTimer = 0;
+/** The tip's last moment, long enough to cross the gap to the next icon. */
+let tipGone = 0;
 export function tipOn(/** @type {HTMLElement} */ target, /** @type {string} */ label, /** @type {string} */ chord = '') {
   target.removeAttribute('title');
   if (!target.getAttribute('aria-label')) target.setAttribute('aria-label', label);
-  const hide = () => { clearTimeout(tipTimer); document.getElementById('tip')?.remove(); };
+  const hide = () => { clearTimeout(tipTimer); clearTimeout(tipGone); document.getElementById('tip')?.remove(); };
+  const show = () => {
+    if (!target.isConnected || !target.matches(':hover')) return;
+    const old = document.getElementById('tip');
+    const was = old?.getBoundingClientRect();
+    const tip = old ?? el('div', 'tip');
+    tip.id = 'tip';
+    tip.setAttribute('role', 'tooltip');
+    tip.replaceChildren(el('span', null, label), ...(chord ? [keyChips(chord)] : []));
+    if (!old) document.body.appendChild(tip);
+    for (const a of tip.getAnimations()) a.cancel();
+    const r = target.getBoundingClientRect();
+    const w = tip.getBoundingClientRect().width;
+    const left = Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6));
+    tip.style.left = `${left}px`;
+    tip.style.top = `${r.bottom + 6}px`;
+    // Along one bar only: a tip crossing the window would point at what it passes.
+    if (!was || stillMotion() || Math.abs(was.top - r.bottom - 6) > 4) return;
+    const by = was.left + was.width / 2 - left - w / 2;
+    tip.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: 140, easing: EASE_OUT });
+  };
   target.addEventListener('pointerenter', () => {
-    hide();
-    tipTimer = window.setTimeout(() => {
-      if (!target.isConnected || !target.matches(':hover')) return;
-      const tip = el('div', 'tip');
-      tip.id = 'tip';
-      tip.setAttribute('role', 'tooltip');
-      tip.append(el('span', null, label));
-      if (chord) tip.append(keyChips(chord));
-      document.body.appendChild(tip);
-      const r = target.getBoundingClientRect();
-      const w = tip.getBoundingClientRect().width;
-      tip.style.left = `${Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6))}px`;
-      tip.style.top = `${r.bottom + 6}px`;
-    }, 400);
+    clearTimeout(tipTimer);
+    clearTimeout(tipGone);
+    if (document.getElementById('tip')) show();
+    else tipTimer = window.setTimeout(show, 400);
   });
-  target.addEventListener('pointerleave', hide);
+  target.addEventListener('pointerleave', () => {
+    clearTimeout(tipTimer);
+    clearTimeout(tipGone);
+    tipGone = window.setTimeout(hide, 120);
+  });
   target.addEventListener('pointerdown', hide);
 }
 

@@ -2011,7 +2011,36 @@ try {
   const branch = await page.$('#ctxmenu .ctxmenu-sub:not([hidden]) .ctxmenu-item:nth-child(2)')
   check(await branch?.isVisible() === true, 'and it is on screen')
   check(await branch?.isEnabled() === true, 'and a worktree session has a branch to copy')
-  await page.keyboard.press('Escape')
+  /* **The row answers for itself**: the menu is closed at once, and what stays a
+     moment is a copy of it that says so. No toast at the other end of the window. */
+  const answeredCopy = await page.evaluate(async () => {
+    /** @type {string[]} */
+    const got = []
+    const was = navigator.clipboard.writeText
+    navigator.clipboard.writeText = async (x) => { got.push(x) }
+    const toasts = () => document.querySelectorAll('#toaststack .toast').length
+    const before = toasts()
+    const item = /** @type {HTMLElement} */ (document.querySelector('#ctxmenu .ctxmenu-sub:not([hidden]) .ctxmenu-item:nth-child(2)'))
+    // Measured once the level has finished growing out of its row.
+    await Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSAnimation && a.animationName === 'menupop').map((a) => a.finished))
+    const at = item.getBoundingClientRect()
+    item.click()
+    await new Promise((r) => setTimeout(r, 60))
+    const now = document.querySelector('body > .ctxmenu.fading .copied')?.getBoundingClientRect()
+    navigator.clipboard.writeText = was
+    const said = {
+      copied: got.length === 1 && got[0] !== '',
+      closed: /** @type {HTMLElement} */ (document.getElementById('ctxmenu')).hidden,
+      says: document.querySelector('body > .ctxmenu.fading .copied')?.textContent,
+      toasts: toasts() - before,
+      // Its level is `position:fixed`: moved is clipped, and nobody reads it.
+      stays: !!now && Math.abs(now.left - at.left) < 1 && Math.abs(now.top - at.top) < 1,
+    }
+    await new Promise((r) => setTimeout(r, 700))
+    return { ...said, left: document.querySelectorAll('body > .ctxmenu.fading').length }
+  })
+  check(JSON.stringify(answeredCopy) === '{"copied":true,"closed":true,"says":"Copied","toasts":0,"stays":true,"left":0}',
+    `a copy says so in the menu and nowhere else, got ${JSON.stringify(answeredCopy)}`)
   check(!(await page.$eval('#rail .sess[data-id]', (r) => r.hasAttribute('data-menu-open'))),
     'and loses the mark when the menu closes')
 
@@ -2032,8 +2061,15 @@ try {
     await page.keyboard.type(`a${every}`)
     check(!await page.$eval('#oq .oqopt', (o) => o.disabled), 'a digit in the middle of typing answers nothing')
     await page.waitForTimeout(1100)
+    // Folded and opened again it is the same box: it grows, and does not arrive twice.
+    await page.click('#oq .oqfold')
+    await page.click('#oq .oqfold')
+    check(await page.$eval('#oq', (o) => getComputedStyle(o).animationName) === 'none', 'a question opened again does not play its arrival')
+    await page.focus('#termwrap .xterm-helper-textarea')
     await page.keyboard.press(String(every))
     await page.waitForSelector('#oq', { state: 'hidden', timeout: 5000 }).catch(() => {})
+    check(await page.waitForFunction(() => !document.getElementById('oqgone'), null, { timeout: 3000 }).then(() => true, () => false),
+      'and what an answered one leaves behind goes too')
     check((await rename('merged')).name === 'merged', 'one yes in the box covers the next rename')
     await t.api('POST', `/api/session/${id}/delete`)
     await page.waitForSelector(row, { state: 'detached', timeout: 5000 })
@@ -4710,7 +4746,7 @@ try {
   const offered = await page.waitForSelector('#ctxmenu:not([hidden])', { timeout: 3000 })
     .then(() => page.$$eval('#ctxmenu .ctxmenu-item', (bs) => bs.map((b) => b.textContent)))
     .catch(() => [])
-  // The labels name what is copied, not its value: the value is in the toast.
+  // The labels name what is copied, not its value.
   check(offered.includes('copy path:line') && offered.includes('copy path'),
     `a row offers its path and line, got ${JSON.stringify(offered)}`)
 
@@ -4751,7 +4787,8 @@ try {
     if (!document.body.classList.contains('agentsplit-open')) return null
     const w = document.getElementById('termwrap')
     const o = document.getElementById('fvoverlay')
-    if (!w || !o) return null
+    // It slides up over the file, so its place is read once it is there.
+    if (!w || !o || w.getAnimations().length) return null
     const r = w.getBoundingClientRect()
     return {
       fixed: getComputedStyle(w).position === 'fixed',
@@ -4781,7 +4818,9 @@ try {
     'Escape in the split reaches the agent and leaves the file open')
 
   {
-    const box = () => page.$eval('#termwrap', (w) => {
+    // Read where the slide ends, not on its way.
+    const box = () => page.$eval('#termwrap', async (w) => {
+      await Promise.allSettled(w.getAnimations().map((a) => a.finished))
       const r = w.getBoundingClientRect()
       return { y: r.top, h: r.height }
     })

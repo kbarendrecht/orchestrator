@@ -5,7 +5,7 @@
 // is one: hiding the terminal would give xterm no size, and a refit at zero
 // columns resizes the agent's pty.
 
-import { $, activeCheckout, checkoutOf, copyText, currentSession, el, getOn, icon, openMenu, prSeverity, prState, prsOf, safeHref, snapshotFor, toast } from './core.js';
+import { $, activeCheckout, checkoutOf, copyRow, currentSession, el, getOn, icon, openMenu, prSeverity, prState, prsOf, safeHref, snapshotFor, toast } from './core.js';
 import * as Rail from './rail.js';
 
 /** @typedef {import('../snapshot').SessionView} SessionView */
@@ -93,7 +93,7 @@ function row(/** @type {SessionView} */ s, /** @type {ReturnType<typeof prsOf>[n
     unlink(s, p.number);
   };
   a.oncontextmenu = (ev) => openMenu(ev, [
-    ['copy PR number', null, () => { void copyText(String(p.number)).then((ok) => { if (ok) toast(`copied ${p.number}`); }); }],
+    copyRow('copy PR number', String(p.number)),
     ['unlink', null, () => unlink(s, p.number)],
   ]);
   return a;

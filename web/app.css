@@ -1169,7 +1169,7 @@ body.agentsplit .agenthead .ctx-name{flex:1;min-width:0;overflow:hidden;text-ove
 body.agentsplit .termhost{inset:40px 6px 4px 12px}
 /* Collapsed: the host goes to no size, which `resize` in term.js waits out
    rather than handing the pty a terminal of nothing. */
-body.agentsplit:not(.agentsplit-open) .termhost{display:none}
+body.agentsplit:not(.agentsplit-open,.agentsplit-closing) .termhost{display:none}
 /* What the session is blocked on stays over the split, raised clear of its input
    the way it is over the pane, or just above the bar when collapsed. Fixed,
    because the split left the column. */
@@ -1325,6 +1325,22 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
    rebuilds the children and keeps the host, so a snapshot does not replay it. */
 @keyframes oqrise{from{opacity:0;transform:translate(-50%,10px) scale(.985)}to{opacity:1;transform:translate(-50%,0)}}
 .oq[hidden]{display:none}
+/* Opened again out of its strip, or on its way out: no arrival. */
+.oq.back{animation:none}
+/* Between the box and the strip: clipped, and nothing in it squeezed to fit. */
+.oq.folding{overflow:hidden}
+.oq.folding>*{flex:none}
+/* Answered: the one you picked keeps its words and takes a check over its number. */
+.oq.answered :is(.oqopt:not(.picked),.oqback){animation:oqpass .16s ease-out var(--oq-past,0ms) both}
+@keyframes oqpass{to{opacity:.35}}
+.oqopt.picked{border-color:color-mix(in srgb, var(--ok) 55%, var(--line))}
+.oqopt.picked:disabled .ol{color:var(--text)}
+.oqopt.picked .rf-k{font-size:0}
+.oqtick{display:inline-flex;color:var(--ok);font-size:var(--t-body)}
+.oqtick path{stroke-dasharray:16;animation:oqtick .2s ease-out var(--oq-past,0ms) backwards}
+@keyframes oqtick{from{stroke-dashoffset:16}}
+.oqsend .oqtick{margin-right:5px;vertical-align:-2px}
+@media (prefers-reduced-motion:reduce){.oq,.oq.answered *{animation-duration:0s}}
 /* Folded: the header alone, a one-line strip that keeps saying the session is
    blocked while giving the terminal back. Answering nothing, so the ring and the
    amber stay: it is the same open question, taking less room. */
@@ -2657,9 +2673,18 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 /* The copy of a segmented control's highlight that slides to the new choice. It
    sits under the labels, which `isolation` lets it do without the labels being
    positioned; the chosen button shows no fill of its own until it lands. */
-.fnmode,.cpal-tabs{position:relative;isolation:isolate}
+.fnmode,.cpal-tabs,.cpal-list,.fnhits{position:relative;isolation:isolate}
 .slidemark{position:absolute;z-index:-1;pointer-events:none}
-.fnmode>.slid,.cpal-tab.slid{background:none !important;box-shadow:none !important}
+.fnmode>.slid,.cpal-tab.slid,.cpal-row.slid,.fnhit.slid{background:none !important;box-shadow:none !important}
+.cpal-row.slid{border-left-color:transparent}
+/* The line a jump landed on, lit over its own diff colour and then not. */
+.landed{position:relative}
+.landed::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:color-mix(in srgb, var(--focus) 26%, transparent);
+  animation:landed .9s ease-out var(--landed,0ms) both;
+}
+@keyframes landed{0%,20%{opacity:1}to{opacity:0}}
 /* One box per digit, clipped, so a changed digit can come in from above or below. */
 .rolls{display:inline-flex;overflow:hidden}
 .rolls>.dg{display:inline-block}
@@ -2669,6 +2694,9 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 .ctxmenu:not([hidden]):not(.fading){animation:menupop .14s cubic-bezier(.2,.8,.2,1) backwards}
 @keyframes menupop{from{opacity:0;transform:scale(.96)}}
 .ctxmenu.fading{pointer-events:none}
+.ctxmenu.fading .ctxmenu{animation:none !important}
+.ctxmenu-item.copied{display:flex;align-items:center;gap:6px;color:var(--ok)}
+.ctxmenu-item.copied>span{display:inline-flex}
 /* A field that cannot be submitted as it is, and the line saying why. */
 .refused,.refused:focus{border-color:var(--bad) !important}
 .dlghint{margin-top:6px;font-size:var(--t-meta);color:var(--bad)}

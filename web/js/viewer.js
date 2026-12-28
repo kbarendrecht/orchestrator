@@ -14,7 +14,7 @@
 // document is as tall as the band and scrolling stops after 320 lines, which
 // reads as a truncated file rather than a broken viewer.
 
-import { activeCheckout, appMod, call, copyText, el, FORGE_LABEL, get, openMenu, reason, safeHref, snap, toast } from './core.js';
+import { activeCheckout, appMod, call, copyRow, copyText, el, FORGE_LABEL, get, landOn, openMenu, reason, safeHref, snap, toast } from './core.js';
 import { STATE_MAX, byteRange, charRanges, hlTokens, langFor, lineTokens, paintRanges } from './source.js';
 import { parse } from './markdown.js';
 import { refsIn } from './pathlink.js';
@@ -124,9 +124,9 @@ export function create(on) {
    *
    *  @type {{ file: Loaded | null, spot: Spot | null, from: number, to: number,
    *           rowH: number, seq: number, mode: 'source' | 'markdown' | 'preview' | 'media',
-   *           ws: string | null, readOnly: boolean }} */
+   *           ws: string | null, readOnly: boolean, landed: number }} */
   const view = {
-    file: null, spot: null, from: 0, to: 0, rowH: 0, seq: 0, mode: 'source', ws: null, readOnly: false,
+    file: null, spot: null, from: 0, to: 0, rowH: 0, seq: 0, mode: 'source', ws: null, readOnly: false, landed: 0,
   };
   /** Blame for the file on screen, by line, and the bands already asked for so
    *  a scroll back does not ask git again. Both cleared with the file. */
@@ -388,7 +388,7 @@ export function create(on) {
       // the thumb goes to reach it. A line in a fold marks the fold.
       m.style.top = `${(rowOf(line - 1) / total) * 100}%`;
       m.title = tip;
-      m.onclick = () => paint({ line, col: 0, len: 0 });
+      m.onclick = () => jump({ line, col: 0, len: 0 });
       strip.appendChild(m);
     };
     // One mark per line is plenty: a file with a thousand changed lines is a
@@ -477,10 +477,7 @@ export function create(on) {
     const row = /** @type {HTMLElement | null} */ (
       /** @type {HTMLElement} */ (ev.target).closest?.('.fnrow'));
     const n = row?.querySelector('i')?.dataset.n;
-    const copy = (/** @type {string} */ text) => () => {
-      void copyText(text).then((ok) => { if (ok) toast(`copied ${text}`); });
-    };
-    /** @type {[string, string | null, (() => void) | null][]} */
+    /** @type {import('./core.js').MenuItem[]} */
     const items = [];
     /* **The note first, because it is the one item that is about the code.**
        Inside a selection it is on the selected lines, elsewhere on the line
@@ -494,9 +491,9 @@ export function create(on) {
       items.push([`note on ${a === b ? `line ${a}` : `lines ${a}-${b}`}`, null, () => note.at(a, b)]);
     }
     const picked = String(window.getSelection() ?? '');
-    if (picked) items.push(['copy selection', null, copy(picked)]);
-    items.push(['copy path', null, copy(path)]);
-    if (n) items.push(['copy path:line', null, copy(`${path}:${n}`)]);
+    if (picked) items.push(copyRow('copy selection', picked));
+    items.push(copyRow('copy path', path));
+    if (n) items.push(copyRow('copy path:line', `${path}:${n}`));
     // Not a file reached through a link out of the checkout: it is never written.
     const compare = on.compare;
     if (compare && view.mode === 'source' && !view.readOnly) items.push(['compare with…', null, () => compare(path, ev)]);
@@ -606,6 +603,8 @@ export function create(on) {
     const lit = n === spot.line || (!!spot.last && n > spot.line && n <= spot.last);
     const fold = foldAt.get(n);
     const row = el('div', 'fnrow' + (lit ? ' on' : '') + (fold ? ' fh' : '') + (closed.has(n) ? ' folded' : ''));
+    // The structure and the changes arrive after the file and draw it again.
+    if (lit && view.landed) landOn(row, view.landed);
     // Drawn, not written: a `user-select:none` gutter is still taken by a
     // selection that crosses it, so the numbers would ride along into every
     // copied snippet. Generated content is not in the document to be taken.
@@ -686,7 +685,7 @@ export function create(on) {
       for (const s of scopes.slice(-STICKY)) {
         const row = drawRow(s.line - 1, { line: 0, col: 0, len: 0 }, -1);
         row.classList.add('stuck');
-        row.onclick = () => paint({ line: s.line, col: 0, len: 0 });
+        row.onclick = () => jump({ line: s.line, col: 0, len: 0 });
         box.appendChild(row);
       }
       stuck.replaceChildren(...(scopes.length ? [box] : []));
@@ -749,7 +748,7 @@ export function create(on) {
   on.crumbs?.addEventListener('click', (ev) => {
     if (!shape.symbols.length) return;
     openMenu(ev, shape.symbols.slice(0, 400).map((s) => [
-      `${'  '.repeat(s.depth)}${s.name}  ${s.kind}`, null, () => paint({ line: s.line, col: 0, len: 0 }),
+      `${'  '.repeat(s.depth)}${s.name}  ${s.kind}`, null, () => jump({ line: s.line, col: 0, len: 0 }),
     ]));
   });
 
@@ -761,6 +760,18 @@ export function create(on) {
     const total = file.lines.length;
     on.where.textContent = (spot.line ? `${spot.line} of ${total}` : `${total} lines`)
       + (file.plain ? ' · too large to colour' : file.lang ? ` · ${file.lang}` : '');
+  }
+
+  /** Say where a jump landed. Not in `paint`, which also draws the file again
+   *  under you, and not on the finder's cursor, which moves a line a keypress. */
+  function flash() {
+    view.landed = performance.now();
+    for (const row of on.mount.querySelectorAll('.fnrow.on')) landOn(/** @type {HTMLElement} */ (row), view.landed);
+  }
+
+  function jump(/** @type {Spot} */ spot) {
+    paint(spot);
+    flash();
   }
 
   /** Draw the loaded file around `spot`, and say where that is.
@@ -1000,11 +1011,14 @@ export function create(on) {
       return true;
     },
 
+    /** Light the line the last `show` was asked for. */
+    flash,
+
     /** Put line `line` in the middle, as lines. False when there is no text to
      *  move through: nothing loaded, or a picture. */
     goTo: (/** @type {number} */ line) => {
       if (!view.file || view.mode === 'media') return false;
-      paint({ line, col: 0, len: 0 });
+      jump({ line, col: 0, len: 0 });
       return true;
     },
 

@@ -320,6 +320,7 @@ async function show(ws, path, line, last, pinned = false, onTrail = false) {
      line, and a rendered page cannot point at it — so the mode gives way to the
      thing that was actually asked for, and the button is right there. */
   if (drawn && viewer().renderable() && state.rendered && !line) viewer().render();
+  else if (drawn && line > 0) viewer().flash();
   renderHead(drawn);
   // The bar outlives the file: a query asked of one file is usually a query
   // about the next one too, and re-asking it is cheaper than retyping it.

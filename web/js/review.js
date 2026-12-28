@@ -20,7 +20,7 @@
 // Bare keys while it is up: ←→ a step back or on, a digit or Enter for a row of the box,
 // ↑↓ scroll, or mark an answer while the agent asks something. Esc goes to the agent.
 
-import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
+import { $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, stillMotion, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
 import { langFor, lineTokens, paintRanges } from './source.js';
 import { chartEl } from './chart.js';
 import { figureIn, pictureFor, showAnswer } from './picture.js';
@@ -208,13 +208,19 @@ function blocks(/** @type {ReturnType<typeof codeFor>} */ code) {
   return out;
 }
 
-function turnTo(/** @type {number} */ at, step = '') {
+/** Which way the page being drawn was turned: on, back, or not at all. */
+let turning = 0;
+
+/** `by` is the way you went; a jump works it out from the two pages. */
+function turnTo(/** @type {number} */ at, step = '', by = 0) {
   if (!state.open) return;
   const me = place(state.open);
+  const order = state.board ? pages(state.board) : [];
+  turning = by || Math.sign(order.indexOf(at) - order.indexOf(me.at)) || (step ? 1 : -1);
   Object.assign(me, { at, step });
   // Entered anew, a chapter shows its diagram and not the code you once asked for.
   if (!step) me.code.delete(at);
-  paint();
+  try { paint(); } finally { turning = 0; }
   $('reviewpane').focus({ preventScroll: true });
 }
 
@@ -228,9 +234,9 @@ function go(/** @type {1 | -1} */ by, past = false) {
   let to = i + by;
   while (past && all[to]?.startsWith('block:')) to++;
   const step = all[to];
-  if (step) { turnTo(me.at, step); return; }
+  if (step) { turnTo(me.at, step, by); return; }
   const page = pages(b)[pages(b).indexOf(me.at) + by];
-  if (page !== undefined) turnTo(page, by < 0 ? 'last' : '');
+  if (page !== undefined) turnTo(page, by < 0 ? 'last' : '', by);
 }
 
 /* ---------- drawing ---------- */
@@ -245,7 +251,20 @@ function part(/** @type {string} */ name, /** @type {unknown} */ shows, /** @typ
   const nodes = build();
   box.hidden = !nodes.length;
   box.replaceChildren(...nodes);
+  if (turning && nodes.length && ['rv-say', 'rv-look', 'rv-more'].includes(name)) turnIn(box);
   return true;
+}
+
+/** A page that was turned comes in from the side it lies on. Only the parts that
+ *  changed: the title stays put from one step of a chapter to the next. Code and
+ *  pictures fade in where they stand, because a wall of code that moves is hard to
+ *  start reading. */
+function turnIn(/** @type {HTMLElement} */ box) {
+  if (stillMotion()) return;
+  for (const a of box.getAnimations()) if (a.id === 'turn') a.cancel();
+  const stands = box.classList.contains('rv-look') || box.querySelector('.ln, iframe');
+  box.animate([{ opacity: 0, transform: stands ? 'none' : `translateX(${turning * 24}px)` }, { opacity: 1, transform: 'none' }],
+    { id: 'turn', duration: 220, easing: EASE_OUT });
 }
 
 function paint() {

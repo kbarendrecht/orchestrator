@@ -2,7 +2,7 @@
 
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
-import { $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
+import { $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, copyRow, EASE_OUT, stillMotion, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
 import { onBadgesChange } from './js/badges.js';
 import { APP_ZOOM, appZoom, onAppZoom, onScaleChange, saveAppZoom, setAppZoom } from './js/zoom.js';
 import { onThemeChange } from './js/theme.js';
@@ -279,6 +279,19 @@ let askFolded = null;
 /** @type {string | null} */
 let askFree = null;
 
+/** The question on screen and whether it is folded, which is what a fold starts from.
+ *  @type {{ id: string, folded: boolean } | null} */
+let askUp = null;
+
+/** A question that was folded once: opened again it grows out of its strip, so it
+ *  must not play its arrival too.
+ *  @type {string | null} */
+let askBack = null;
+
+/** The answer you just gave, until its question is gone.
+ *  @type {{ session: string, ask: string, at: number } | null} */
+let answered = null;
+
 /** Fold the open question away, or open it again. */
 function foldAsk(/** @type {string} */ id) {
   askFolded = askFolded === id ? null : id;
@@ -322,12 +335,23 @@ function renderInteraction() {
      rebuilds was never delivered. It also threw away what you had typed into the
      free-text answer on every push, which is the same fault with a worse cost. */
   if (unchanged(askDrawn, [s && s.id, q, askFolded, askFree])) return;
-  if (!q || !s) { host.hidden = true; host.replaceChildren(); return; }
+  document.getElementById('oqgone')?.remove();
+  if (!q || !s) {
+    if (s && answered?.session === s.id && askUp?.id === answered.ask) sinkAsk(host, answered.at);
+    answered = null;
+    askUp = null;
+    host.hidden = true;
+    host.replaceChildren();
+    return;
+  }
 
   const folded = askFolded === q.id;
+  if (folded) askBack = q.id;
+  const from = askUp?.id === q.id && askUp.folded !== folded ? host.getBoundingClientRect().height : 0;
+  askUp = { id: q.id, folded };
 
   host.replaceChildren();
-  host.className = folded ? 'oq min' : 'oq';
+  host.className = folded ? 'oq min' : askBack === q.id ? 'oq back' : 'oq';
   const head = el('div', 'oqh');
   head.appendChild(icon('dia', 1.5, 'M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13', 'M8 5v3.5', 'M8 11h.01'));
   head.appendChild(el('span', null, 'Needs your call'));
@@ -351,6 +375,7 @@ function renderInteraction() {
     // The header is the whole box now, so clicking it is the obvious way back.
     head.onclick = () => foldAsk(q.id);
     host.hidden = false;
+    foldMotion(host, from);
     return;
   }
 
@@ -370,11 +395,48 @@ function renderInteraction() {
     // and then not letting you.
     b.onclick = o.free
       ? () => openFreeAnswer(opts, s.id, q.id, o)
-      : () => answerInteraction(s.id, q.id, o.value, host);
+      : () => answerInteraction(s.id, q.id, o.value, host, b);
     opts.appendChild(b);
   }
   host.appendChild(opts);
   host.hidden = false;
+  foldMotion(host, from);
+}
+
+/** The question and its strip are one box, so the one becomes the other: it moves
+ *  from the height it had, `from`, to the one it has now. */
+function foldMotion(/** @type {HTMLElement} */ host, /** @type {number} */ from) {
+  for (const a of host.getAnimations()) if (a.id === 'fold') a.cancel();
+  if (!from || stillMotion()) return;
+  const to = host.getBoundingClientRect().height;
+  host.classList.add('folding');
+  const run = host.animate([{ height: `${from}px` }, { height: `${to}px` }], { id: 'fold', duration: 240, easing: EASE_OUT });
+  run.onfinish = () => host.classList.remove('folding');
+  for (const part of [...host.children].slice(1)) {
+    part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: 60, fill: 'backwards' });
+  }
+}
+
+/** What an answered question leaves behind: a copy that shows the answer you gave
+ *  for a moment and sinks away.
+ *
+ *  **A copy, so the box itself is gone at once**, the way a closing menu is. The
+ *  next question must not wait for this one's farewell, and `askShowing` must not
+ *  say that a question is open when none is. */
+function sinkAsk(/** @type {HTMLElement} */ host, /** @type {number} */ at) {
+  if (stillMotion() || !host.querySelector('.picked')) return;
+  const past = performance.now() - at;
+  const gone = /** @type {HTMLElement} */ (host.cloneNode(true));
+  gone.id = 'oqgone';
+  gone.inert = true;
+  gone.classList.add('back');
+  // It goes on from where the box was, rather than fading the others twice.
+  gone.style.setProperty('--oq-past', `${-past}ms`);
+  host.after(gone);
+  gone.scrollTop = host.scrollTop;
+  gone.animate([{ opacity: 1, transform: 'translate(-50%,0)' }, { opacity: 0, transform: 'translate(-50%,14px)' }],
+    { duration: 170, delay: Math.max(0, 260 - past), easing: 'ease-in', fill: 'forwards' })
+    .finished.catch(() => {}).finally(() => gone.remove());
 }
 
 /** The escape hatch's box. Replaces the option row it belongs to, so there is one
@@ -395,7 +457,7 @@ function openFreeAnswer(/** @type {HTMLElement} */ opts, /** @type {string} */ s
   send.onclick = () => {
     if (!box.value.trim()) return toast('nothing written yet', true);
     // The box is built into `opts`' parent, so it is there.
-    void answerInteraction(session, ask, option.value, /** @type {HTMLElement} */ (opts.parentElement), box.value);
+    void answerInteraction(session, ask, option.value, /** @type {HTMLElement} */ (opts.parentElement), send, box.value);
   };
   const back = el('button', 'oqback', 'back to the options');
   back.onclick = () => { askFree = null; renderInteraction(); };
@@ -411,15 +473,25 @@ function openFreeAnswer(/** @type {HTMLElement} */ opts, /** @type {string} */ s
  *
  *  The buttons go dead immediately: the agent is released the moment the daemon
  *  has the answer, and a second click would be answering a question that is no
- *  longer open. */
-async function answerInteraction(/** @type {string} */ session, /** @type {string} */ ask, /** @type {string} */ answer, /** @type {HTMLElement} */ host, /** @type {string | undefined} */ text) {
+ *  longer open. The one you pressed says so with a check, and a refusal puts
+ *  everything back. */
+async function answerInteraction(/** @type {string} */ session, /** @type {string} */ ask, /** @type {string} */ answer, /** @type {HTMLElement} */ host, /** @type {HTMLElement} */ picked, /** @type {string | undefined} */ text = undefined) {
   const buttons = /** @type {NodeListOf<HTMLButtonElement>} */ (host.querySelectorAll('.oqopt, .oqsend'));
   for (const b of buttons) b.disabled = true;
+  answered = { session, ask, at: performance.now() };
+  host.classList.add('answered');
+  picked.classList.add('picked');
+  const tick = icon('oqtick', 2, 'M3.5 8.5l3 3 6-7');
+  (picked.querySelector('.rf-k') ?? picked).prepend(tick);
   try {
     await call(`/api/session/${session}/answer`, { ask, answer, text: text ?? null });
   } catch (e) {
     toast(reason(e), true);
     for (const b of buttons) b.disabled = false;
+    answered = null;
+    host.classList.remove('answered');
+    picked.classList.remove('picked');
+    tick.remove();
   }
 }
 
@@ -1377,14 +1449,14 @@ Term.onPathMenu(({ checkout, target, path, line, last, ev }) => {
       return void isOutsideFolder(checkout, path).then((folder) => (folder
         ? openMenu(ev, [
           [IS_MAC ? 'Open with Finder' : 'Open with the file manager', null, () => openOutsideFolder(checkout, path)],
-          ['Copy path', null, () => void copyText(path).then((ok) => { if (ok) toast(`copied ${path}`); })],
+          copyRow('Copy path', path),
         ])
         : toast(`${path} is outside this workspace`, true)));
     }
     const own = checkoutAt(checkout);
     return openMenu(ev, [
       ['Open here', null, () => void FileView.openScratch(scratch.workspace, scratch.session, scratch.abs, own)],
-      ['Copy path', null, () => void copyText(scratch.abs)],
+      copyRow('Copy path', scratch.abs),
     ]);
   }
   const { workspace, rel } = hit;
@@ -1411,12 +1483,10 @@ Term.onPathMenu(({ checkout, target, path, line, last, ev }) => {
   const manager = IS_MAC ? 'Open with Finder' : 'Open with the file manager';
   /* The path as it was printed, and with its line when it had one, which is what
      a PR comment or another agent takes. */
-  const copy = (/** @type {string} */ text) => () =>
-    void copyText(text).then((ok) => { if (ok) toast(`copied ${text}`); });
   /** @type {import('./js/core.js').MenuItem[]} */
   const copies = [
-    ['Copy path', null, copy(path)],
-    ...(line ? /** @type {import('./js/core.js').MenuItem[]} */ ([[`Copy ${path}:${line}`, null, copy(`${path}:${line}`)]]) : []),
+    copyRow('Copy path', path),
+    ...(line ? [copyRow(`Copy ${path}:${line}`, `${path}:${line}`)] : []),
   ];
   /* **A folder gets its files instead**, and the file manager on the folder itself
      rather than on its parent. Decided from the list the underline was drawn from,

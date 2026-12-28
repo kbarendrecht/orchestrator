@@ -6,7 +6,7 @@
 // knows about strings and nothing about changesets. Three other modules wanted
 // it and none of them wanted a diff.
 
-import { $, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, rollCount, slideMark, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
+import { $, arrive, landOn, waited, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, rollCount, slideMark, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
 import * as Editor from './editor.js';
 import * as Find from './find.js';
 import * as FileView from './fileview.js';
@@ -399,6 +399,7 @@ function renderFiles() {
   /* **The changes as a tree**: only the changed files and the folders on the way
      to them (#46). Not for an empty list, whose sentence says more than an empty
      tree. */
+  const late = files.length > 0 && waited(panes);
   if (files.length && changesTree) {
     Tree.render(panes, w.id, files, renderFiles, {
       onlyChanged: true,
@@ -431,6 +432,7 @@ function renderFiles() {
           : loadingState('Counting the changed files')),
     }]);
   }
+  if (late) arrive(panes);
 
   /* **"Nothing changed" and "not counted yet" are different sentences.** Every
      field this pane reads defaults to a value that looks like a real answer — no
@@ -1241,6 +1243,7 @@ function goTo(/** @type {number} */ line) {
   for (const e of $('diffbody').querySelectorAll('.ln.goto')) e.classList.remove('goto');
   row.classList.add('goto');
   row.scrollIntoView({ block: 'center' });
+  landOn(row);
   return true;
 }
 

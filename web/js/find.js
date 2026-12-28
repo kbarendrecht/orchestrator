@@ -18,7 +18,7 @@
 // keeps the right where a column of them still lines up.
 
 import {
-  $, activeCheckout, activeWorkspaceId, borrowFocus, el, get, MOD_LABEL, reason, returnFocus, toast, workspaceById,
+  $, activeCheckout, activeWorkspaceId, borrowFocus, el, get, markAt, MOD_LABEL, reason, returnFocus, slideMark, toast, workspaceById,
 } from './core.js';
 import * as Editor from './editor.js';
 import { charRanges, paintRanges } from './source.js';
@@ -489,9 +489,12 @@ function where(hit) {
 export function step(step) {
   if (!state.hits.length) return;
   state.cursor = Math.min(state.hits.length - 1, Math.max(0, state.cursor + step));
+  const list = $('fnhits');
+  const was = markAt(list, '.fnhit.sel');
   renderHits();
-  const sel = $('fnhits').querySelector('.fnhit.sel');
+  const sel = /** @type {HTMLElement | null} */ (list.querySelector('.fnhit.sel'));
   sel?.scrollIntoView({ block: 'nearest' });
+  slideMark(list, was, sel, 90);
   void showCursor();
 }
 

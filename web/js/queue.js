@@ -3,7 +3,7 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, call, caret, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, rollCount, quietState, GLYPH, safeHref, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, arrive, waited, call, caret, CHROME, clock, compactAge, confirmBox, copyRow, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, rollCount, quietState, GLYPH, safeHref, snap, toast, unchanged } from './core.js';
 import { badgeKey, badgesShown, checkoutBadge } from './badges.js';
 
 /** Above this many, the press asks first.
@@ -295,6 +295,7 @@ function renderReviews() {
   const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...spinning], snap.walk]);
   if (!drawHead && !drawList) return;
   if (drawHead) head.replaceChildren();
+  const late = drawList && waited(list);
   if (drawList) list.replaceChildren();
   head.setAttribute('aria-expanded', String(showReviews));
   if (drawHead) {
@@ -463,7 +464,7 @@ function renderReviews() {
        leaves out, for a branch name, a `gh` command or a reply. */
     a.oncontextmenu = (ev) => openMenu(ev, [
       ['review', null, () => void startReview(r.number)],
-      ['copy PR number', null, () => { void copyText(String(r.number)).then((ok) => { if (ok) toast(`copied ${r.number}`); }); }],
+      copyRow('copy PR number', String(r.number)),
     ]);
     return a;
   };
@@ -490,6 +491,7 @@ function renderReviews() {
       for (const r of blocked.slice(0, QUEUE_MAX)) list.appendChild(rowFor(r, true));
     }
   }
+  if (late) arrive(list);
 }
 
 export { renderReviews as render };

@@ -2,7 +2,7 @@
 // over a websocket. The DOM renderer is deliberate under WebKitGTK, and only
 // there — see the renderer comment below, and CLAUDE.md.
 
-import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyText, el, mark, note, openMenu, reason, reportBoot, selected, snapshotOf, terms, termKey, tabOver, toast, typingElsewhere } from './core.js';
+import { $, CHECKOUTS, CHROME, IS_MAC, callOn, copyRow, copyText, el, mark, note, openMenu, reason, reportBoot, selected, snapshotOf, terms, termKey, tabOver, toast, typingElsewhere } from './core.js';
 import { appZoom, wheelScale } from './zoom.js';
 import { fontStack, theme } from './theme.js';
 import { termColours } from './palette.js';
@@ -717,7 +717,7 @@ function openTerm(checkout, target, parent) {
       const url = found.url;
       openMenu(e, [
         ['Open link', null, () => openUrl(checkout, url)],
-        ['Copy link', null, () => void copyText(url).then((ok) => { if (ok) toast('copied the link'); })],
+        copyRow('Copy link', url),
       ]);
       return;
     }
@@ -726,7 +726,7 @@ function openTerm(checkout, target, parent) {
       const ref = found.ref;
       openMenu(e, [
         [`Open ${ref}`, null, () => openRef(checkout, ref)],
-        [`Copy ${ref}`, null, () => void copyText(ref).then((ok) => { if (ok) toast(`copied ${ref}`); })],
+        copyRow(`Copy ${ref}`, ref),
       ]);
       return;
     }
@@ -737,7 +737,7 @@ function openTerm(checkout, target, parent) {
         ['Run it in the session', null, commandClick && target.startsWith('session:')
           ? () => commandClick?.({ checkout: checkout.path, target, cmd, into: 'session' }) : null],
         ['Type it into a new shell', null, commandClick ? () => commandClick?.({ checkout: checkout.path, target, cmd, into: 'shell' }) : null],
-        ['Copy command', null, () => void copyText(cmd).then((ok) => { if (ok) toast('copied the command'); })],
+        copyRow('Copy command', cmd),
       ]);
       return;
     }
@@ -747,7 +747,7 @@ function openTerm(checkout, target, parent) {
       openMenu(e, [
         ['Run it in the session', null, commandClick
           ? () => commandClick?.({ checkout: checkout.path, target, cmd, into: 'session', slash: true }) : null],
-        ['Copy command', null, () => void copyText(cmd).then((ok) => { if (ok) toast('copied the command'); })],
+        copyRow('Copy command', cmd),
       ]);
       return;
     }
@@ -756,7 +756,7 @@ function openTerm(checkout, target, parent) {
       const { name } = found;
       openMenu(e, [
         [`Open ${name}`, null, () => openGit(checkout, found)],
-        [`Copy ${name}`, null, () => void copyText(name).then((ok) => { if (ok) toast(`copied ${name}`); })],
+        copyRow(`Copy ${name}`, name),
       ]);
       return;
     }

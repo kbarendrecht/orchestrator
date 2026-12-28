@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
+import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -206,7 +206,13 @@ function renderRail() {
   reconcile($('railfoot'), [{ key: 'addco', sig: addco.outerHTML, build: () => addco }]);
   // Built once: it draws nothing a snapshot changes.
   if (!$('railsearch').firstChild) $('railsearch').appendChild(searchField());
-  reconcile(rail, items);
+  const blocks = () => /** @type {[unknown, HTMLElement][]} */ (
+    [...rail.querySelectorAll(':scope > .co-block')].map((b) => [/** @type {HTMLElement} */ (b).dataset.path, b]));
+  if (projectDropped && performance.now() < projectDropped.until && several
+      && blocks().map(([p]) => p).join('\n') !== CHECKOUTS.map((c) => c.path).join('\n')) {
+    settle(blocks, () => reconcile(rail, items), projectDropped.path);
+    projectDropped = null;
+  } else reconcile(rail, items);
   if (spotFor) spotlight(spotFor);
   renderPalette();
 
@@ -425,6 +431,20 @@ for (const type of /** @type {const} */ (['dragover', 'drop'])) {
   }, true);
 }
 
+/** The project just dropped. The order is the host's and comes back on its socket,
+ *  so the draw that moves the block is a later one, and it is told by this which
+ *  block was dropped. After `until` a new order is somebody else's move.
+ *  @type {{ path: string, until: number } | null} */
+let projectDropped = null;
+
+/** Everything in the rail that a dropped row can push, by what it is. */
+const railPlaces = () => /** @type {[unknown, HTMLElement][]} */ (
+  [...document.querySelectorAll('#rail :is(.sess, .ws-add, .co-head)')].map((n) => {
+    const row = /** @type {HTMLElement} */ (n);
+    const of = /** @type {HTMLElement | null} */ (row.closest('.co-block'))?.dataset.path;
+    return [row.dataset.id ?? row.dataset.group ?? `${row.className.split(' ')[0]}:${of}`, row];
+  }));
+
 /** Where a dragged project would land, or `null` where a drop does nothing.
  *
  *  **The whole block takes the drop, not only its header**: the line is drawn
@@ -458,10 +478,12 @@ document.addEventListener('dragover', (ev) => {
 }, true);
 document.addEventListener('drop', (ev) => {
   const to = projectDrop(ev);
-  if (!to) return;
+  const path = dragging;
+  if (!to || !path) return;
   ev.preventDefault();
   dragging = null;
   markDrop(null);
+  projectDropped = { path, until: performance.now() + 2000 };
   void reorderCheckouts(to.paths).then((took) => { if (!took) renderRail(); });
 }, true);
 
@@ -1114,7 +1136,7 @@ function prMenu(/** @type {import('../snapshot').PrView} */ p, /** @type {HTMLBu
     ['open in worktree', null, () => openPr(p.number, 'worktree')],
     // Greyed where the row offers no press, for the reason the row's chip gives.
     ['handle review', null, p.press.kind === 'refused' ? null : () => startHandleReview(p.number, btn)],
-    ['copy PR number', null, () => { void copyText(String(p.number)).then((ok) => { if (ok) toast(`copied ${p.number}`); }); }],
+    copyRow('copy PR number', String(p.number)),
   ]);
 }
 
@@ -1267,7 +1289,11 @@ function fillPrGroup(/** @type {HTMLElement} */ block, /** @type {HTMLElement} *
     key: 'list',
     sig: 'prlist',
     build: () => el('div', 'prlist'),
-    fill: (/** @type {HTMLElement} */ list) => reconcile(list, prRowItems(prs)),
+    fill: (/** @type {HTMLElement} */ list) => {
+      const late = waited(list);
+      reconcile(list, prRowItems(prs));
+      if (late) arrive(list);
+    },
   });
   reconcile(group, items);
 }
@@ -1545,7 +1571,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
       if (grouped || memberOf.has(id)) setLooseReviews([id], !grouped);
     }
     setSessionOrder(c.path, placed);
-    renderRail();
+    settle(railPlaces, renderRail, id ?? moved.g);
   };
 
   /** Make a row or a group head draggable, and a place to drop.
@@ -1776,8 +1802,8 @@ function askTranscripts(c) {
    (`pal.order`), and a hit that arrives later is added at the end, never in
    between, so a wave of transcript hits grows the list below what you read. */
 /** @type {{ path: string | null, tab: 'all' | 'live' | 'past', sel: number, order: string[],
- *           q: string, sig: string, el: HTMLElement | null, shownSel: number }} */
-const pal = { path: null, tab: 'all', sel: 0, order: [], q: '', sig: '', el: null, shownSel: -1 };
+ *           q: string, sig: string, el: HTMLElement | null, shownSel: number, glide: boolean }} */
+const pal = { path: null, tab: 'all', sel: 0, order: [], q: '', sig: '', el: null, shownSel: -1, glide: false };
 
 /** The query in checkout `c`'s field, as it is matched. */
 const searchQuery = (/** @type {import('./core.js').Target} */ c) => (arcQuery[c.path] || '').trim().toLowerCase();
@@ -1987,6 +2013,7 @@ function paletteEl() {
       // Built here only: every other key reaches `renderPalette`, which builds it.
       const { rows } = paletteRows(c);
       pal.sel = Math.max(0, Math.min(rows.length - 1, pal.sel + (ev.key === 'ArrowDown' ? 1 : -1)));
+      pal.glide = true;
       renderPalette();
     } else if (ev.key === 'Enter') {
       ev.preventDefault();
@@ -2161,6 +2188,9 @@ export function renderPalette() {
 
   const list = /** @type {HTMLElement} */ (box.querySelector('.cpal-list'));
   const kept = list.scrollTop;
+  // Only under the arrow keys: a new list has no cursor that moved.
+  const cursorWas = pal.glide ? markAt(list, '.cpal-row.sel') : null;
+  pal.glide = false;
   const next = document.createDocumentFragment();
   let section = '';
   rows.forEach((r, i) => {
@@ -2194,6 +2224,7 @@ export function renderPalette() {
     list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
     pal.shownSel = pal.sel;
   }
+  slideMark(list, cursorWas, /** @type {HTMLElement | null} */ (list.querySelector('.cpal-row.sel')), 90);
 
   const r = rows[pal.sel];
   const what = r ? `${verb(r)} ${resultName(r)}` : '';
@@ -2503,8 +2534,8 @@ function archivedMenu(/** @type {import('../snapshot').SessionView} */ s) {
     // worktree, so a conversation whose branch is gone can still be branched off.
     ['fork', null, s.has_transcript && agentHere(s) ? () => forkSession(s) : null],
     ['copy', null, [
-      ['name', null, s.agent_name ? () => copyName(s) : null],
-      ['branch', null, sessionBranch(s) ? () => copyBranch(s) : null],
+      copyRow('name', s.agent_name),
+      copyRow('branch', sessionBranch(s)),
     ]],
     ['delete', 'bad', () => deleteSession(s)],
   ];
@@ -2918,8 +2949,8 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
     // its prompt goes, so a turn or a question is never cut off from here.
     ['sleep', null, isSleepable(s) ? () => sleepSession(s) : null],
     ['copy', null, [
-      ['name', null, s.agent_name ? () => copyName(s) : null],
-      ['branch', null, sessionBranch(s) ? () => copyBranch(s) : null],
+      copyRow('name', s.agent_name),
+      copyRow('branch', sessionBranch(s)),
     ]],
     // The worktree, not the session: the row is the only place a worktree is
     // visible, so its workspace-level action lives here too.
@@ -2953,15 +2984,11 @@ export async function editPrs(/** @type {import('../snapshot').SessionView} */ s
   }
 }
 
-/** The name the agent itself knows this session by, on the clipboard.
- *
- *  Not the row's label, which a rename in the rail can change without the agent
- *  hearing of it. For Claude Code it is what `SendMessage` takes, so pasting it
- *  into another session is how two agents find each other; the uuid stopped
- *  being an address once sessions were messaged by name. */
-async function copyName(/** @type {import('../snapshot').SessionView} */ s) {
-  if (s.agent_name && await copyText(s.agent_name)) toast(`copied ${s.agent_name}`);
-}
+/* `copy name` copies the name the agent itself knows the session by, and not the
+   row's label, which a rename in the rail can change without the agent hearing of
+   it. For Claude Code it is what `SendMessage` takes, so pasting it into another
+   session is how two agents find each other; the uuid stopped being an address
+   once sessions were messaged by name. */
 
 /** What the session's directory has checked out (#31).
  *
@@ -2983,16 +3010,6 @@ async function copyName(/** @type {import('../snapshot').SessionView} */ s) {
  */
 function sessionBranch(/** @type {import('../snapshot').SessionView} */ s) {
   return snapshotFor(s.id).workspaces.find((w) => w.id === s.workspace)?.branch || null;
-}
-
-/** Copy it, when there is one.
- *
- *  Offered only when there is: an item that copies an empty string is worse than no
- *  item, which is why `fork` is gated the same way.
- */
-async function copyBranch(/** @type {import('../snapshot').SessionView} */ s) {
-  const branch = sessionBranch(s);
-  if (branch && await copyText(branch)) toast('branch copied');
 }
 
 /** Sessions whose prompt would take a double-escape as "rewind".
