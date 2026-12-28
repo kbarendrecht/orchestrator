@@ -48,6 +48,12 @@ const MAX_RUNS: usize = 20;
 /// poll does not come back as new.
 const MAX_GONE: usize = 500;
 
+/// How many failed tries a rule on red checks makes when it does not say.
+const TRIES: u32 = 3;
+/// How often a rule starts for one PR or one story in a day. Not a setting: it is there
+/// for the loop nobody meant, a rule and a bot that answer each other.
+const MAX_A_DAY: u32 = 10;
+
 /// How many stories wait for their turn at one rule.
 const MAX_WAITING: usize = 100;
 /// How many epics and states a checkout watches. Each is a request a minute.
@@ -214,6 +220,11 @@ pub struct Trigger {
     /// Set on the kinds that watch an epic or a state, and only there.
     #[serde(default)]
     pub watch: Option<Watch>,
+    /// For [`Kind::PrChecksRed`]: give up after this many commits in a row that stayed
+    /// red. **The one trigger that can repeat without its problem ever being gone**: a
+    /// conflict or an open thread has to be solved before it is news again.
+    #[serde(default)]
+    pub tries: Option<u32>,
     #[serde(default)]
     pub off: bool,
 }
@@ -234,6 +245,9 @@ impl Trigger {
         if self.kind.is_clock() {
             let clock = self.clock.as_ref().ok_or("a clock trigger needs a time")?;
             clock.minutes(self.kind)?;
+        }
+        if self.tries.is_some_and(|n| !(1..=10).contains(&n)) {
+            return Err("a rule gives up after 1 to 10 tries".into());
         }
         let what = match self.kind {
             Kind::StoryAdded | Kind::EpicOver => "epic",
@@ -417,9 +431,6 @@ pub struct Rule {
     pub conditions: Vec<Condition>,
     #[serde(rename = "do")]
     pub action: Action,
-    /// Starts for one PR or one story. Checks that go from red to green begin the count
-    /// again. Says nothing about a rule on the clock or on the size of an epic.
-    pub at_most: u32,
 }
 
 /// `automations.json`: the rules, apart from `config.json` so a mistake in one
@@ -436,8 +447,29 @@ pub struct Rules {
     #[serde(default)]
     #[cfg_attr(any(test, feature = "test-util"), ts(type = "number"))]
     pub revision: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "rules_of_any_age")]
     pub rules: Vec<Rule>,
+}
+
+/// A rule once had `at_most`, for all its triggers. Red checks are where it did
+/// something, so that is where the number goes.
+fn rules_of_any_age<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Rule>, D::Error> {
+    let mut all = Vec::<serde_json::Value>::deserialize(d)?;
+    for rule in &mut all {
+        let Some(most) = rule.get("at_most").cloned() else {
+            continue;
+        };
+        let when = rule.get_mut("when").and_then(|w| w.as_array_mut());
+        for t in when.into_iter().flatten().filter_map(|t| t.as_object_mut()) {
+            let red = t.get("type").is_some_and(|k| k == "pr.checks_red");
+            if red && t.get("tries").is_none_or(serde_json::Value::is_null) {
+                t.insert("tries".into(), most.clone());
+            }
+        }
+    }
+    all.into_iter()
+        .map(|r| serde_json::from_value(r).map_err(serde::de::Error::custom))
+        .collect()
 }
 
 /// What became of one event for one rule.
@@ -560,9 +592,13 @@ pub struct Store {
     /// By number, whether the row asked for a re-review.
     #[serde(default)]
     reviews: Option<BTreeMap<u64, bool>>,
-    /// Starts per rule and [`Fire::key`], held against [`Rule::at_most`].
+    /// Starts on red checks per rule and [`Fire::key`], held against [`Trigger::tries`].
     #[serde(default)]
     counts: BTreeMap<Uuid, BTreeMap<String, u32>>,
+    /// Every start per rule and key, with the day it is counted for ([`Facts::today`]),
+    /// held against [`MAX_A_DAY`].
+    #[serde(default)]
+    daily: BTreeMap<Uuid, BTreeMap<String, (u64, u32)>>,
     /// Newest first, per rule.
     #[serde(default)]
     pub runs: BTreeMap<Uuid, Vec<Run>>,
@@ -666,6 +702,8 @@ pub struct Facts {
     pub away_minutes: u64,
     /// Day of the week, Sunday 0, and minute of the day.
     pub clock: Option<(u8, u16)>,
+    /// A number that is another one each day.
+    pub today: u64,
 }
 
 fn minute(hhmm: &str) -> Option<u16> {
@@ -1076,9 +1114,6 @@ impl Rule {
         for t in &self.when {
             t.check()?;
         }
-        if !(1..=10).contains(&self.at_most) {
-            return Err("a rule runs between 1 and 10 times".into());
-        }
         for c in self.conditions.iter().filter(|c| !c.off) {
             c.test.check()?;
             if !self
@@ -1091,6 +1126,13 @@ impl Rule {
             }
         }
         self.action.check(&self.when)
+    }
+
+    /// After how many failed tries it leaves a PR with red checks alone.
+    fn tries(&self) -> u32 {
+        let red = |t: &&Trigger| !t.off && t.kind == Kind::PrChecksRed;
+        let set = self.when.iter().find(red).and_then(|t| t.tries);
+        set.unwrap_or(TRIES)
     }
 
     /// What it listens to. All its triggers share one, which [`Self::check`] holds.
@@ -1488,8 +1530,8 @@ impl Store {
             .unwrap_or(0)
     }
 
-    /// Whether `rule` may start for this event: the attempt it would be, or why not.
-    /// What has no [`Fire::key`] makes no attempts, which is 0.
+    /// Whether `rule` may start for this event: the try it would be, or why not. Only red
+    /// checks are tried again, and every other start is 0.
     pub fn decide(&self, rule: &Rule, fire: &Fire, f: &Facts) -> Result<u32, Outcome> {
         if let Some(why) = rule.refusal(f, fire.subject.as_ref()) {
             return Err(Outcome::Skipped { why });
@@ -1497,36 +1539,47 @@ impl Store {
         let Some(key) = fire.key() else {
             return Ok(0);
         };
+        let red = fire.on == Kind::PrChecksRed;
         let ran = self.count(rule.id, &key);
-        if ran >= rule.at_most {
-            let times = plural(ran.into(), "attempt");
-            return Err(if fire.on == Kind::PrChecksRed {
-                Outcome::Failed {
-                    why: format!("Still red after {times}"),
-                }
-            } else {
-                Outcome::Skipped {
-                    why: format!("{times} made"),
-                }
+        if red && ran >= rule.tries() {
+            let tries = if ran == 1 { "try" } else { "tries" };
+            return Err(Outcome::Failed {
+                why: format!("Still red after {ran} {tries}"),
             });
         }
-        Ok(ran + 1)
+        let daily = self.daily.get(&rule.id).and_then(|d| d.get(&key));
+        if daily.is_some_and(|(day, n)| *day == f.today && *n >= MAX_A_DAY) {
+            return Err(Outcome::Skipped {
+                why: format!("it ran {MAX_A_DAY} times for this today"),
+            });
+        }
+        Ok(if red { ran + 1 } else { 0 })
     }
 
-    /// Count a start **before** the session exists: a crash in between then costs an
-    /// attempt, where the other order would start a second agent.
-    pub fn counted(&mut self, rule: Uuid, key: &str) {
-        *self
-            .counts
-            .entry(rule)
-            .or_default()
-            .entry(key.to_string())
-            .or_default() += 1;
+    /// Count a start **before** the session exists: a crash in between then costs a
+    /// try, where the other order would start a second agent.
+    pub fn counted(&mut self, fire: &Fire, today: u64) {
+        let Some(key) = fire.key() else { return };
+        if fire.on == Kind::PrChecksRed {
+            let of = self.counts.entry(fire.rule).or_default();
+            *of.entry(key.clone()).or_default() += 1;
+        }
+        let of = self.daily.entry(fire.rule).or_default();
+        of.retain(|_, (day, _)| *day == today);
+        of.entry(key).or_insert((today, 0)).1 += 1;
     }
 
-    /// Give the attempt back: nothing started.
-    pub fn uncount(&mut self, rule: Uuid, key: &str) {
-        if let Some(n) = self.counts.get_mut(&rule).and_then(|c| c.get_mut(key)) {
+    /// Give the try back: nothing started.
+    pub fn uncount(&mut self, fire: &Fire) {
+        let Some(key) = fire.key() else { return };
+        if fire.on == Kind::PrChecksRed {
+            let of = self.counts.get_mut(&fire.rule);
+            if let Some(n) = of.and_then(|c| c.get_mut(&key)) {
+                *n = n.saturating_sub(1);
+            }
+        }
+        let of = self.daily.get_mut(&fire.rule);
+        if let Some((_, n)) = of.and_then(|d| d.get_mut(&key)) {
             *n = n.saturating_sub(1);
         }
     }
@@ -1631,6 +1684,7 @@ impl Store {
     pub fn keep_only(&mut self, rules: &Rules) {
         self.runs.retain(|id, _| rules.get(*id).is_some());
         self.counts.retain(|id, _| rules.get(*id).is_some());
+        self.daily.retain(|id, _| rules.get(*id).is_some());
         self.clock.retain(|id, _| rules.get(*id).is_some());
         for (id, runs) in &mut self.runs {
             let Some(rule) = rules.get(*id) else { continue };
@@ -1754,9 +1808,8 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
                 } => {
                     let is = now(*session);
                     let (state, text) = match is.filter(|_| spoken.insert(*session)) {
-                        // Attempt 0 is the clock, or a press on Run now. Neither counts.
-                        Some(Now::Working) if r.at_most > 1 && *attempt > 0 => {
-                            (RunState::Working, format!("Works on attempt {attempt}"))
+                        Some(Now::Working) if *attempt > 1 => {
+                            (RunState::Working, format!("Works on try {attempt}"))
                         }
                         Some(Now::Working) => (RunState::Working, "Works on it".into()),
                         Some(Now::Waking) => {
@@ -1840,6 +1893,7 @@ mod tests {
             base: None,
             clock: None,
             watch: None,
+            tries: None,
             off: false,
         }
     }
@@ -1865,7 +1919,6 @@ mod tests {
                 .map(|test| Condition { test, off: false })
                 .collect(),
             action: action("research"),
-            at_most: 1,
         }
     }
 
@@ -2072,6 +2125,7 @@ mod tests {
             codex: None,
             open: true,
             working: 3,
+            today: 0,
             main_free: false,
             away_minutes: 4,
             clock: Some((1, 14 * 60 + 20)),
@@ -2120,19 +2174,22 @@ mod tests {
     #[test]
     fn a_rule_stops_at_its_limit_and_green_checks_begin_it_again() {
         let mut r = rules(&[Kind::PrChecksRed]);
-        r.rules[0].at_most = 2;
+        r.rules[0].when[0].tries = Some(2);
         let one = r.rules[0].clone();
         let mut s = Store::default();
         s.saw_prs(&r, &[pr(1, Checks::Failing, "a")]);
-        let fire = of(Subject::of_pr(&pr(1, Checks::Failing, "a"), &[]));
+        let fire = Fire {
+            rule: one.id,
+            ..of(Subject::of_pr(&pr(1, Checks::Failing, "a"), &[]))
+        };
         for n in 1..=2 {
             assert_eq!(s.decide(&one, &fire, &Facts::default()), Ok(n));
-            s.counted(one.id, "1");
+            s.counted(&fire, 0);
         }
         let Err(Outcome::Failed { why }) = s.decide(&one, &fire, &Facts::default()) else {
-            panic!("a third attempt was made");
+            panic!("a third try was made");
         };
-        assert_eq!(why, "Still red after 2 attempts");
+        assert_eq!(why, "Still red after 2 tries");
 
         let session = Uuid::new_v4();
         let started = Outcome::Started {
@@ -2147,16 +2204,49 @@ mod tests {
         assert_eq!(view(&r, &s, |_| None).runs[0].text, "Checks are green");
     }
 
-    /// A PR whose checks were green all along keeps its count, or a rule on review
-    /// threads would have no limit.
+    /// Every other trigger starts each time, up to the ceiling of a day. Without one, a
+    /// rule on review threads and a bot that answers it would never end.
     #[test]
-    fn checks_that_never_were_red_reset_nothing() {
-        let r = rules(&[Kind::PrNeedsYou]);
+    fn a_rule_without_red_checks_starts_each_time_until_the_day_is_full() {
+        let r = rule(&[Kind::PrNeedsYou, Kind::PrChecksRed], vec![]);
+        let fire = Fire {
+            rule: r.id,
+            on: Kind::PrNeedsYou,
+            ..of(Subject::of_pr(&pr(1, Checks::Passing, "a"), &[]))
+        };
+        let on = |today| Facts {
+            today,
+            ..Facts::default()
+        };
         let mut s = Store::default();
-        s.saw_prs(&r, &[pr(1, Checks::Passing, "a")]);
-        s.counted(r.rules[0].id, "1");
-        s.saw_prs(&r, &[pr(1, Checks::Passing, "b")]);
-        assert_eq!(s.count(r.rules[0].id, "1"), 1);
+        for _ in 0..MAX_A_DAY {
+            assert_eq!(s.decide(&r, &fire, &on(1)), Ok(0));
+            s.counted(&fire, 1);
+        }
+        assert!(s.decide(&r, &fire, &on(1)).is_err());
+        s.uncount(&fire);
+        assert_eq!(s.decide(&r, &fire, &on(1)), Ok(0), "that one never started");
+        s.counted(&fire, 1);
+        assert_eq!(s.decide(&r, &fire, &on(2)), Ok(0), "a new day");
+        assert_eq!(
+            s.count(r.id, "1"),
+            0,
+            "none of them was a try at red checks"
+        );
+    }
+
+    #[test]
+    fn at_most_in_an_older_file_becomes_the_tries_of_red_checks() {
+        let r: Rules = serde_json::from_value(serde_json::json!({"revision": 4, "rules": [{
+            "id": Uuid::nil(), "name": "r", "on": true, "at_most": 5,
+            "when": [{"type": "pr.conflict"}, {"type": "pr.checks_red", "tries": null}],
+            "do": {"agent": "claude", "prompt": "x"},
+        }]}))
+        .unwrap();
+        let tries: Vec<_> = r.rules[0].when.iter().map(|t| t.tries).collect();
+        assert_eq!(tries, [None, Some(5)]);
+        let back = serde_json::to_value(&r).unwrap();
+        assert!(back["rules"][0].get("at_most").is_none());
     }
 
     #[test]
@@ -2368,7 +2458,6 @@ mod tests {
             "when": [{"type": "pr.checks_red", "base": "main"}],
             "if": [{"type": "usage.claude", "is": "less", "percent": 80}, {"type": "session.none"}],
             "do": {"agent": "claude", "skill": "orchd:fix-pr", "args": "{pr}", "in": "own-worktree"},
-            "at_most": 3,
         }))
         .unwrap();
         assert!(r.check().is_ok());
@@ -2534,9 +2623,9 @@ mod tests {
         );
     }
 
-    /// The conditions hold for the clock too, and "Run at most" does not.
+    /// The conditions hold for the clock too, and a limit on tries does not.
     #[test]
-    fn the_clock_asks_the_conditions_and_makes_no_attempts() {
+    fn the_clock_asks_the_conditions_and_makes_no_tries() {
         let mut r = clock_rule(Kind::ClockAt, "08:00", "", 0);
         r.conditions = vec![Condition {
             test: Test::MainFree,
@@ -2696,7 +2785,7 @@ mod tests {
     }
 
     #[test]
-    fn a_story_answers_its_conditions_and_counts_its_starts() {
+    fn a_story_answers_its_conditions() {
         let epic = |id: &str| Watch {
             id: id.into(),
             name: "Checkout".into(),
@@ -2735,19 +2824,6 @@ mod tests {
             watch: epic("8")
         })
         .is_some());
-
-        let r = story_rule(Kind::StoryAdded, 0);
-        let fire = Fire {
-            rule: r.id,
-            on: Kind::StoryAdded,
-            subject: None,
-            tracked: Some(Tracked::Story(story(1))),
-            waited: None,
-        };
-        let mut s = Store::default();
-        assert_eq!(s.decide(&r, &fire, &f), Ok(1));
-        s.counted(r.id, "sc-1");
-        assert!(s.decide(&r, &fire, &f).is_err());
     }
 
     #[test]

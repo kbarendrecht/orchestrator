@@ -17,7 +17,7 @@ export const options = { clock: '07:59:48' }
 export async function run(t) {
   const every = Array(7).fill(true)
   const rule = (name, type, clock, place) => ({
-    id: randomUUID(), name, on: true, at_most: 1, if: [],
+    id: randomUUID(), name, on: true, if: [],
     when: [{ type, base: null, off: false, clock: { days: every, to: '', hours: 0, ...clock } }],
     do: { agent: 'claude', skill: null, args: '', prompt: `do ${name}`, in: place },
   })

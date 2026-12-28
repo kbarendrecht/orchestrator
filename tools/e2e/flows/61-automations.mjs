@@ -64,7 +64,7 @@ export async function run(t) {
   }
 
   const rule = {
-    id: randomUUID(), name: 'Red', on: true, at_most: 1,
+    id: randomUUID(), name: 'Red', on: true,
     when: [{ type: 'pr.checks_red', base: null, off: false }],
     if: [{ type: 'usage.claude', is: 'less', percent: 80, off: false }],
     do: { agent: 'claude', skill: null, args: '', prompt: 'look at #{pr}', in: 'own-worktree' },

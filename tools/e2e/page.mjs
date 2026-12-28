@@ -670,7 +670,6 @@ try {
     check(await page.textContent('#autocard-when-0 .autoname') === 'At 23:59 every day', 'a clock trigger says its time and its days')
     check(await page.$$eval('#autonext .autoname', (l) => l.map((e) => e.textContent).join()) === Array(5).fill('23:59').join(),
       'the next starts follow what you type')
-    check(await page.$('#autolimit') === null, 'and there is no limit for each pull request')
     await page.click('.autoaddbtn[data-part="when"]')
     check(await page.$('.autooffer[data-key="pr.opened"]') === null, 'a clock rule is not offered a pull request')
     await page.keyboard.press('Escape')
@@ -691,7 +690,7 @@ try {
       const { rules } = (await t.state()).automations
       const id = randomUUID()
       await t.api('POST', '/api/automations', { revision: rules.revision, rules: [...rules.rules, {
-        id, name: 'planner', on: true, at_most: 1, if: [],
+        id, name: 'planner', on: true, if: [],
         when: [{ type: 'story.added', base: null, off: false, watch: { id: '9', name: 'Checkout', over: 0 } }],
         do: { agent: 'claude', skill: null, args: '', prompt: 'plan {story}', in: 'own-worktree' },
       }] })

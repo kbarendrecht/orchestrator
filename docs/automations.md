@@ -54,7 +54,10 @@ This file holds what was decided and what was proven. What is open is in
 - A session that the rule started itself gets the next line at its prompt. From the
   moment you type in that session, it is yours and the rule leaves it alone.
 - A rule never types into a session that you have open. The run is "skipped".
-- Checks that go from red to green start the count of "Run at most" again.
+- "Checks turn red" gives up after a number of failed tries in a row, 3 unless you choose
+  another. Green checks start that count again.
+- No other trigger has a limit to choose. Each starts again only after its problem was
+  gone. 10 starts in a day for one pull request or story is the most, against a loop.
 - `fix-pr` and `handle-review` run only on your own open PR, in its own worktree.
 - Your own skills run only on Claude.
 - "Run now" ignores the conditions and asks which PR or review.
@@ -72,7 +75,7 @@ This file holds what was decided and what was proven. What is open is in
   and says the time.
 - A new session each time, in a new worktree or in main. Never the last one again.
 - It does not start while its last session works or waits on you. The run is "skipped".
-- "Run at most" does not count here. A new or changed rule starts from now.
+- A new or changed rule starts from now.
 
 ## Stories, approved by the user on 2026-12-26
 
@@ -95,7 +98,7 @@ This file holds what was decided and what was proven. What is open is in
 - **With a real Claude (2.1.355) and a real Codex (0.166.0):** a prompt and the skill
   `orchd:review`, and the clock, with a missed time and a last session that still works.
 - **With a real Claude:** the usage from the status line and a condition on it, the second
-  attempt, the wake for the third, and stories: two new ones, one after the other, each in
+  try, the wake for the third, and stories: two new ones, one after the other, each in
   its own worktree and branch, and one run for an epic.
 - **With a real Shortcut and a fake agent:** the epics and states to choose from, the
   baseline of every state, one run for a new story, for one of yours and for an epic over

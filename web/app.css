@@ -1912,11 +1912,6 @@ button.autolast:hover{background:var(--raised)}
   background:var(--raised);color:var(--text);font-size:var(--t-body);font-weight:500;
 }
 .autoaddbtn:hover{background:var(--line)}
-.autolim{
-  display:flex;align-items:center;gap:10px;margin-top:26px;padding-top:18px;
-  border-top:1px solid var(--line-soft);color:var(--dim);font-size:var(--t-body);
-}
-.autolim .autoin{width:110px}
 .autonext{margin-top:26px;padding-top:18px;border-top:1px solid var(--line-soft)}
 .autonext h2{margin:0 0 10px;font-size:var(--t-title);font-weight:600;color:var(--text)}
 .autotimes{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}

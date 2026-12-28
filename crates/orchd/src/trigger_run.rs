@@ -73,9 +73,7 @@ async fn run(app: &Arc<AppState>, fire: Fire) -> bool {
         .await
         .with_triggers("a rule decided", |s, _| {
             let attempt = s.decide(&rule, &fire, &facts)?;
-            if let Some(key) = &key {
-                s.counted(rule.id, key);
-            }
+            s.counted(&fire, facts.today);
             Ok(attempt)
         });
     let outcome = match decided {
@@ -88,12 +86,10 @@ async fn run(app: &Arc<AppState>, fire: Fire) -> bool {
                 green: false,
             },
             Err(e) => {
-                if let Some(key) = &key {
-                    app.inner
-                        .write()
-                        .await
-                        .with_triggers("a rule did not start", |s, _| s.uncount(rule.id, key));
-                }
+                app.inner
+                    .write()
+                    .await
+                    .with_triggers("a rule did not start", |s, _| s.uncount(&fire));
                 // Memory comes back. Without this one full moment failed a whole queue.
                 let full = e.downcast_ref::<crate::headroom::NoRoom>().is_some();
                 if full && fire.waited.is_some() {
@@ -296,6 +292,7 @@ async fn facts(app: &Arc<AppState>, rule: &Rule, fire: &Fire) -> Facts {
         main_free: main.live.is_empty() && main.waiting.is_none(),
         away_minutes: now_ms().saturating_sub(app.here_ms.load(Ordering::Relaxed)) / 60_000,
         clock: crate::proc::local_time().map(|t| (t.weekday, t.minute)),
+        today: now / 86_400,
     }
 }
 

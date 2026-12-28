@@ -40,7 +40,7 @@ export async function run(t) {
   const typed = (line) => t.agentLog().split(`turn: ${line}`).length - 1
 
   const rule = (name, extra) => ({
-    id: randomUUID(), name, on: true, at_most: 3,
+    id: randomUUID(), name, on: true,
     when: [{ type: 'pr.checks_red', base: null, off: false }], if: [],
     do: { agent: 'claude', skill: null, args: '', prompt: 'look at #{pr}', in: 'own-worktree' },
     ...extra,
@@ -56,14 +56,14 @@ export async function run(t) {
   await until('the review queue', async () => (await t.state()).reviews.state === 'ok')
   await t.api('POST', '/api/automations', { revision: 0, rules: [red, review] })
 
-  // Its own session, at its prompt: the second attempt is typed there.
+  // Its own session, at its prompt: the second try is typed there.
   set(1, 'FAILURE', 'a')
   const first = await ran(1, 1)
   await until('the first line', async () => typed('look at #1') === 1)
   await t.settled(first.session)
   set(1, 'FAILURE', 'b')
   const second = await ran(1, 2)
-  assert.equal(second.session, first.session, 'the second attempt goes on in the same session')
+  assert.equal(second.session, first.session, 'the second try goes on in the same session')
   await until('the second line', async () => typed('look at #1') === 2)
   await t.settled(first.session)
 

@@ -592,12 +592,7 @@ upstream: string | null,
  */
 fork: string | null, };
 
-export type Rule = { id: string, name: string, on: boolean, when: Array<RuleTrigger>, if: Array<RuleCondition>, do: RuleAction, 
-/**
- * Starts for one PR or one story. Checks that go from red to green begin the count
- * again. Says nothing about a rule on the clock or on the size of an epic.
- */
-at_most: number, };
+export type Rule = { id: string, name: string, on: boolean, when: Array<RuleTrigger>, if: Array<RuleCondition>, do: RuleAction, };
 
 /**
  * The one thing a rule does: a skill with its arguments, or a prompt.
@@ -688,7 +683,13 @@ clock: RuleSchedule | null,
 /**
  * Set on the kinds that watch an epic or a state, and only there.
  */
-watch: RuleWatch | null, off: boolean, };
+watch: RuleWatch | null, 
+/**
+ * For [`Kind::PrChecksRed`]: give up after this many commits in a row that stayed
+ * red. **The one trigger that can repeat without its problem ever being gone**: a
+ * conflict or an open thread has to be solved before it is news again.
+ */
+tries: number | null, off: boolean, };
 
 /**
  * The epic or the state a trigger watches. The name is for the page, which cannot ask

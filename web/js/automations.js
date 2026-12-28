@@ -60,14 +60,21 @@ const GLYPH = {
 const BASE = { label: 'Base branch', key: 'base' };
 const into = (/** @type {any} */ t) => (t.base ? ` for ${t.base}` : '');
 
-/** @type {(kind: Kind, glyph: string, name: string, about: string) => Def} */
-const trigger = (kind, glyph, name, about) => ({
+/** The keys every trigger has. All of them, as the daemon writes them back: a rule you just
+ *  saved is compared with that. */
+const BLANK = { base: null, clock: null, watch: null, tries: null, off: false };
+
+/** @type {(kind: Kind, glyph: string, name: string, about: string, fields?: Field[], start?: object) => Def} */
+const trigger = (kind, glyph, name, about, fields = [], start = {}) => ({
   group: kind === 'review.requested' ? 'Reviews' : 'Pull requests',
   glyph, name, about,
   say: (t) => name + into(t),
-  fields: [BASE],
-  make: () => ({ type: kind, base: null, clock: null, watch: null, off: false }),
+  fields: [BASE, ...fields],
+  make: () => ({ ...BLANK, type: kind, ...start }),
 });
+
+/** @type {Field} */
+const TRIES = { label: 'Give up after', key: 'tries', options: [1, 2, 3, 5, 10].map((n) => [n, n === 1 ? '1 failed try' : `${n} failed tries in a row`]) };
 
 const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
@@ -85,7 +92,7 @@ const clock = (kind, name, about, start, fields, say) => ({
   group: 'Clock', glyph: 'clock', name, about, fields,
   say: (t) => `${say(t.clock)} ${daysSay(t.clock.days)}`,
   make: () => ({
-    type: kind, base: null, watch: null, off: false,
+    ...BLANK, type: kind,
     clock: { days: WEEK.map((_, i) => i < 5), from: '08:00', to: '', hours: 0, ...start },
   }),
 });
@@ -95,7 +102,7 @@ const watched = (/** @type {{ watch?: Watch | null }} */ c) => c.watch?.name || 
 /** @type {(kind: Kind, glyph: string, name: string, about: string, fields: Field[], say: (t: Trigger) => string) => Def} */
 const story = (kind, glyph, name, about, fields, say) => ({
   group: 'Stories', glyph, name, about, fields, say,
-  make: () => ({ type: kind, base: null, clock: null, watch: fields.length ? { id: '', name: '', over: 10 } : null, off: false }),
+  make: () => ({ ...BLANK, type: kind, watch: fields.length ? { id: '', name: '', over: 10 } : null }),
 });
 
 /** @type {Field} */
@@ -104,7 +111,7 @@ const EPIC = { label: 'Epic', key: 'watch', pick: 'epics' };
 /** @type {Record<Kind, Def>} */
 const TRIGGERS = {
   'pr.opened': trigger('pr.opened', 'pr', 'A pull request opens', 'Also when a draft becomes ready'),
-  'pr.checks_red': trigger('pr.checks_red', 'red', 'Checks turn red', 'On a commit they were not red on before'),
+  'pr.checks_red': trigger('pr.checks_red', 'red', 'Checks turn red', 'On a commit they were not red on before', [TRIES], { tries: 3 }),
   'pr.needs_you': trigger('pr.needs_you', 'msg', 'Review threads wait on me', 'A reviewer wrote on my pull request'),
   'pr.conflict': trigger('pr.conflict', 'conflict', 'A conflict appears', 'The pull request no longer merges'),
   'pr.merged': trigger('pr.merged', 'merge', 'A pull request merges', 'One with a worktree or a session here'),
@@ -746,7 +753,7 @@ async function remove(/** @type {string} */ at, /** @type {Rule} */ r) {
 function newRule(/** @type {string} */ at) {
   void leave(() => {
     edit(at, {
-      id: crypto.randomUUID(), name: 'New rule', on: true, when: [], if: [], at_most: 1,
+      id: crypto.randomUUID(), name: 'New rule', on: true, when: [], if: [],
       do: { agent: 'claude', skill: null, args: '', prompt: '', in: 'own-worktree' },
     });
     openAdd('when');
@@ -862,8 +869,6 @@ function drawCards() {
     out.push(add);
   }
   if (onClock(d)) out.push(startsBox(d));
-  // An epic goes over its number again only after it was under it.
-  else if (source(d) !== 'epic') out.push(limitBox(d));
   $('autocards').replaceChildren(...out);
 }
 
@@ -880,22 +885,6 @@ function startsBox(/** @type {Rule} */ d) {
   }));
   box.append(el('h2', null, 'Next starts'), next.length ? list : el('p', 'autohint', 'No start. Choose a day and a time like 08:00.'));
   return box;
-}
-
-function limitBox(/** @type {Rule} */ d) {
-  const most = el('select', 'autoin');
-  most.id = 'autolimit';
-  most.setAttribute('aria-label', 'Run at most');
-  for (const v of [...new Set([1, 2, 3, 5, d.at_most])].sort((a, b) => a - b)) {
-    const o = el('option', null, v === 1 ? 'once' : `${v} times`);
-    o.value = String(v);
-    most.append(o);
-  }
-  most.value = String(d.at_most);
-  most.onchange = () => { d.at_most = Number(most.value); moved(); };
-  const lim = el('div', 'autolim');
-  lim.append('Run at most', most, source(d) === 'story' ? 'for each story' : 'for each pull request');
-  return lim;
 }
 
 function card(/** @type {Rule} */ d, /** @type {Part} */ part, /** @type {number} */ i) {
@@ -1085,6 +1074,7 @@ function drawSettings(d, at, side) {
       if (it.type !== 'story.added') form.append(el('p', 'autohint', 'If the app is closed at that moment, the rule does not start later. You can start it yourself from its runs.'));
       else form.append(el('p', 'autohint', 'It does nothing for a story that came while the app was closed.'));
     }
+    if (it.type === 'pr.checks_red') form.append(el('p', 'autohint', 'A try is one start of this rule. If the checks are red again on the next commit, that is the next try. Green checks start the count again.'));
     if (it.type.startsWith('usage.')) form.append(...usageNow(it.type === 'usage.claude' ? 'claude' : 'codex'));
     if (at.part === 'if') form.append(el('p', 'autohint', 'If this is not true, the rule does not start.'));
   }

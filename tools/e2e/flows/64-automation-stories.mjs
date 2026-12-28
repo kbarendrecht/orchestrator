@@ -29,7 +29,7 @@ export async function run(t) {
 
   const watch = { id: '9', name: 'Checkout', over: 0 }
   const rule = (name, type, extra, prompt, place) => ({
-    id: randomUUID(), name, on: true, at_most: 1, if: [],
+    id: randomUUID(), name, on: true, if: [],
     when: [{ type, base: null, off: false, watch, ...extra }],
     do: { agent: 'claude', skill: null, args: '', prompt, in: place },
   })
