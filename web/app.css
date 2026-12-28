@@ -607,17 +607,18 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
    headings that used to stick beneath it at `top:26px` are gone, and with them the
    offset that kept the two from overlapping. */
 .co-head{
-  display:flex;align-items:center;gap:6px;width:100%;
-  padding:10px 15px 3px 12px;position:sticky;top:0;z-index:3;
+  display:flex;align-items:center;gap:6px;width:100%;text-align:left;
+  padding:8px 18px 6px 13px;position:sticky;top:0;z-index:3;
   background:var(--panel-ground,var(--surface));
 }
-/* Grabbable, because the whole strip is the drag handle. `:active` is the only
-   feedback a drag gets before the browser takes over. */
-.co-head[draggable="true"]{cursor:grab}
-.co-head[draggable="true"]:active{cursor:grabbing}
-/* Folded: the strip is all there is, so it gets the room the block's top padding
-   was giving it. */
-.co-head.folded{padding-bottom:8px}
+/* The hover fill, on the session rows' shape. A layer of its own, because the
+   head's own background has to stay opaque over the rows passing under it. */
+.co-head::before{
+  content:'';position:absolute;inset:2px 8px 0;border-radius:var(--r);z-index:-1;
+  transition:background .12s;
+}
+.co-head:hover::before,.co-head[data-menu-open]::before{background:var(--hover)}
+.co-head[data-menu-open]::before{box-shadow:inset 0 0 0 1px var(--faint-solid)}
 /* The rows under a head fold away rather than vanish (`setFolded` in rail.js):
    the grid row goes to `0fr`, so the height animates to its real value, and
    the inner box clips what is past it. */
@@ -627,11 +628,11 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 @media (prefers-reduced-motion:reduce){.co-body{transition:none}}
 .cofold{
   flex:0 0 auto;display:flex;align-items:center;justify-content:center;
-  width:16px;height:16px;color:var(--ghost);background:none;border:0;cursor:pointer;
+  width:16px;height:16px;color:var(--ghost);
 }
-.cofold:hover{color:var(--text)}
+.co-head:hover .cofold{color:var(--text)}
 .cofold .caretr{display:inline-block;transition:transform .13s;line-height:0}
-.cofold[aria-expanded="true"] .caretr{transform:rotate(90deg)}
+.co-head[aria-expanded="true"] .caretr{transform:rotate(90deg)}
 .co-count{
   font-family:var(--sans);font-size:var(--t-label);color:var(--faint-solid);
   margin-left:auto;white-space:nowrap;
@@ -668,11 +669,10 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
   font-family:var(--label);font-size:var(--t-body);font-weight:550;
   letter-spacing:0;color:var(--dim);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  background:none;border:0;padding:0;cursor:pointer;text-align:left;min-width:0;
+  min-width:0;
 }
 /* The checkout you are in, which is the one every other pane is describing. */
-.co-name[aria-current="true"]{color:var(--text)}
-.co-name:hover{color:var(--text)}
+.co-head[aria-current="true"] .co-name,.co-head:hover .co-name{color:var(--text)}
 .co-head.down .co-name{color:var(--faint-solid);text-decoration:line-through}
 .co-clash{
   font-family:var(--sans);font-size:var(--t-label);color:var(--bad);

@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { leave, EASE_OUT, $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
+import { leave, EASE_OUT, $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -960,54 +960,32 @@ function inCheckout(s) {
  *  @param {import('./core.js').Target} c
  */
 function checkoutHead(c) {
-  /* A row, not a button, because it holds three controls: the fold, the name and
-     the drag. The *name* is the button — it is the only way to reach a checkout
-     whose sessions have all finished, so keyboard and screen-reader users need it
-     as much as anyone, and `aria-current` is the fact a screen reader gets where a
-     sighted reader gets the brighter text. */
-  const head = el('div', 'co-head');
+  /* One button, like `groupHead`: a press anywhere on the strip folds or opens the
+     project. Going to a project is what its session rows are for. */
+  const head = el('button', 'co-head');
+  head.type = 'button';
+  // What the top strip used to say: this is where the repository lives now.
   head.title = repoSummary(c);
   const shut = folded.has(c.path);
-  if (shut) head.classList.add('folded');
   if (!c.live) head.classList.add('down');
+  head.setAttribute('aria-expanded', String(!shut));
+  head.setAttribute('aria-current', String(c.path === activeCheckout().path));
+  head.onclick = () => setFolded(c.path, !shut);
 
-  /* Fold a checkout away. With three or four open the rail is longer than the
-     window, and this is how you park the one you are not working in. Its own
-     control rather than a click on the name, because the name already means "go
-     there" and one gesture cannot mean both. */
-  const fold = el('button', 'cofold');
-  fold.type = 'button';
-  fold.setAttribute('aria-expanded', String(!shut));
-  fold.title = shut ? 'Show this checkout' : 'Fold this checkout away';
-  const turn = fold.appendChild(caret());
+  const turn = head.appendChild(el('span', 'cofold')).appendChild(caret());
   /* A new head after every fold, so the caret's own transition would never run:
      it starts where it was and turns on the next frame. */
   if (turning.delete(c.path)) {
     turn.style.transform = shut ? 'rotate(90deg)' : 'none';
     requestAnimationFrame(() => { void turn.offsetWidth; turn.style.transform = ''; });
   }
-  fold.onclick = (ev) => { ev.stopPropagation(); setFolded(c.path, !shut); };
-  head.appendChild(fold);
-  /* The whole strip folds on a double-click as well. The caret is still the
-     control — this is the gesture people try on a header that looks like a folder,
-     and it cost nothing to answer. A *single* click stays "go there": the name
-     already means that, and one gesture cannot mean both. */
-  head.ondblclick = () => setFolded(c.path, !shut);
 
   /* Hidden from a screen reader: the name beside it says the same, in full. */
   const badge = checkoutBadge(c);
   badge.setAttribute('aria-hidden', 'true');
   head.appendChild(badge);
 
-  const name = el('button', 'co-name', c.name);
-  name.type = 'button';
-  /* Both the row and the name, because a title on the row is shown only where no
-     child has one of its own, and the name fills most of the row. What it says is
-     what the top strip used to: this is where the repository lives now. */
-  name.title = repoSummary(c);
-  name.setAttribute('aria-current', String(c.path === activeCheckout().path));
-  name.onclick = () => { enterCheckout(c); };
-  head.appendChild(name);
+  head.appendChild(el('span', 'co-name', c.name));
 
   if (c.clash) {
     /* Two daemons polling one repository cannot see each other's fix runs, and

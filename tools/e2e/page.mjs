@@ -1405,6 +1405,41 @@ try {
   ).then(() => true, () => false)
   check(unfrozen, 'a drag that never ended does not freeze the rail\'s highlight')
 
+  /* **A project's head is one control, like a group's.** Its fill shows anywhere on
+     the strip, and one click folds or opens it: on the name, and on the empty end. */
+  await page.evaluate(async () => {
+    const core = await import('/js/core.js')
+    const rail = await import('/js/rail.js')
+    core.setCheckouts([...core.CHECKOUTS, { ...core.CHECKOUTS[0], path: '/nowhere/two', name: 'two', live: false }])
+    rail.render()
+  })
+  const projectHead = page.locator('#rail .co-head').first()
+  const headState = () => projectHead.evaluate((h) => ({
+    open: h.getAttribute('aria-expanded'),
+    shut: !!h.parentElement?.querySelector('.co-body.shut'),
+  }))
+  await page.mouse.move(700, 400)
+  const fillOf = () => projectHead.evaluate((h) => getComputedStyle(h, '::before').backgroundColor)
+  const restFill = await fillOf()
+  await projectHead.hover()
+  const headLit = await until('the project head to light up', async () => (await fillOf()) !== restFill || null, { timeout: 3000 })
+    .then(() => true, () => false)
+  const headBefore = await headState()
+  await projectHead.locator('.co-name').click()
+  const headFolded = await headState()
+  const headBox = await projectHead.boundingBox()
+  await page.waitForTimeout(600) // two separate clicks, never a double one
+  await projectHead.click({ position: { x: (headBox?.width ?? 0) - 12, y: (headBox?.height ?? 0) / 2 } })
+  const headOpened = await headState()
+  check(headLit && headBefore.open === 'true' && !headBefore.shut && headFolded.open === 'false' && headFolded.shut
+    && headOpened.open === 'true' && !headOpened.shut,
+    `a project head lights up on hover and one click folds or opens it, got ${JSON.stringify({ headLit, headBefore, headFolded, headOpened })}`)
+  await page.evaluate(async () => {
+    const core = await import('/js/core.js')
+    core.setCheckouts(core.CHECKOUTS.filter((c) => c.path !== '/nowhere/two'))
+    ;(await import('/js/rail.js')).render()
+  })
+
   /* **A dragged project shows where it lands, and can land last.** A drop used to
      mean "above the header under the pointer", with nothing drawn and no way to
      the bottom. Two closed projects are put beside the real one in the page only,
