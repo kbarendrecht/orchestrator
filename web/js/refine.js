@@ -30,7 +30,7 @@
 
 import * as PrTab from './prtab.js';
 import { chartEl } from './chart.js';
-import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, toast } from './core.js';
+import { $, activeCheckout, callOn, checkoutOf, currentSession, el, getOn, refineWaiting, reason, slideMark, toast } from './core.js';
 import { detailEl, langFor, lineTokens, paintRanges } from './source.js';
 import { parse } from './markdown.js';
 import { paintMarkdown } from './viewer.js';
@@ -304,6 +304,9 @@ export function renderTabs() {
   const sig = JSON.stringify([s.id, on, !!s.refine, open, starting, refineWaiting(s), prs]);
   if (strip.dataset.sig === sig) return;
   strip.dataset.sig = sig;
+  // The highlight slides to the new tab, but only within one session's tabs.
+  const was = strip.dataset.sid === s.id ? strip.querySelector('[aria-pressed="true"]')?.getBoundingClientRect() : null;
+  strip.dataset.sid = s.id;
   strip.replaceChildren();
   const label = { agent: 'Agent', refine: 'Refine', prs: 'PRs' };
   /** @type {Tab[]} */
@@ -325,6 +328,7 @@ export function renderTabs() {
     if (tab === 'prs' && prs) b.appendChild(el('span', 'ctxn', String(prs)));
     b.onclick = () => { choose(s, tab); };
     strip.appendChild(b);
+    if (on === tab) slideMark(strip, was, b);
   }
 }
 

@@ -2549,6 +2549,33 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 }
 .toast-act:hover{background:var(--hover)}
 
+/* ---------- motion (core.js: growIn, foldOut, slideMark, rollCount, refuse) ----------
+   The animations are run from script, on nodes that already hold their end
+   state; what is here is what they need to be laid out right while they run. */
+/* A row folding away is gone as far as the pointer is concerned. */
+.leaving{pointer-events:none}
+/* The copy of a segmented control's highlight that slides to the new choice. It
+   sits under the labels, which `isolation` lets it do without the labels being
+   positioned; the chosen button shows no fill of its own until it lands. */
+.fnmode,.cpal-tabs{position:relative;isolation:isolate}
+.slidemark{position:absolute;z-index:-1;pointer-events:none}
+.fnmode>.slid,.cpal-tab.slid{background:none !important;box-shadow:none !important}
+/* One box per digit, clipped, so a changed digit can come in from above or below. */
+.rolls{display:inline-flex;overflow:hidden}
+.rolls>.dg{display:inline-block}
+/* A menu grows from the corner the script names in `transform-origin`.
+   `backwards` and not `both`: a transform left on it would make it the containing
+   block of its `position:fixed` submenus. The closing copy is `.fading`. */
+.ctxmenu:not([hidden]):not(.fading){animation:menupop .14s cubic-bezier(.2,.8,.2,1) backwards}
+@keyframes menupop{from{opacity:0;transform:scale(.96)}}
+.ctxmenu.fading{pointer-events:none}
+/* A field that cannot be submitted as it is, and the line saying why. */
+.refused,.refused:focus{border-color:var(--bad) !important}
+.dlghint{margin-top:6px;font-size:var(--t-meta);color:var(--bad)}
+.dlghint:empty{display:none}
+.notebox-hint.bad{color:var(--bad)}
+@media (prefers-reduced-motion:reduce){.ctxmenu:not([hidden]){animation:none}}
+
 /* Update nudge: a quiet pill top-centre, out of the way but not a toast that
    vanishes before you act on it. */
 .updatebar{

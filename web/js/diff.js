@@ -6,7 +6,7 @@
 // knows about strings and nothing about changesets. Three other modules wanted
 // it and none of them wanted a diff.
 
-import { $, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
+import { $, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, rollCount, slideMark, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
 import * as Editor from './editor.js';
 import * as Find from './find.js';
 import * as FileView from './fileview.js';
@@ -329,8 +329,12 @@ function renderFiles() {
   const panes = $('filepanes');
 
   $('filesname').textContent = diffState.open ? 'Changeset' : MODES[mode].title;
+  const wasOn = /** @type {HTMLElement | null} */ (document.querySelector('#filestitle[aria-pressed="true"], #filestree[aria-pressed="true"]'));
+  const was = wasOn?.getBoundingClientRect();
   $('filestitle').setAttribute('aria-pressed', String(!tree));
   $('filestree').setAttribute('aria-pressed', String(tree));
+  const nowOn = tree ? $('filestree') : $('filestitle');
+  if (wasOn && wasOn !== nowOn && wasOn.parentElement) slideMark(wasOn.parentElement, was, nowOn);
   // The changeset is what the open diff steps through, so it has no other view.
   $('filestree').hidden = diffState.open;
 
@@ -372,7 +376,7 @@ function renderFiles() {
   const total = counted ? files.length : (w.changed_total ?? files.length);
   /* The toggle's count, from the one list both views count. Nothing for none, so
      the toggle is one width in both. */
-  $('filescount').textContent = total ? String(total) : '';
+  rollCount($('filescount'), total, `files:${wsId}:${diffState.open ? 'set' : mode}`, '');
 
   if (tree) {
     $('filesfoot').textContent = Tree.render(panes, w.id, known || [], renderFiles);

@@ -678,6 +678,179 @@ export function tick() {
   }
 }
 
+/* ---------------------------------------------------------------------------
+ * Motion
+ *
+ * **Every animation here is the Web Animations API on a node that already holds
+ * its final state**, never a class that must be taken off again. A pane that is
+ * rebuilt mid-animation then shows the end state rather than a half-applied
+ * class, and an animation the engine drops costs a frame of motion, not a row
+ * stuck at height zero. Each one checks `stillMotion` and does nothing under it.
+ * ------------------------------------------------------------------------- */
+
+/** Whether the person asked for less motion. Read per call: the setting can
+ *  change while the app runs. */
+export const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const EASE_OUT = 'cubic-bezier(.2,.8,.2,1)';
+const SPRING = 'cubic-bezier(.34,1.4,.64,1)';
+
+/** A block's place in the flow, and nothing: the two ends `growIn` and `foldOut`
+ *  run between. **`min-height` and the parent's gap are in it**, because a
+ *  `.sess` row has a min-height that holds `height:0` open, and a flex column's
+ *  gap would make the last 8px jump. The gap is taken back on whichever side the
+ *  block has a neighbour.
+ *  @param {HTMLElement} node @param {Keyframe} [from] */
+function flowEnds(node, from = {}) {
+  const cs = getComputedStyle(node);
+  const up = node.parentElement ? getComputedStyle(node.parentElement) : null;
+  const gap = up && /flex|grid/.test(up.display) ? parseFloat(up.rowGap) || 0 : 0;
+  const lead = node.previousElementSibling ? gap : 0;
+  const trail = !lead && node.nextElementSibling ? gap : 0;
+  /** @type {Keyframe} */
+  const full = {
+    height: `${node.getBoundingClientRect().height}px`, minHeight: cs.minHeight,
+    paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom,
+    marginTop: cs.marginTop, marginBottom: cs.marginBottom, opacity: 1,
+  };
+  /** @type {Keyframe} */
+  const none = {
+    height: '0px', minHeight: '0px', paddingTop: '0px', paddingBottom: '0px',
+    marginTop: `${parseFloat(cs.marginTop) - lead}px`, marginBottom: `${parseFloat(cs.marginBottom) - trail}px`,
+    opacity: 0, ...from,
+  };
+  // `from` holds a transform or a filter, and both end at `none`.
+  for (const k of Object.keys(from)) full[k] = 'none';
+  return { full, none };
+}
+
+/** Open a block that was just inserted from nothing to its own height.
+ *  @param {HTMLElement} node @param {number} [ms] @param {Keyframe} [from] */
+export function growIn(node, ms = 220, from = {}) {
+  if (stillMotion() || !node.isConnected) return;
+  const { full, none } = flowEnds(node, from);
+  node.style.overflow = 'hidden';
+  node.animate([none, full], { duration: ms, easing: EASE_OUT })
+    .finished.catch(() => {}).finally(() => { node.style.overflow = ''; });
+}
+
+/** Fold a block away and then remove it. **It is `inert` from the first frame**:
+ *  a row on its way out must not take a click meant for the row sliding up
+ *  under the pointer. `.leaving` is how `reconcile` knows to step over it.
+ *  @param {HTMLElement} node @param {number} [ms] */
+export function foldOut(node, ms = 180) {
+  if (stillMotion() || !node.isConnected || !node.getClientRects().length) {
+    node.remove();
+    return;
+  }
+  const { full, none } = flowEnds(node);
+  node.classList.add('leaving');
+  node.inert = true;
+  node.style.overflow = 'hidden';
+  node.animate([full, none], { duration: ms, easing: 'ease-in', fill: 'forwards' })
+    .finished.catch(() => {}).finally(() => node.remove());
+}
+
+/** The highlight of a segmented control, slid from where it was to `to`.
+ *
+ *  A copy of the highlight rather than one persistent pill, because two of the
+ *  three controls rebuild their buttons on change (`grill.renderTabs`) and a
+ *  pill would be one more child every rebuild has to know about. The copy takes
+ *  `to`'s own fill and shadow, so it needs no colour of its own, and `to` shows
+ *  none while it runs (`.slid`). The box is `isolation:isolate` in the
+ *  stylesheet, which is what lets the copy sit under the labels at `z-index:-1`.
+ *  @param {HTMLElement} box @param {DOMRect | null | undefined} from @param {HTMLElement | null | undefined} to */
+export function slideMark(box, from, to) {
+  if (!from || !to || stillMotion() || !to.isConnected) return;
+  const at = to.getBoundingClientRect();
+  if (!from.width || !at.width || (Math.abs(at.left - from.left) < 1 && Math.abs(at.width - from.width) < 1)) return;
+  for (const old of box.querySelectorAll(':scope > .slidemark')) old.remove();
+  const b = box.getBoundingClientRect();
+  const cs = getComputedStyle(to);
+  const mark = el('span', 'slidemark');
+  Object.assign(mark.style, {
+    left: `${at.left - b.left - box.clientLeft + box.scrollLeft}px`,
+    top: `${at.top - b.top - box.clientTop}px`,
+    width: `${at.width}px`, height: `${at.height}px`,
+    background: cs.backgroundColor, boxShadow: cs.boxShadow, borderRadius: cs.borderRadius,
+  });
+  box.appendChild(mark);
+  to.classList.add('slid');
+  mark.animate([
+    { transform: `translateX(${from.left - at.left}px)`, width: `${from.width}px` },
+    { transform: 'none', width: `${at.width}px` },
+  ], { duration: 200, easing: EASE_OUT }).finished.catch(() => {}).finally(() => {
+    mark.remove();
+    to.classList.remove('slid');
+  });
+}
+
+/** The last number each counter showed, by what it counts, so a change rolls and
+ *  a counter that now counts something else does not. */
+const counted = new Map();
+
+/** Write `n` into `node`, rolling the digits that changed.
+ *
+ *  **One span per digit, so `textContent` is still the number**: e2e and the
+ *  paint checks read these counters as text, and a drum of ten digits per place
+ *  would read as `0123456789`. A changed digit comes in from below when the count
+ *  grows and from above when it shrinks. `key` names what is counted — the same
+ *  node can count another workspace's files a moment later, and that is a
+ *  different number, not a change. `zero` is the word a counter shows for none.
+ *  @param {HTMLElement} node @param {number} n @param {string} key @param {string} [zero] */
+export function rollCount(node, n, key, zero = undefined) {
+  const was = counted.get(key);
+  counted.set(key, n);
+  if (!n && zero !== undefined) {
+    node.textContent = zero;
+    return node;
+  }
+  const text = String(n);
+  node.replaceChildren(...[...text].map((d) => el('span', 'dg', d)));
+  node.classList.add('rolls');
+  if (was === undefined || was === n || stillMotion()) return node;
+  const old = String(was);
+  // Out of the zero word every digit is new, `0` included.
+  const fromWord = !was && zero !== undefined;
+  [...node.children].forEach((d, i) => {
+    const j = old.length - text.length + i;
+    if (!fromWord && j >= 0 && old[j] === text[i]) return;
+    d.animate([
+      { transform: `translateY(${n > was ? 100 : -100}%)`, opacity: 0 },
+      { transform: 'none', opacity: 1 },
+    ], { duration: 380, easing: SPRING });
+  });
+  return node;
+}
+
+/** What a refused field's hint said before the refusal took it over. */
+const hintWas = new WeakMap();
+
+/** A field that cannot be submitted as it is: it shakes, turns red, and `hint`
+ *  says why, until the next keystroke in it.
+ *
+ *  It replaces a toast saying the same thing, which reported the refusal at the
+ *  bottom of the window, away from the field the fix goes into.
+ *  @param {HTMLElement} field @param {string} why @param {HTMLElement} hint */
+export function refuse(field, why, hint) {
+  if (!field.classList.contains('refused')) hintWas.set(hint, hint.textContent);
+  field.classList.add('refused');
+  hint.textContent = why;
+  hint.classList.add('bad');
+  field.focus();
+  if (!stillMotion()) {
+    field.animate([
+      { transform: 'none' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(5px)' },
+      { transform: 'translateX(-3px)' }, { transform: 'translateX(2px)' }, { transform: 'none' },
+    ], { duration: 360, easing: 'cubic-bezier(.36,.07,.19,.97)' });
+  }
+  field.addEventListener('input', () => {
+    field.classList.remove('refused');
+    hint.classList.remove('bad');
+    hint.textContent = hintWas.get(hint) ?? '';
+  }, { once: true });
+}
+
 /* One row per message, stacked newest at the bottom. A receipt fades on its own;
  * an error stays until dismissed, because a refusal names a branch, a pid or a
  * path you may need to copy — and a second error must no longer erase the first
@@ -699,6 +872,7 @@ function toastHeld(/** @type {HTMLElement} */ row) {
 }
 
 function dismissToast(/** @type {HTMLElement} */ row) {
+  if (row.classList.contains('leaving')) return;
   clearTimeout(toastTimers.get(row));
   toastTimers.delete(row);
   /* Hand the keyboard back to the exact element the row took it from — the
@@ -710,7 +884,7 @@ function dismissToast(/** @type {HTMLElement} */ row) {
     } catch (e) { /* disposed while the toast was up */ }
     toastReturn = null;
   }
-  row.remove();
+  foldOut(row);
 }
 
 /** A receipt's dismissal clock, restarted while the row is held. An error never
@@ -758,11 +932,13 @@ export function toast(
     });
   }
   stack.appendChild(row);
+  // It rises in and the rows above it move up to make room, rather than jumping.
+  growIn(row, 300, { transform: 'translateY(8px) scale(.97)', filter: 'blur(3px)' });
   if (!bad) armToast(row, action ? 8000 : 2600);
-  // A burst must not fill the screen: drop the oldest past the cap.
-  while (stack.children.length > MAX_TOASTS) {
-    dismissToast(/** @type {HTMLElement} */ (stack.firstElementChild));
-  }
+  /* A burst must not fill the screen: drop the oldest past the cap. A row that is
+     folding away is already gone, so it is not counted. */
+  const shown = () => stack.querySelectorAll(':scope > .toast:not(.leaving)');
+  while (shown().length > MAX_TOASTS) dismissToast(/** @type {HTMLElement} */ (shown()[0]));
 }
 
 /* ---------------------------------------------------------------------------
@@ -847,10 +1023,10 @@ export function dismissDialog() {
  *  @param {string} message
  *  @param {{ ok: string, danger?: boolean, answer: () => any,
  *            body?: HTMLElement | null, focus?: HTMLElement | null,
- *            cancel?: string, cancelValue?: any }} opts
+ *            cancel?: string, cancelValue?: any, refused?: () => boolean }} opts
  */
 function dlgOpen(message, {
-  ok, danger, answer, body = null, focus = null, cancel = 'Cancel', cancelValue = null,
+  ok, danger, answer, body = null, focus = null, cancel = 'Cancel', cancelValue = null, refused = () => false,
 }) {
   // Non-null whenever `dlgSettle` is: the two are set and cleared together.
   if (dlgSettle && dlgAsking === message) return /** @type {Promise<any>} */ (dlgPending);
@@ -872,7 +1048,9 @@ function dlgOpen(message, {
   const no = el('button', 'dlgbtn', cancel);
   no.onclick = () => dlgClose(cancelValue);
   const go = el('button', 'dlgbtn go' + (danger ? ' danger' : ''), ok || 'OK');
-  go.onclick = () => dlgClose(answer());
+  // A refused answer keeps the box open on the field that has to change.
+  const commit = () => { if (!refused()) dlgClose(answer()); };
+  go.onclick = commit;
   go.dataset.submit = '';
   // Cancel first, so Tab reaches the safe one before the destructive one and the
   // row still reads left to right in the order everything else puts them.
@@ -888,7 +1066,7 @@ function dlgOpen(message, {
     if (ev.key === 'Enter' && !ev.shiftKey
       && /** @type {HTMLElement} */ (ev.target).tagName !== 'TEXTAREA') {
       ev.preventDefault();
-      dlgClose(answer());
+      commit();
     }
   };
   borrowFocus('dlg');
@@ -951,8 +1129,15 @@ export function chooseBox(message, { ok, other }) {
  *
  *  Blank resolves as the empty string rather than null, because one caller means
  *  something by it: naming a worktree blank is "let Claude name it". Callers that
- *  need words check for them. */
-export function promptBox(/** @type {string} */ message, { value = '', placeholder = '', ok = 'OK' } = {}) {
+ *  need words check for them.
+ *
+ *  `check` names what is wrong with an answer, or returns null for one it takes.
+ *  A refused answer keeps the box open and says why under the field (`refuse`),
+ *  rather than closing it and saying so in a toast after the text is gone.
+ *
+ *  @param {string} message
+ *  @param {{ value?: string, placeholder?: string, ok?: string, check?: (v: string) => string | null }} [opts] */
+export function promptBox(message, { value = '', placeholder = '', ok = 'OK', check = () => null } = {}) {
   const box = el('div', 'dlgbody');
   const input = /** @type {HTMLInputElement} */ (el('input', 'dlginput'));
   input.type = 'text';
@@ -960,12 +1145,18 @@ export function promptBox(/** @type {string} */ message, { value = '', placehold
   input.placeholder = placeholder;
   input.setAttribute('aria-label', message);
   box.appendChild(input);
+  const hint = box.appendChild(el('div', 'dlghint'));
   return dlgOpen(message, {
     ok,
     danger: false,
     body: box,
     focus: input,
     answer: () => input.value,
+    refused: () => {
+      const why = check(input.value);
+      if (why) refuse(input, why, hint);
+      return !!why;
+    },
   }).then((/** @type {any} */ a) => (a === null ? null : String(a)));
 }
 
@@ -1316,12 +1507,37 @@ const keyed = new WeakMap();
  *  constant `sig` so the container itself is built once, and reconcile inside it.
  *
  *  A row whose `sig` did move is rebuilt and swapped in place, so it flickers —
- *  correctly, since it changed. Its neighbours do not. */
-export function reconcile(/** @type {Element} */ parent, /** @type {{key: string, sig: string, build: () => Element, fill?: (node: any) => void}[]} */ items) {
+ *  correctly, since it changed. Its neighbours do not.
+ *
+ *  **`motion` opens a row whose key is new and folds one whose key went**, and
+ *  only when a pass does one of the two. A pass that does both is a replacement —
+ *  the `starting` placeholder giving way to the session it stood for — and
+ *  animating it would collapse a row and grow one in the same place. A first fill
+ *  never animates: a parent this has not seen before is a pane being drawn, not a
+ *  list that changed. A row that is folding away stays where it was and is
+ *  stepped over (`.leaving`), so a pass that lands during the fold does not move
+ *  it to the end of the list.
+ *  @param {Element} parent
+ *  @param {{key: string, sig: string, build: () => Element, fill?: (node: any) => void}[]} items
+ *  @param {boolean} [motion] */
+export function reconcile(parent, items, motion = false) {
   const cache = keyed.get(parent) ?? new Map();
   const next = new Map();
+  const fresh = /** @type {HTMLElement[]} */ ([]);
+  /** @type {HTMLElement[]} */
+  let gone = [];
+  let grow = false;
+  if (motion && keyed.has(parent) && cache.size && !stillMotion()) {
+    const wanted = new Set(items.map((it) => it.key));
+    gone = [...cache].filter(([k, v]) => !wanted.has(k) && v.node.parentNode === parent).map(([, v]) => v.node);
+    grow = !gone.length;
+    if (gone.length && items.some((it) => !cache.has(it.key))) gone = [];
+    for (const n of gone) n.classList.add('leaving');
+  }
+  const leaving = (/** @type {Node | null} */ n) => n instanceof Element && n.classList.contains('leaving');
   let cursor = parent.firstChild;
   for (const it of items) {
+    while (leaving(cursor)) cursor = /** @type {ChildNode} */ (cursor).nextSibling;
     const had = cache.get(it.key);
     const reuse = had && had.sig === it.sig;
     const node = reuse ? had.node : it.build();
@@ -1335,15 +1551,18 @@ export function reconcile(/** @type {Element} */ parent, /** @type {{key: string
     if (node === cursor) cursor = node.nextSibling;
     else parent.insertBefore(node, cursor);
     if (it.fill) it.fill(node);
+    if (grow && !had) fresh.push(/** @type {HTMLElement} */ (node));
     next.set(it.key, { node, sig: it.sig });
   }
-  // Whatever is left is what this pass did not ask for.
+  // Whatever is left is what this pass did not ask for, except what is folding away.
   while (cursor) {
     const after = cursor.nextSibling;
-    cursor.remove();
+    if (!leaving(cursor)) cursor.remove();
     cursor = after;
   }
   keyed.set(parent, next);
+  for (const n of fresh) growIn(n);
+  for (const n of gone) foldOut(n);
 }
 
 
@@ -1621,8 +1840,13 @@ export function openMenu(/** @type {MouseEvent} */ ev, /** @type {MenuItem[]} */
     const r = /** @type {HTMLElement} */ (ev.currentTarget || ev.target).getBoundingClientRect();
     [x, y] = [r.left, r.bottom];
   }
-  menu.style.left = `${Math.min(x, window.innerWidth - box.width - 6)}px`;
-  menu.style.top = `${Math.min(y, window.innerHeight - box.height - 6)}px`;
+  const left = Math.min(x, window.innerWidth - box.width - 6);
+  const top = Math.min(y, window.innerHeight - box.height - 6);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  /* It grows out of the corner nearest the pointer: a menu pushed left or up by
+     the window edge grows from its right or bottom, where the pointer is. */
+  menu.style.transformOrigin = `${left < x - 1 ? 'right' : 'left'} ${top < y - 1 ? 'bottom' : 'top'}`;
 }
 
 /** Show the keyboard legend, or put it away if it is already up.
@@ -1810,12 +2034,31 @@ function menuRow(/** @type {MenuItem} */ [label, cls, handler]) {
 export function closeMenu() {
   const menu = $('ctxmenu');
   if (!menu.hidden && menuAnchor) closed = { on: menuAnchor, at: performance.now() };
+  if (!menu.hidden) fadeCopy(menu);
   menu.hidden = true;
   // A panel set its own width; a context menu opened next sizes to its items.
   menu.classList.remove('panel');
   menu.style.width = '';
   menuAnchor?.removeAttribute('data-menu-open');
   menuAnchor = null;
+}
+
+/** A closing menu fades out as a detached copy.
+ *
+ *  **The menu itself is hidden at once**, as it always was: every caller and the
+ *  e2e flows read `#ctxmenu.hidden` straight after a close, and the next menu
+ *  opens into the same element. The copy has no id and is `inert`, so nothing
+ *  can find it or click it while it goes. */
+function fadeCopy(/** @type {HTMLElement} */ menu) {
+  if (stillMotion()) return;
+  const ghost = /** @type {HTMLElement} */ (menu.cloneNode(true));
+  ghost.removeAttribute('id');
+  for (const n of ghost.querySelectorAll('[id]')) n.removeAttribute('id');
+  ghost.inert = true;
+  ghost.classList.add('fading');
+  document.body.appendChild(ghost);
+  ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(.97)' }], { duration: 110, easing: 'ease-in', fill: 'forwards' })
+    .finished.catch(() => {}).finally(() => ghost.remove());
 }
 
 /** Whether the menu was open on `anchor` a moment ago.
@@ -1848,6 +2091,8 @@ export function openPanel(/** @type {HTMLElement} */ anchor, /** @type {HTMLElem
   menu.style.left = `${f.left + 8}px`;
   menu.style.width = `${f.width - 16}px`;
   menu.style.top = `${Math.max(6, a.top - menu.getBoundingClientRect().height - 6)}px`;
+  // It opens upward from the button, so it grows from its bottom edge.
+  menu.style.transformOrigin = 'center bottom';
 }
 
 /** What the open menu is pointing at, so a scroll can tell "the row this menu

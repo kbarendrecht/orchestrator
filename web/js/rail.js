@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, snap, snapshotFor, snapshotOf, startingShown, stateClass, stateLabel, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
+import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -307,7 +307,6 @@ const FOLD_MS = 180;
 const closing = new Set();
 /** Checkouts whose caret should turn from where it was, once, on the next head. */
 const turning = new Set();
-const stillMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Fill a checkout's body, and move it when its fold changed since the last fill.
  *  @param {HTMLElement} w @param {import('./core.js').Target} c
@@ -394,7 +393,7 @@ function nearestRow(/** @type {DragEvent} */ ev) {
   const target = /** @type {HTMLElement} */ (ev.target);
   if (!target.closest?.('#rail') || target.closest('.sess[data-checkout]')) return null;
   const drag = rowDrag;
-  const rows = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#rail .sess[data-checkout]')])
+  const rows = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#rail .sess[data-checkout]:not(.leaving)')])
     .filter((r) => r.dataset.checkout === drag.path);
   /* **Only space that belongs to the dragged row's own checkout.** Its block (the
      add row is in it), or the rail's bare end when that checkout is the last
@@ -995,7 +994,7 @@ function checkoutHead(c) {
  */
 function checkoutCount(c) {
   const mine = (snapshotOf(c.path)?.sessions ?? []).filter((s) => !isArchived(s));
-  const count = el('span', 'co-count', mine.length ? `${mine.length}` : 'idle');
+  const count = rollCount(el('span', 'co-count'), mine.length, `live:${c.path}`, 'idle');
   count.title = `${mine.length} live session(s)`;
   return count;
 }
@@ -1453,7 +1452,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
         head.title = repoSummary(c);
         head.appendChild(el('span', 'co-name solo', c.name));
         const live = mainActive.length + treeActive.length;
-        head.appendChild(el('span', 'ws-count', live ? String(live) : 'none'));
+        head.appendChild(rollCount(el('span', 'ws-count'), live, `live:${c.path}`, 'none'));
         head.ondblclick = () => setFolded(c.path, !shut);
         return head;
       },
@@ -1649,7 +1648,8 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
   if (pastInView) {
     items.push({ key: `arc:${pastInView.id}`, sig: paintSig([pastInView, true], NOT_DRAWN), build: () => archivedRow(pastInView) });
   }
-  reconcile(group, items);
+  // With motion: a session that starts opens its row, one that ends folds it.
+  reconcile(group, items, true);
 }
 
 
@@ -2086,12 +2086,17 @@ export function renderPalette() {
   pal.sig = sig;
 
   // The tabs keep their nodes, so a count changing never moves them.
+  const tabs = /** @type {HTMLElement} */ (box.querySelector('.cpal-tabs'));
+  const wasOn = tabs.querySelector('.cpal-tab.on');
+  const was = wasOn?.getBoundingClientRect();
   for (const b of box.querySelectorAll('.cpal-tab')) {
     const t = /** @type {'all' | 'live' | 'past'} */ (/** @type {HTMLElement} */ (b).dataset.tab);
     b.textContent = `${t} ${counts[t]}`;
     b.classList.toggle('on', pal.tab === t);
     b.setAttribute('aria-selected', String(pal.tab === t));
   }
+  const on = /** @type {HTMLElement | null} */ (tabs.querySelector('.cpal-tab.on'));
+  if (wasOn && on !== wasOn) slideMark(tabs, was, on);
   box.querySelector('.cpal-bar')?.classList.toggle('busy', busy);
   const status = /** @type {HTMLElement} */ (box.querySelector('.cpal-status'));
   // Only while searching: browsing, the list says what it is by itself.

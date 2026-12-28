@@ -1044,10 +1044,14 @@ function typePaths(/** @type {string} */ session, /** @type {string[]} */ paths)
 
 /** Ask for a line and send the pane on top there. */
 async function goToLine() {
-  const asked = await promptBox('Go to line', { placeholder: 'line number', ok: 'Go' });
+  const lineOf = (/** @type {string} */ v) => Number.parseInt(v.trim(), 10);
+  const asked = await promptBox('Go to line', {
+    placeholder: 'line number',
+    ok: 'Go',
+    check: (v) => (lineOf(v) >= 1 ? null : 'not a line number'),
+  });
   if (asked == null) return;
-  const line = Number.parseInt(String(asked).trim(), 10);
-  if (!Number.isFinite(line) || line < 1) return toast(`not a line number: ${asked}`, true);
+  const line = lineOf(asked);
   const went = Editor.isOpen() ? Editor.goTo(line)
     : FileView.isOpen() ? FileView.goTo(line)
       : Find.isOpen() ? Find.goTo(line)

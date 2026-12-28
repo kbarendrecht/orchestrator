@@ -3,7 +3,7 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, call, caret, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, quietState, GLYPH, safeHref, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, call, caret, CHROME, clock, compactAge, confirmBox, copyText, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, rollCount, quietState, GLYPH, safeHref, snap, toast, unchanged } from './core.js';
 import { badgeKey, badgesShown, checkoutBadge } from './badges.js';
 
 /** Above this many, the press asks first.
@@ -318,8 +318,8 @@ function renderReviews() {
        the dot that joins it to the age was doing the joining either way — so the
        word cost a third of the header's text and said nothing. `clear` stays,
        because a bare `0` is not an answer. */
-    count.appendChild(el('span', rows.length ? 'n' : null,
-      rows.length ? String(rows.length) : 'clear'));
+    // Keyed like `lastShown`: a count that now counts another checkout is not a change.
+    count.appendChild(rollCount(el('span', rows.length ? 'n' : null), rows.length, `reviews:${shownKey}`, 'clear'));
     // The same line, and the same clock, the PR pane shows. Hidden mid-poll so it
     // does not flicker to "0s ago" and back.
     if (hasAge) count.appendChild(clock('prage', snap.reviews_age_ms, ' ago', ' · '));

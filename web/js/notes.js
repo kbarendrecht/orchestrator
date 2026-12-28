@@ -17,7 +17,7 @@
 // its scroll. The + is one button moved to the hovered row, a note row is a mark
 // in its gutter, and the box is a popover under the line.
 
-import { MOD_LABEL, activeCheckout, callFor, confirmBox, currentSession, el, reason, toast, told } from './core.js';
+import { MOD_LABEL, activeCheckout, callFor, confirmBox, currentSession, el, reason, refuse, toast, told } from './core.js';
 import * as Split from './split.js';
 
 /** @typedef {{ side: 'new' | 'old', line: number, text: string }} Anchor */
@@ -189,7 +189,7 @@ function open(/** @type {View} */ v, /** @type {Anchor} */ at, /** @type {number
     };
     foot.appendChild(del);
   }
-  foot.appendChild(el('span', 'notebox-hint', 'Esc keeps it too'));
+  const hint = foot.appendChild(el('span', 'notebox-hint', 'Esc keeps it too'));
   /* **Ask now is the form's submit**, so MOD Enter reaches it through the one
      binding every form here uses (`data-form` in app.js). */
   const ask = el('button', 'head-btn', 'Ask now ');
@@ -197,7 +197,7 @@ function open(/** @type {View} */ v, /** @type {Anchor} */ at, /** @type {number
   ask.appendChild(el('kbd', null, `${MOD_LABEL} ↵`));
   ask.onclick = async () => {
     const body = area.value.trim();
-    if (!body) return toast('type the question first', true);
+    if (!body) return refuse(area, 'type the question first', hint);
     const n = note(body);
     if (!await tell(`${refOf(n)}\n\n${body}`)) return;
     if (had) drop(ws, [had]);
