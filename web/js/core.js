@@ -851,11 +851,16 @@ export function refuse(field, why, hint) {
   }, { once: true });
 }
 
-/* One row per message, stacked newest at the bottom. A receipt fades on its own;
- * an error stays until dismissed, because a refusal names a branch, a pid or a
- * path you may need to copy — and a second error must no longer erase the first
- * the way the single slot did. */
+/* One row per message, stacked newest at the bottom. Every row leaves on its own;
+ * an error stays longest, because a refusal names a branch, a pid or a path you
+ * may need to copy — and a second error must no longer erase the first the way
+ * the single slot did. */
 const MAX_TOASTS = 5;
+const RECEIPT_MS = 2600;
+/* An action is the undo for what the message reports, so it outlives a plain
+   receipt: 2.6s is long enough to read "reverted" and not to reach the button. */
+const ACTION_MS = 8000;
+const ERROR_MS = 10_000;
 const toastTimers = new WeakMap();
 
 /** Whatever had the keyboard when an error row took it, to give back afterwards. */
@@ -863,8 +868,8 @@ const toastTimers = new WeakMap();
 let toastReturn = null;
 
 /** In use: the pointer is in the row, or it holds a selection nobody has copied.
- *  7 seconds is not enough to read a refusal, aim at it and drag across it, so
- *  the clock does not run while you are working in the row. */
+ *  A refusal can take longer to read, aim at and drag across than its clock
+ *  allows, so the row does not leave while you are working in it. */
 function toastHeld(/** @type {HTMLElement} */ row) {
   if (row.matches(':hover')) return true;
   const sel = window.getSelection();
@@ -887,8 +892,7 @@ function dismissToast(/** @type {HTMLElement} */ row) {
   foldOut(row);
 }
 
-/** A receipt's dismissal clock, restarted while the row is held. An error never
- *  arms one — it stays until the ✕. */
+/** A row's dismissal clock, restarted while the row is held. */
 function armToast(/** @type {HTMLElement} */ row, /** @type {number} */ ms) {
   clearTimeout(toastTimers.get(row));
   // Re-checked on a short beat, not on pointerleave: a selection left alone has
@@ -906,18 +910,17 @@ export function toast(
 ) {
   const stack = $('toaststack');
   const row = el('div', 'toast on' + (bad ? ' bad' : '') + (action ? ' acts' : ''));
+  if (bad) row.appendChild(icon('toast-ic', 1.5, 'M8 1.8a6.2 6.2 0 1 0 0 12.4a6.2 6.2 0 1 0 0-12.4', 'M8 4.9v3.6M8 11h.01'));
   row.appendChild(el('span', 'toast-msg', message));
-  /* An action is the undo for what the message reports, so it outlives a plain
-     receipt: 2.6s is long enough to read "reverted" and not to reach the button. */
   if (action) {
     const b = el('button', 'toast-act', action.label);
     b.onclick = () => { dismissToast(row); void action.run(); };
     row.appendChild(b);
   }
   if (bad) {
-    // Errors persist and are copyable; the ✕ is the only thing that closes one.
+    // An error is copyable, and the ✕ closes it before its clock does.
     row.tabIndex = -1;
-    const x = el('span', 'toast-x', '✕');
+    const x = icon('toast-x', 1.5, 'M4 4l8 8M12 4l-8 8');
     x.setAttribute('role', 'button');
     x.title = 'Dismiss';
     x.onclick = () => dismissToast(row);
@@ -926,7 +929,7 @@ export function toast(
        focused, Ctrl+C is an interrupt on its way to the pty, not a copy. The ✕ is
        exempt, so dismissing does not first steal focus for a copy nobody made. */
     row.addEventListener('pointerdown', (/** @type {PointerEvent} */ e) => {
-      if (e.target === x) return;
+      if (x.contains(/** @type {Node} */ (e.target))) return;
       toastReturn = /** @type {HTMLElement} */ (document.activeElement);
       row.focus();
     });
@@ -934,7 +937,7 @@ export function toast(
   stack.appendChild(row);
   // It rises in and the rows above it move up to make room, rather than jumping.
   growIn(row, 300, { transform: 'translateY(8px) scale(.97)', filter: 'blur(3px)' });
-  if (!bad) armToast(row, action ? 8000 : 2600);
+  armToast(row, bad ? ERROR_MS : action ? ACTION_MS : RECEIPT_MS);
   /* A burst must not fill the screen: drop the oldest past the cap. A row that is
      folding away is already gone, so it is not counted. */
   const shown = () => stack.querySelectorAll(':scope > .toast:not(.leaving)');

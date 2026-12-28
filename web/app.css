@@ -2526,19 +2526,30 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
   white-space:pre-wrap;
 }
 .toast-msg{white-space:pre-wrap;min-width:0}
-/* A refused `git worktree remove` is information, so an error stays until
-   dismissed and is the one row you can reach and select — a refusal names a
-   branch, a pid, a path. The others keep `pointer-events:none` from the stack, so
-   a 2.6s receipt over the terminal cannot take a click aimed at it. No focus
-   ring: the selection is the feedback, and a ring reads as an input. */
+/* A refused `git worktree remove` is information, so an error stays longest and
+   is the one row you can reach and select — a refusal names a branch, a pid, a
+   path. The tint and the icon say error; the text stays white to be read. The
+   others keep `pointer-events:none` from the stack, so a 2.6s receipt over the
+   terminal cannot take a click aimed at it. No focus ring: the selection is the
+   feedback, and a ring reads as an input. */
 .toast.bad{
-  border-color:var(--bad);color:var(--bad);
+  align-items:flex-start;gap:10px;padding:10px 10px 10px 12px;
+  max-width:min(100%,560px);line-height:1.45;overflow-wrap:anywhere;
+  border-color:color-mix(in srgb,var(--bad) 38%,var(--line));
+  background:color-mix(in srgb,var(--bad) 13%,var(--raised));
+  box-shadow:0 10px 30px rgba(0,0,0,.5);
   pointer-events:auto;cursor:text;user-select:text;
 }
+/* As tall as one line of text, so it centres on the first line of several. */
+.toast-ic{
+  flex:0 0 auto;display:inline-flex;align-items:center;height:1lh;color:var(--bad);
+}
+.toast-ic svg{width:16px;height:16px}
 .toast:focus{outline:none}
 .toast-x{
-  margin-left:auto;flex:0 0 auto;color:var(--faint-solid);cursor:pointer;
-  padding:0 2px;user-select:none;border-radius:var(--r);transition:color .12s;
+  margin-left:auto;flex:0 0 auto;display:inline-flex;align-items:center;
+  height:1lh;padding:0 4px;color:var(--faint-solid);cursor:pointer;
+  user-select:none;border-radius:var(--r);transition:color .12s;
 }
 .toast-x:hover{color:var(--bad)}
 /* A toast with a button takes clicks, which the stack otherwise refuses. */
