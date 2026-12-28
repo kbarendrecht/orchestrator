@@ -5185,6 +5185,71 @@ try {
     check(false, 'no second live session to restart')
   }
 
+  /* **The placeholder and the session it stands for are one row.** The create's
+     answer and the snapshot race, so both orders are forced: two rows at once, or
+     a frame with none, is the list jumping under the pointer. */
+  {
+    const p = await browser.newPage({ viewport: { width: 1400, height: 900 }, reducedMotion: 'no-preference' })
+    /** @type {(() => void)[] | null} */
+    let held = null
+    await p.routeWebSocket(/.*/, (ws) => {
+      const server = ws.connectToServer()
+      server.onMessage((m) => { if (held) held.push(() => ws.send(m)); else ws.send(m) })
+    })
+    await p.goto(`http://127.0.0.1:${t.port}/`, { waitUntil: 'domcontentloaded' })
+    await p.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 15_000 })
+    const sleep = (/** @type {number} */ ms) => new Promise((r) => { setTimeout(r, ms) })
+
+    // 60ms lands the handover inside the row's own opening, 600ms after it.
+    for (const first of ['snapshot', 'answer']) for (const gap of [60, 600]) {
+      await p.route('**/api/worktree', async (route) => {
+        if (first === 'answer') held = []
+        const response = await route.fetch()
+        if (first === 'snapshot') await sleep(gap)
+        await route.fulfill({ response })
+        if (first === 'answer') {
+          await sleep(gap)
+          const late = held ?? []
+          held = null
+          for (const send of late) send()
+        }
+      })
+      await p.evaluate(() => {
+        const rows = () => /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#rail .sess')])
+        const had = new Set(rows().map((r) => r.dataset.id))
+        const anchor = rows()[0].dataset.id
+        const w = /** @type {any} */ (window)
+        /** @type {any[]} */
+        const frames = []
+        // Its own list, so a sampler outlived by the next round cannot write into it.
+        w.frames_ = frames
+        const look = () => {
+          const row = /** @type {HTMLElement} */ (document.querySelector(`#rail .sess[data-id="${anchor}"]`))
+          const box = /** @type {HTMLElement} */ (row.parentElement)
+          frames.push({
+            made: rows().filter((r) => !had.has(r.dataset.id)).length,
+            real: rows().some((r) => r.dataset.id && !had.has(r.dataset.id)),
+            top: row.getBoundingClientRect().top - box.getBoundingClientRect().top,
+          })
+          if (w.frames_ === frames) requestAnimationFrame(look)
+        }
+        look()
+      })
+      await p.click('#rail .ws-add .addbtn')
+      await p.waitForFunction(() => /** @type {any} */ (window).frames_.at(-1).real, null, { timeout: 30_000 })
+      await sleep(gap + 500)
+      const frames = await p.evaluate(() => { const w = /** @type {any} */ (window); const done = w.frames_; w.frames_ = null; return done })
+      await p.unroute('**/api/worktree')
+      const shown = frames.slice(frames.findIndex((/** @type {any} */ f) => f.made > 0))
+      const counts = [...new Set(shown.map((/** @type {any} */ f) => f.made))]
+      const back = Math.max(0, ...shown.slice(1).map((/** @type {any} */ f, /** @type {number} */ i) => shown[i].top - f.top))
+      const name = `${first} first, ${gap}ms apart`
+      check(counts.join() === '1', `${name}: one row from press to session, saw ${counts.join(', ')}`)
+      check(back < 1, `${name}: the rows below never move back up, moved ${Math.round(back)}px`)
+    }
+    await p.close()
+  }
+
   console.log(`\npage-check: ${failed ? 'FAILED' : 'ok'}`)
 } finally {
   await browser?.close()

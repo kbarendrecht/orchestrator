@@ -467,6 +467,13 @@ button.ctx-btn:hover{color:var(--text)}
    claiming to be what the pane is showing. It is pressable, and that is what
    brings the report back. */
 .sess.starting{background:none}
+/* A session row's dot size, so the name does not shift when that row takes over. */
+.sess.starting .conn-dot{width:6px;height:6px}
+/* The row that took the placeholder's place: only its words change, so only they
+   fade. See `fadeArrival` in rail.js for the negative delay. */
+.sess.arriving .sess-name,.sess.arriving .sess-sub{animation:arrive var(--arrive-ms) ease-out var(--arrive-at) backwards}
+@keyframes arrive{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){.sess.arriving .sess-name,.sess.arriving .sess-sub{animation:none}}
 /* One line under the list: the two verbs on the left, the archive hard right.
    Eleven of the bottom padding, which is the gap between this row and whatever
    follows it — the archive box, or the next project. */

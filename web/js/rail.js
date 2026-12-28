@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, reconcile, unchanged, watchStarting } from './core.js';
+import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -1471,7 +1471,9 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
      the real one replaces it, which is what `pendingSelect` was already for.
      **Where the session will land**: at the top, where `inRailOrder` puts a
      session it has never seen, so the row you watch does not jump when it is done. */
-  if (creatingIn() === c.path) items.push({ key: 'starting', sig: chrome, build: () => startingRow() });
+  const heir = placeholderHeir(c.path, [...mainActive, ...treeActive]);
+  const heirDrawn = [...mainActive, ...treeActive].some((s) => s.id === heir);
+  if (creatingIn() === c.path && !heirDrawn) items.push({ key: 'starting', sig: chrome, build: () => startingRow() });
 
   /* Newest first until you say otherwise, and then your order — see
      `inRailOrder`. **Main's sessions are in the same list and have no place of
@@ -1603,10 +1605,12 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
     const fromMain = s.workspace === main?.id;
     return {
       key: `s:${s.id}`,
+      was: s.id === heir ? 'starting' : undefined,
       sig: rowSig(s, w, fromMain),
       build: () => {
         const row = sessionRow(s, w, fromMain, overlapMark(state, s.workspace), runningOf(state, s));
         if (member) row.classList.add('member');
+        if (s.id === heir) fadeArrival(row, s.id);
         return draggable(row, { id: s.id, g: null, member, open: false });
       },
     };
@@ -2152,6 +2156,25 @@ export function renderPalette() {
   foot.appendChild(el('span', '', 'esc'));
 }
 
+/** The session that last took the placeholder's place, and when.
+ *  @type {{ id: string, at: number } | null} */
+let arrival = null;
+const ARRIVAL_MS = 150;
+
+/** Fade in the words of a row that takes the placeholder's place.
+ *
+ *  A row this new is rebuilt a few times while it fades (it gets selected, its
+ *  state moves), so each build picks the fade up where the last one was rather
+ *  than starting it over or cutting it short. */
+function fadeArrival(/** @type {HTMLElement} */ row, /** @type {string} */ id) {
+  if (arrival?.id !== id) arrival = { id, at: performance.now() };
+  const since = performance.now() - arrival.at;
+  if (since >= ARRIVAL_MS) return;
+  row.classList.add('arriving');
+  row.style.setProperty('--arrive-ms', `${ARRIVAL_MS}ms`);
+  row.style.setProperty('--arrive-at', `${-Math.round(since)}ms`);
+}
+
 /** A session that has been asked for and does not exist yet.
  *
  *  It wears the selected row's own fill while the centre pane is showing the
@@ -2175,12 +2198,10 @@ function startingRow() {
      session row is a name over its state, and a placeholder with only the first
      of those sat shorter than the rows around it and read as clipped. So it takes
      the same shape: the name it does not have yet, and what is happening to it.
-     `…creating` is the word the rail already uses for a worktree Claude Code has
-     not named — see `railName` — so the placeholder and the row that replaces it
-     say the same thing. */
+     The stylesheet adds the dots after a pending name. */
   const top = el('div', 'sess-row');
   top.appendChild(el('span', 'conn-dot'));
-  top.appendChild(el('span', 'sess-name pending', '\u2026creating'));
+  top.appendChild(el('span', 'sess-name pending', 'creating'));
   row.appendChild(top);
   const sub = el('div', 'sess-sub');
   sub.appendChild(el('span', 'sess-state', creating() ?? 'starting'));

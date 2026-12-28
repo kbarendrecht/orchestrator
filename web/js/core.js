@@ -83,6 +83,7 @@ export function receive(checkout, next) {
   for (const s of next.sessions ?? []) arrived.set(s, now);
   snaps.set(checkout.path, next);
   adopt();
+  if (landing?.path === checkout.path && hasSession(landing.path, landing.id)) landing.done();
 }
 
 /* **When each snapshot landed, and each session row with it.** The rail draws
@@ -724,14 +725,22 @@ function flowEnds(node, from = {}) {
   return { full, none };
 }
 
+/** The opening each block is in the middle of, so a row rebuilt while it opens can
+ *  go on from there instead of snapping to its full height.
+ *  @type {WeakMap<Element, Animation>} */
+const opening = new WeakMap();
+
 /** Open a block that was just inserted from nothing to its own height.
- *  @param {HTMLElement} node @param {number} [ms] @param {Keyframe} [from] */
-export function growIn(node, ms = 220, from = {}) {
+ *  @param {HTMLElement} node @param {number} [ms] @param {Keyframe} [from]
+ *  @param {number} [at] how far into the opening to start, in ms */
+export function growIn(node, ms = 220, from = {}, at = 0) {
   if (stillMotion() || !node.isConnected) return;
   const { full, none } = flowEnds(node, from);
   node.style.overflow = 'hidden';
-  node.animate([none, full], { duration: ms, easing: EASE_OUT })
-    .finished.catch(() => {}).finally(() => { node.style.overflow = ''; });
+  const run = node.animate([none, full], { duration: ms, easing: EASE_OUT });
+  run.currentTime = at;
+  opening.set(node, run);
+  run.finished.catch(() => {}).finally(() => { opening.delete(node); node.style.overflow = ''; });
 }
 
 /** Fold a block away and then remove it. **It is `inert` from the first frame**:
@@ -1513,20 +1522,29 @@ const keyed = new WeakMap();
  *  correctly, since it changed. Its neighbours do not.
  *
  *  **`motion` opens a row whose key is new and folds one whose key went**, and
- *  only when a pass does one of the two. A pass that does both is a replacement —
- *  the `starting` placeholder giving way to the session it stood for — and
- *  animating it would collapse a row and grow one in the same place. A first fill
+ *  only when a pass does one of the two. A pass that does both is a replacement,
+ *  and animating it would collapse a row and grow one in the same place.
+ *
+ *  **`was` is the key an item had before**, for the `starting` placeholder giving
+ *  way to the session it stood for: the row takes that node's place, so it is
+ *  neither new nor gone and nothing around it moves. A first fill
  *  never animates: a parent this has not seen before is a pane being drawn, not a
  *  list that changed. A row that is folding away stays where it was and is
  *  stepped over (`.leaving`), so a pass that lands during the fold does not move
  *  it to the end of the list.
  *  @param {Element} parent
- *  @param {{key: string, sig: string, build: () => Element, fill?: (node: any) => void}[]} items
+ *  @param {{key: string, sig: string, build: () => Element, fill?: (node: any) => void, was?: string}[]} items
  *  @param {boolean} [motion] */
 export function reconcile(parent, items, motion = false) {
   const cache = keyed.get(parent) ?? new Map();
+  for (const { key, was } of items) {
+    if (!was || cache.has(key) || !cache.has(was)) continue;
+    cache.set(key, cache.get(was));
+    cache.delete(was);
+  }
   const next = new Map();
-  const fresh = /** @type {HTMLElement[]} */ ([]);
+  /** @type {{ node: HTMLElement, at: number }[]} */
+  const fresh = [];
   /** @type {HTMLElement[]} */
   let gone = [];
   let grow = false;
@@ -1544,6 +1562,8 @@ export function reconcile(parent, items, motion = false) {
     const had = cache.get(it.key);
     const reuse = had && had.sig === it.sig;
     const node = reuse ? had.node : it.build();
+    // Read before the old node goes: removing it can end its animation.
+    const openedFor = had && !reuse ? opening.get(had.node)?.currentTime : null;
     /* The stale node goes before the new one arrives, and the cursor steps over
        it first — `insertBefore` against a node that is no longer a child throws,
        and that is exactly what a removed cursor would be. */
@@ -1554,7 +1574,8 @@ export function reconcile(parent, items, motion = false) {
     if (node === cursor) cursor = node.nextSibling;
     else parent.insertBefore(node, cursor);
     if (it.fill) it.fill(node);
-    if (grow && !had) fresh.push(/** @type {HTMLElement} */ (node));
+    if (grow && !had) fresh.push({ node: /** @type {HTMLElement} */ (node), at: 0 });
+    else if (typeof openedFor === 'number') fresh.push({ node: /** @type {HTMLElement} */ (node), at: openedFor });
     next.set(it.key, { node, sig: it.sig });
   }
   // Whatever is left is what this pass did not ask for, except what is folding away.
@@ -1564,7 +1585,7 @@ export function reconcile(parent, items, motion = false) {
     cursor = after;
   }
   keyed.set(parent, next);
-  for (const n of fresh) growIn(n);
+  for (const f of fresh) growIn(f.node, undefined, undefined, f.at);
   for (const n of gone) foldOut(n);
 }
 
@@ -2193,6 +2214,47 @@ export const creating = () => creatingWhat;
 let creatingWhere = null;
 export const creatingIn = () => creatingWhere;
 
+/** The sessions the checkout already had at the press, so one that turns up before
+ *  the create answers can be told from them.
+ *  @type {Set<string>} */
+let creatingKnown = new Set();
+/** What the last create made. Kept after the create is over, because the paint that
+ *  hands the placeholder's place to the session can be the one that follows it.
+ *  @type {string | null} */
+let createdId = null;
+
+/** Which of `sessions` takes the placeholder's place in the rail, if any.
+ *
+ *  The snapshot and the answer to the create race. Until the answer names the
+ *  session, the newest one that was not there at the press stands in for it: an
+ *  agent starting a session in that same window can be taken for yours, and then
+ *  yours opens as a new row.
+ *  @param {string} path @param {import('../snapshot').SessionView[]} sessions */
+export function placeholderHeir(path, sessions) {
+  if (createdId) return createdId;
+  if (creatingWhere !== path) return null;
+  return sessions.filter((s) => !creatingKnown.has(s.id)).sort(byNewest)[0]?.id ?? null;
+}
+
+/** How long a create waits for the snapshot that holds its session. A bound for a
+ *  dropped socket, not a delay: the snapshot is normally milliseconds away. */
+const LANDING_MS = 5000;
+/** @type {{ path: string, id: string, done: () => void } | null} */
+let landing = null;
+const hasSession = (/** @type {string} */ path, /** @type {string} */ id) =>
+  !!snapshotOf(path)?.sessions.some((s) => s.id === id);
+
+/** Resolve once `path`'s snapshot holds session `id`.
+ *  @param {string} path @param {string} id @returns {Promise<void>} */
+function landed(path, id) {
+  if (hasSession(path, id)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); landing = null; resolve(); };
+    const timer = setTimeout(done, LANDING_MS);
+    landing = { path, id, done };
+  });
+}
+
 /** Whether the centre pane is still about the create in flight.
  *
  *  **A create is not a modal, and it used to behave like one.** The overlay covers
@@ -2231,21 +2293,28 @@ export function onCreatingChange(/** @type {(what: string | null) => void} */ fn
  *  layer must not reach into the rail that sits on it. Announced *both* ways,
  *  because the interesting frame is the one where the button goes dead — the
  *  snapshot that would have redrawn it is not promised to arrive while a worktree
- *  is being cut. */
-async function asTheOnlyCreate(/** @type {string} */ what, /** @type {Target} */ where, /** @type {() => Promise<any>} */ go) {
+ *  is being cut.
+ *
+ *  `go` answers with the new session's id, or nothing when it failed. **The create
+ *  is over when the rail can draw that session, not when the request answers**:
+ *  ending it in between folds the placeholder and opens the row a moment later. */
+async function asTheOnlyCreate(/** @type {string} */ what, /** @type {Target} */ where, /** @type {() => Promise<string | undefined>} */ go) {
   if (creatingWhat) {
     toast(`still ${creatingWhat}`);
     return;
   }
   creatingWhat = what;
   creatingWhere = where.path;
+  creatingKnown = new Set(snapshotOf(where.path)?.sessions.map((s) => s.id));
+  createdId = null;
   // The placeholder only when there is nothing else on screen to keep; the new
   // session follows when it is up, either way.
   startingWatched = !selected;
   startingFollow = true;
   for (const fn of creatingListeners) fn(creatingWhat);
   try {
-    await go();
+    createdId = await go() ?? null;
+    if (createdId) await landed(where.path, createdId);
   } finally {
     creatingWhat = null;
     creatingWhere = null;
@@ -2262,6 +2331,7 @@ export async function newSession(workspace, where, agent) {
     try {
       const r = await callOn(target, '/api/session', agent ? { workspace, agent } : { workspace });
       if (startingWatched || startingFollow) setPendingSelect(r.session);
+      return r.session;
     } catch (e) {
       toast(reason(e), true);
     }
@@ -2302,6 +2372,7 @@ export async function newWorktree(named, where, agent) {
          tell the two cases apart. */
       if (startingWatched || startingFollow) setPendingSelect(r.session);
       toast(name ? `creating worktree ${name}` : 'creating worktree');
+      return r.session;
     } catch (e) {
       toast(reason(e), true);
     }
