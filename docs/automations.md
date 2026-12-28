@@ -21,7 +21,7 @@ This file holds what was decided and what was proven. What is open is in
 | The status line that delivers the Claude usage | `orch status-line`, in `crates/orchd-serve/src/bin/orch.rs` |
 | What an agent can do | `orch automations`, and `agent_save`, `agent_delete` and `agent_run` in `trigger_api.rs` |
 | The page | `web/js/automations.js`, `#autopage` in `web/index.html`, "automations" in `web/app.css` |
-| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, `tools/e2e/flows/65-orch-automations.mjs`, and a section in `tools/e2e/page.mjs` |
+| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, `tools/e2e/flows/65-orch-automations.mjs`, `tools/e2e/flows/66-automation-labels.mjs`, and a section in `tools/e2e/page.mjs` |
 
 ## Decided by the user
 
@@ -69,6 +69,20 @@ This file holds what was decided and what was proven. What is open is in
 - "I am away" is measured from touches on the page.
 - Claude Code gives its usage only to a status line, so every session here gets
   `orch status-line`. That command then runs the status line you configured yourself.
+
+## Stacks and labels, approved by the user on 2026-12-28
+
+- "The pull request under it merges" is about yours, the one on top. It starts for every
+  pull request above the one that merged, directly or further down.
+- The app knows a stack from git and from the base branch. A stack whose pull requests
+  all want to merge into the same branch is known only from the description, so the
+  trigger can name the text that stands before the pull request there.
+- What had merged before the app saw it open is not news. What merged while the app was
+  closed is, if it was seen open before.
+- "Change labels" starts no agent. It is the one thing the app itself writes to GitHub,
+  through `gh` and so with your own login.
+- With a label to remove and one to add, it does nothing without the first. A label the
+  repo does not have is an error, because GitHub would make it.
 
 ## The clock, approved by the user on 2026-12-26
 

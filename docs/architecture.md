@@ -39,14 +39,15 @@ where a session's state comes from. [README.md](../README.md) is what it does;
 - **The review flow.** The rail's `handle` button starts `/orchd:handle-review`
   in a pane: one agent in the PR's worktree, reading the threads, applying what is
   right, asking you about the rest, and drafting replies it posts through its own
-  `gh` only on an explicit go. The daemon writes nothing to GitHub. Resolving a
+  `gh` only on an explicit go. The daemon writes nothing to GitHub but the labels an
+  automation rule changes. Resolving a
   thread stays your button, by design. There was a second flow, an overlay of
   cards over one review session; it was removed.
 - **`fix-pr` starts by hand, or by a rule you switched on.** The guards that protect
   the machine and the repo hold for both (authorship, one run per PR, a busy branch,
   the push guard below). The built-in automatic trigger is gone. A rule on the
   automations page is the press given beforehand: its conditions must all be true, it
-  runs a set number of times for each PR, and it never types into a session you have
+  gives up on red checks after some tries, and it never types into a session you have
   open.
 
 The web UI is compiled into the binary with `include_str!`, so it can never drift

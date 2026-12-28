@@ -666,6 +666,20 @@ try {
     check(await page.textContent('.autorow .autoname') === 'mine', 'back is the table, with the saved rule')
     check(await hidden('#autoedit') && !(await hidden('#autopage')), 'and the page is still open')
 
+    // A change of labels has no agent and no first line.
+    await page.click('#autoacts .autob')
+    await page.click('.autooffer[data-key="pr.parent_merged"]')
+    await page.click('.autoaddbtn[data-part="do"]')
+    await page.click('.autooffer[data-key="@labels"]')
+    await page.fill('#autof-remove', 'two')
+    await page.fill('#autof-add', 'one')
+    check(await page.textContent('#autocard-do-0 .autoname') === 'Change the label two to one', 'a change of labels says what it does')
+    check(await page.$('#autof-agent') === null, 'and asks for no agent')
+    await page.fill('#autotitle', 'labels')
+    await page.click('#autosave')
+    await page.waitForFunction(() => document.getElementById('autosave')?.hidden)
+    await page.click('#autoback')
+
     // A rule on the clock: no pull request in it anywhere, and its next starts said.
     await page.click('#autoacts .autob')
     await page.click('.autooffer[data-key="clock.at"]')

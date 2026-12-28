@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 // A stand-in for `gh`, so nothing in a sandbox can reach the real one.
 //
-// The daemon itself writes nothing to GitHub any more: the overlay review's
-// replies, 👍s and re-requests went with it, and the review skill posts through
-// the agent's own `gh`. What is left is the read side's `gh auth token` fallback
-// and whatever an agent shells — and a real `gh` would reach the network with
+// What the daemon itself writes to GitHub is the labels an automation rule changes:
+// the review skill posts through the agent's own `gh`. The rest is the read side's
+// `gh auth token` fallback and whatever an agent shells — and a real `gh` would reach the network with
 // your own credential. So it is substituted by putting this earlier on PATH,
 // exactly like the agent and like GitHub's read side.
 //
 // Each call is appended to `$ORCH_E2E_DIR/gh.jsonl` — argv and the parsed stdin —
-// for reading by hand when a flow does something unexpected.
+// which flow 66 asserts on, and you can read when a flow does something unexpected.
 //
 // Unlike the curl shim there is no pass-through.
 

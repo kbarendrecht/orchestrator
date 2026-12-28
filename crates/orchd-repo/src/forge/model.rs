@@ -147,6 +147,11 @@ pub struct Pr {
     #[serde(skip)]
     #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
     pub labels: Vec<String>,
+    /// The PRs of this repo its description names, each with the text before it on that
+    /// line. Not the description itself: a snapshot clones every PR.
+    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
+    pub mentions: Vec<(String, u64)>,
 }
 
 impl Pr {
@@ -262,6 +267,7 @@ mod tests {
             needs_you: false,
             children: vec![],
             labels: vec![],
+            mentions: vec![],
         }
     }
 

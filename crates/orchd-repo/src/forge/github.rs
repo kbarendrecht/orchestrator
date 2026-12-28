@@ -309,6 +309,25 @@ impl Forge for GitHubForge {
         search(&self.token, &self.owner, &self.name, q)
     }
 
+    fn change_labels(&self, pr: u64, remove: Option<&str>, add: Option<&str>) -> Result<()> {
+        let repo = format!("repos/{}/{}", self.owner, self.name);
+        if let Some(add) = add {
+            gh_api(&[&format!("{repo}/labels/{}", escaped(add))])
+                .with_context(|| format!("the label {add}"))?;
+            let to = format!("{repo}/issues/{pr}/labels");
+            gh_api(&["--method", "POST", &to, "-f", &format!("labels[]={add}")])?;
+        }
+        if let Some(gone) = remove {
+            let at = format!("{repo}/issues/{pr}/labels/{}", escaped(gone));
+            match gh_api(&["--method", "DELETE", &at]) {
+                // Somebody was first.
+                Err(e) if e.to_string().contains("Label does not exist") => {}
+                done => done?,
+            }
+        }
+        Ok(())
+    }
+
     /// github.com's blob grammar. The host is a constant rather than carried on
     /// the forge because `repo_from_remote` only recognises github.com remotes
     /// in the first place — an Enterprise host never gets this far, so storing
@@ -318,24 +337,7 @@ impl Forge for GitHubForge {
     /// must stay a separator, while a `#` or `?` in a filename would otherwise
     /// truncate the URL at the fragment or query.
     fn blob_url(&self, r#ref: &str, path: &str) -> String {
-        // Byte-wise, not char-wise: a percent escape encodes UTF-8 bytes, so an
-        // accented filename needs one `%XX` per byte and `c as u32` would emit
-        // one per codepoint and produce a URL nothing resolves.
-        let esc = |s: &str| {
-            s.split('/')
-                .map(|seg| {
-                    seg.bytes()
-                        .map(|b| match b {
-                            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                                (b as char).to_string()
-                            }
-                            _ => format!("%{b:02X}"),
-                        })
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("/")
-        };
+        let esc = |s: &str| s.split('/').map(escaped).collect::<Vec<_>>().join("/");
         format!(
             "https://github.com/{}/{}/blob/{}/{}",
             self.owner,
@@ -364,6 +366,34 @@ impl Forge for GitHubForge {
     fn issue_url(&self, n: u64) -> String {
         format!("https://github.com/{}/{}/issues/{n}", self.owner, self.name)
     }
+}
+
+/// One segment of a URL path.
+fn escaped(seg: &str) -> String {
+    // Byte-wise, not char-wise: a percent escape encodes UTF-8 bytes, so an
+    // accented filename needs one `%XX` per byte and `c as u32` would emit
+    // one per codepoint and produce a URL nothing resolves.
+    seg.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// One call through `gh`, which writes with your own login: the token of the reads may
+/// have read scopes only.
+fn gh_api(args: &[&str]) -> Result<()> {
+    let argv: Vec<String> = (["gh", "api"].iter().chain(args))
+        .map(ToString::to_string)
+        .collect();
+    let out = orchd_base::proc::run_bounded(Path::new("/"), 30, &argv, "gh api")?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
 }
 
 const PAGE: u32 = 50;
@@ -398,6 +428,7 @@ const PR_NODES: &str = r#"nodes {
         baseRefName
         isDraft
         labels(first: 20) { nodes { name } }
+        body
         mergeable
         mergeStateStatus
         headRepository { nameWithOwner viewerPermission }
@@ -1063,7 +1094,48 @@ fn parse_pr(n: &Value, viewer: &str) -> Option<Pr> {
         needs_you: needs_you(awaiting_you, changes_requested, unresolved, n, capped),
         children: Vec::new(),
         labels: label_names(n),
+        mentions: mentions(n),
     })
+}
+
+/// How many PRs of a description are kept, and how much of the text before each.
+const MENTIONS: usize = 30;
+const BEFORE: usize = 100;
+
+/// The PRs of this repo a PR node's description names, as `#12` or by URL, with the text
+/// before each on its line. The marks of a link are not part of that text.
+fn mentions(n: &Value) -> Vec<(String, u64)> {
+    let text = |key: &str| n.get(key).and_then(Value::as_str).unwrap_or_default();
+    let url = text("url");
+    // `https://github.com/acme/monorepo/pull/`, for a PR and not for a commit in it.
+    let own = url.rfind('/').and_then(|i| url.get(..=i)).unwrap_or("#");
+    let mut out = Vec::new();
+    for line in text("body").lines() {
+        let mut at: Vec<(usize, usize)> = [own, "#"]
+            .iter()
+            .flat_map(|mark| line.match_indices(mark).map(|(i, m)| (i, i + m.len())))
+            .collect();
+        at.sort_unstable();
+        at.dedup();
+        for (start, end) in at {
+            let before = line.get(..start).unwrap_or_default();
+            let rest = line.get(end..).unwrap_or_default();
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            // `other/repo#12` is somebody else's, and so is an anchor in a URL.
+            if before.ends_with(|c: char| c.is_alphanumeric() || c == '/') {
+                continue;
+            }
+            let Some(number) = rest.get(..digits).and_then(|d| d.parse().ok()) else {
+                continue;
+            };
+            let before =
+                before.trim_end_matches(|c: char| c.is_whitespace() || "[(<*_".contains(c));
+            let skip = before.chars().count().saturating_sub(BEFORE);
+            out.push((before.chars().skip(skip).collect(), number));
+        }
+    }
+    out.truncate(MENTIONS);
+    out
 }
 
 /// The label names on a PR node, as GitHub spells them.
@@ -1314,6 +1386,7 @@ mod tests {
         });
         let pr = parse_pr(&with, "me").expect("parsed");
         assert_eq!(pr.labels, ["bugfix"]);
+        assert!(pr.mentions.is_empty());
         assert_eq!(pr.head_repo.as_deref(), Some("acme/monorepo"));
         assert_eq!(pr.head_pushable, Some(true));
 
@@ -1322,6 +1395,34 @@ mod tests {
         let pr = parse_pr(&without, "me").expect("parsed");
         assert_eq!(pr.head_repo, None);
         assert_eq!(pr.head_pushable, None, "absent is unknown, not `false`");
+    }
+
+    #[test]
+    fn a_description_names_the_prs_of_its_own_repo() {
+        let named = |body: &str| {
+            mentions(&serde_json::json!({
+                "url": "https://github.com/acme/monorepo/pull/9", "body": body,
+            }))
+        };
+        let of = |t: &str, n: u64| (t.to_string(), n);
+        assert_eq!(
+            named(
+                "Fixes a thing\n\nSlipstream of https://github.com/acme/monorepo/pull/7, review \
+                 [only these](https://github.com/acme/monorepo/pull/9/files/a..b)"
+            ),
+            [
+                of("Slipstream of", 7),
+                of(
+                    "Slipstream of https://github.com/acme/monorepo/pull/7, review [only these]",
+                    9
+                )
+            ]
+        );
+        assert_eq!(named("Built on [#12](x)"), [of("Built on", 12)]);
+        assert_eq!(
+            named("other/repo#12, https://github.com/other/repo/pull/3, #x and see x#4"),
+            []
+        );
     }
 
     #[test]

@@ -1449,6 +1449,10 @@ fn start_pr_poller(app: Arc<AppState>) {
                             let fires = inner
                                 .with_triggers("pr poll", |s, rules| s.saw_prs(rules, &polled));
                             trigger_run::start_all(&app, fires);
+                            let stacked = inner.stacked_prs();
+                            let below = inner.with_triggers("stacks", |s, rules| {
+                                s.saw_stacks(rules, &polled, &stacked)
+                            });
                             inner.pr_error = None;
                             inner.pr_poll.fetched = Some(std::time::SystemTime::now());
                             drop(inner);
@@ -1459,10 +1463,14 @@ fn start_pr_poller(app: Arc<AppState>) {
                             // holds PRs whose worktree is still here. A failure is
                             // simply no answer: the entry stays queued and the next
                             // poll asks again.
+                            let mut became = Vec::new();
                             for number in ask {
                                 let f = asker.clone();
                                 let answer =
                                     tokio::task::spawn_blocking(move || f.pr_outcome(number)).await;
+                                if let Ok(Ok(ended)) = &answer {
+                                    became.push((number, ended.as_ref().map(|e| e.outcome)));
+                                }
                                 match answer {
                                     Ok(Ok(Some(ended))) => {
                                         tracing::info!(
@@ -1512,6 +1520,26 @@ fn start_pr_poller(app: Arc<AppState>) {
                                     }
                                 }
                             }
+                            // The PRs under yours that the loop above did not ask about:
+                            // a colleague's, or one without a worktree here.
+                            for number in below {
+                                if became.iter().any(|(n, _)| *n == number) {
+                                    continue;
+                                }
+                                let f = asker.clone();
+                                match tokio::task::spawn_blocking(move || f.pr_outcome(number))
+                                    .await
+                                {
+                                    Ok(Ok(e)) => became.push((number, e.map(|e| e.outcome))),
+                                    Ok(Err(e)) => {
+                                        tracing::warn!(pr = number, "pr outcome failed: {e:#}");
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!(pr = number, "pr outcome task failed: {e}");
+                                    }
+                                }
+                            }
+                            trigger_run::heard_below(&app, became);
                             // Once per branch per run, so a failure is not retried
                             // until the next start; a PR found here is one the poll
                             // never saw.

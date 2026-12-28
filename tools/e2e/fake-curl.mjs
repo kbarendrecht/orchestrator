@@ -200,6 +200,8 @@ function node(p, slug, viewer) {
     headRefName: p.head_ref,
     baseRefName: p.base_ref ?? 'main',
     isDraft: p.is_draft ?? false,
+    labels: { nodes: (p.labels ?? []).map((name) => ({ name })) },
+    body: p.body ?? '',
     mergeable: p.mergeable ?? 'MERGEABLE',
     mergeStateStatus: p.merge_state ?? 'CLEAN',
     // The authorship guard asks whether you can *push* to the head repo, so this

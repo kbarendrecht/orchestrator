@@ -287,6 +287,8 @@ pub struct Choices {
     pub codex: Option<Reading>,
     /// The base branches of the PRs and reviews in the last poll, and the checkout's.
     pub bases: Vec<String>,
+    /// The labels on those PRs and reviews.
+    pub labels: Vec<String>,
     /// Whether the app can read this project's tracker, so a rule can listen to stories.
     pub stories: bool,
     /// The efforts each agent takes.
@@ -316,11 +318,19 @@ pub async fn choices(State(app): State<Arc<AppState>>) -> ApiResult<Choices> {
     bases.push(own.split_once('/').map_or(own.as_str(), |(_, b)| b).into());
     bases.sort();
     bases.dedup();
+    let on_prs = inner.prs.iter().flat_map(|p| &p.labels);
+    let mut labels: Vec<String> = on_prs
+        .chain(inner.queued_reviews().flat_map(|r| &r.labels))
+        .cloned()
+        .collect();
+    labels.sort_unstable();
+    labels.dedup();
     Ok(Json(Choices {
         skills,
         claude: inner.triggers.claude,
         codex,
         bases,
+        labels,
         stories: app.cfg.tracker.as_ref().is_some_and(tracker::readable),
         claude_efforts: crate::agent::Agent::Claude.efforts(),
         codex_efforts: crate::agent::Agent::Codex.efforts(),

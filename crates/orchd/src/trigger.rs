@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use crate::agent::{Agent, Launch};
-use crate::forge::{Checks, Pr};
+use crate::forge::{Checks, Pr, PrOutcome};
 use crate::model::{Pass, Session, State, TurnReason};
 use crate::proc::LocalTime;
 use crate::reviews::Review;
@@ -87,6 +87,10 @@ pub enum Kind {
     /// asks the forge about once they leave the open list.
     #[serde(rename = "pr.merged")]
     PrMerged,
+    /// One that a PR of yours is built on merged, directly or further down. The event is
+    /// about yours, once for each.
+    #[serde(rename = "pr.parent_merged")]
+    PrParentMerged,
     #[serde(rename = "review.requested")]
     ReviewRequested,
     /// At one time of the day.
@@ -225,11 +229,21 @@ pub struct Trigger {
     /// conflict or an open thread has to be solved before it is news again.
     #[serde(default)]
     pub tries: Option<u32>,
+    /// For [`Kind::PrParentMerged`]: a PR named after this text in the description is
+    /// one it is built on. For stacks whose PRs all want to merge into the same branch,
+    /// where only the description says it.
+    #[serde(default)]
+    pub parent_text: Option<String>,
     #[serde(default)]
     pub off: bool,
 }
 
 impl Trigger {
+    fn parent_text(&self) -> Option<&str> {
+        let text = self.parent_text.as_deref().map(str::trim);
+        text.filter(|t| !t.is_empty())
+    }
+
     /// What to ask the tracker for it.
     pub fn list(&self) -> Option<List> {
         let id = self.watch.as_ref().map(|w| w.id.clone());
@@ -248,6 +262,9 @@ impl Trigger {
         }
         if self.tries.is_some_and(|n| !(1..=10).contains(&n)) {
             return Err("a rule gives up after 1 to 10 tries".into());
+        }
+        if self.parent_text().is_some_and(|t| t.len() > MAX_FIELD) {
+            return Err(format!("the text is at most {MAX_FIELD} bytes"));
         }
         let what = match self.kind {
             Kind::StoryAdded | Kind::EpicOver => "epic",
@@ -399,7 +416,79 @@ pub enum Place {
     Main,
 }
 
-/// The one thing a rule does: a skill with its arguments, or a prompt.
+/// Labels a rule changes on a pull request, without an agent. With both it is a swap,
+/// which happens only where `remove` is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "RuleLabels")
+)]
+pub struct Labels {
+    #[serde(default)]
+    remove: String,
+    #[serde(default)]
+    add: String,
+}
+
+impl Labels {
+    pub fn remove(&self) -> Option<&str> {
+        Some(self.remove.trim()).filter(|l| !l.is_empty())
+    }
+
+    pub fn add(&self) -> Option<&str> {
+        Some(self.add.trim()).filter(|l| !l.is_empty())
+    }
+
+    /// Why there is nothing to change on `s`.
+    pub fn refusal(&self, s: &Subject) -> Option<String> {
+        let Some(has) = s.labels() else {
+            return Some("its labels are not known".into());
+        };
+        match (self.remove(), self.add()) {
+            (Some(l), _) if !labelled(has, l) => Some(format!("it does not have the label {l}")),
+            (None, Some(l)) if labelled(has, l) => Some(format!("it has the label {l}")),
+            _ => None,
+        }
+    }
+
+    /// `all` after the change.
+    pub fn applied(&self, all: &[String]) -> Vec<String> {
+        let stays = |l: &&String| !self.remove().is_some_and(|r| r.eq_ignore_ascii_case(l));
+        let mut out: Vec<String> = all.iter().filter(stays).cloned().collect();
+        out.extend(self.add().filter(|l| !labelled(&out, l)).map(String::from));
+        out
+    }
+
+    /// What was done, for the run.
+    pub fn done(&self) -> String {
+        match (self.remove(), self.add()) {
+            (Some(r), Some(a)) => format!("Changed the label {r} to {a}"),
+            (Some(r), None) => format!("Removed the label {r}"),
+            (None, a) => format!("Added the label {}", a.unwrap_or_default()),
+        }
+    }
+
+    fn check(&self, when: &[Trigger]) -> Result<(), String> {
+        let (remove, add) = (self.remove(), self.add());
+        if remove.is_none() && add.is_none() {
+            return Err("the action needs a label".into());
+        }
+        if remove == add || self.remove.len().max(self.add.len()) > MAX_FIELD {
+            return Err("the action needs two different labels".into());
+        }
+        // One that merged has left the poll, which is what says its labels.
+        if when
+            .iter()
+            .any(|t| t.kind.source() != Source::Prs || t.kind == Kind::PrMerged)
+        {
+            return Err("only an open pull request has labels to change".into());
+        }
+        Ok(())
+    }
+}
+
+/// The one thing a rule does: a skill with its arguments, a prompt, or a change of labels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(
     any(test, feature = "test-util"),
@@ -423,6 +512,9 @@ pub struct Action {
     pub prompt: String,
     #[serde(default, rename = "in")]
     pub place: Place,
+    /// Set for a rule that changes labels, and then nothing above says anything.
+    #[serde(default)]
+    pub labels: Option<Labels>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,6 +579,8 @@ fn rules_of_any_age<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Rule>,
 pub enum Outcome {
     /// Something did not hold.
     Skipped { why: String },
+    /// Done by the app itself, so there is no session.
+    Done { what: String },
     /// It should have started and could not.
     Failed { why: String },
     /// Its turn has not come: the rule still works on another.
@@ -581,7 +675,27 @@ struct SeenPr {
     /// Kept for the merge, when the PR has left the poll that says them.
     base: String,
     head: String,
+    /// The PRs it is built on.
+    #[serde(default)]
+    under: BTreeMap<u64, Link>,
+    /// The ones its description still names that ended. Without them each poll would
+    /// ask what became of those.
+    #[serde(default)]
+    ended: BTreeSet<u64>,
 }
+
+/// How one PR is known to be built on another.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Link {
+    /// The [`Trigger::parent_text`]s that found it, and [`BY_BRANCH`].
+    by: BTreeSet<String>,
+    /// It was open at some moment since the link is known. One that merged before that
+    /// is no news.
+    was_open: bool,
+}
+
+/// In [`Link::by`]: git or the base branch says it, which holds for every rule.
+const BY_BRANCH: &str = "";
 
 /// What the last good look said about one list of the tracker.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -665,6 +779,13 @@ impl Subject {
             pr: None,
             review: Some(r.clone()),
         }
+    }
+
+    /// `None` for a PR that merged: it has left the poll.
+    fn labels(&self) -> Option<&[String]> {
+        let of_pr = self.pr.as_ref().map(|p| &p.labels);
+        let all = of_pr.or(self.review.as_ref().map(|r| &r.labels))?;
+        Some(all)
     }
 
     pub fn is_review(&self) -> bool {
@@ -825,8 +946,7 @@ impl Test {
             );
         }
         if let Test::Label { is, label } = self {
-            let of_pr = s.pr.as_ref().map(|p| &p.labels);
-            let Some(all) = of_pr.or(s.review.as_ref().map(|r| &r.labels)) else {
+            let Some(all) = s.labels() else {
                 return Some("its labels are not known".into());
             };
             let has = labelled(all, label);
@@ -1034,6 +1154,9 @@ impl Action {
     fn check(&self, when: &[Trigger]) -> Result<(), String> {
         if self.args.len() > MAX_FIELD || self.prompt.len() > MAX_PROMPT {
             return Err(format!("a prompt is at most {MAX_PROMPT} bytes"));
+        }
+        if let Some(labels) = &self.labels {
+            return labels.check(when);
         }
         self.launch().check(self.agent)?;
         let text = if self.skill.is_some() {
@@ -1344,6 +1467,116 @@ impl Store {
         fires
     }
 
+    /// Take who is built on whom, right after [`Self::saw_prs`], and answer whose end to
+    /// ask the forge about. `stacked` is what git says, the upper PR first. Nothing
+    /// without a rule that listens to it.
+    pub fn saw_stacks(&mut self, rules: &Rules, prs: &[Pr], stacked: &[(u64, u64)]) -> Vec<u64> {
+        let seen = self.prs.get_or_insert_with(BTreeMap::new);
+        let listening: Vec<&Trigger> = (rules.rules.iter().filter(|r| r.on))
+            .flat_map(|r| &r.when)
+            .filter(|t| !t.off && t.kind == Kind::PrParentMerged)
+            .collect();
+        if listening.is_empty() {
+            for was in seen.values_mut() {
+                was.under.clear();
+                was.ended.clear();
+            }
+            return Vec::new();
+        }
+        let texts: BTreeSet<&str> = listening.iter().filter_map(|t| t.parent_text()).collect();
+        let open: BTreeSet<u64> = prs.iter().map(|p| p.number).collect();
+        let mut ask = BTreeSet::new();
+        for p in prs {
+            let Some(was) = seen.get_mut(&p.number) else {
+                continue;
+            };
+            was.ended
+                .retain(|n| !open.contains(n) && p.mentions.iter().any(|(_, m)| m == n));
+            let on_base = prs.iter().filter(|q| q.children.contains(&p.number));
+            let by_git = stacked.iter().filter(|(upper, _)| *upper == p.number);
+            // One that merged takes its branch along, so that link outlives it here.
+            let gone =
+                (was.under.iter()).filter(|(n, l)| !open.contains(n) && l.by.contains(BY_BRANCH));
+            let mut found: Vec<(u64, &str)> = (on_base.map(|q| q.number))
+                .chain(by_git.map(|(_, lower)| *lower))
+                .chain(gone.map(|(n, _)| *n))
+                .map(|n| (n, BY_BRANCH))
+                .collect();
+            for (before, n) in &p.mentions {
+                let before = before.to_lowercase();
+                let texts = texts.iter().filter(|t| before.ends_with(&t.to_lowercase()));
+                found.extend(texts.map(|t| (*n, *t)));
+            }
+            let mut under = BTreeMap::<u64, Link>::new();
+            for (n, by) in found {
+                if n == p.number || was.ended.contains(&n) {
+                    continue;
+                }
+                let link = under.entry(n).or_default();
+                link.by.insert(by.to_string());
+                link.was_open =
+                    open.contains(&n) || was.under.get(&n).is_some_and(|old| old.was_open);
+            }
+            ask.extend(under.keys().filter(|n| !open.contains(n)));
+            was.under = under;
+        }
+        ask.into_iter().collect()
+    }
+
+    /// The forge answered what became of `n`, one that [`Self::saw_stacks`] asked about.
+    /// `None` is still open.
+    pub fn saw_below(
+        &mut self,
+        rules: &Rules,
+        prs: &[Pr],
+        n: u64,
+        became: Option<PrOutcome>,
+    ) -> Vec<Fire> {
+        let Some(seen) = &mut self.prs else {
+            return Vec::new();
+        };
+        let mut fires = Vec::new();
+        if became == Some(PrOutcome::Merged) {
+            for p in prs {
+                for r in rules.rules.iter().filter(|r| r.on) {
+                    let listens = |t: &&Trigger| {
+                        !t.off
+                            && t.kind == Kind::PrParentMerged
+                            && t.base.as_ref().is_none_or(|b| *b == p.base_ref)
+                    };
+                    let on_top = |t: &Trigger| built_on(seen, p.number, n, t.parent_text());
+                    if r.when.iter().filter(listens).any(on_top) {
+                        fires.push(Fire {
+                            rule: r.id,
+                            on: Kind::PrParentMerged,
+                            subject: Some(Subject::of_pr(p, prs)),
+                            tracked: None,
+                            waited: None,
+                        });
+                    }
+                }
+            }
+        }
+        // What `n` was built on is now what those above it are built on: two of one stack
+        // can merge between two polls, in either order.
+        let below = seen.get(&n).map(|s| s.under.clone()).unwrap_or_default();
+        for was in seen.values_mut() {
+            let Some(link) = was.under.get_mut(&n) else {
+                continue;
+            };
+            if became.is_none() {
+                link.was_open = true;
+                continue;
+            }
+            was.under.remove(&n);
+            was.ended.insert(n);
+            for (m, link) in &below {
+                was.under.entry(*m).or_insert_with(|| link.clone());
+            }
+        }
+        fires
+    }
+
     /// Take a good poll of the review queue. A failed one never gets here: read as
     /// an empty queue, it would make every row new at the next.
     pub fn saw_reviews<'a>(
@@ -1569,6 +1802,10 @@ impl Store {
         if let Some(why) = rule.refusal(f, fire.subject.as_ref()) {
             return Err(Outcome::Skipped { why });
         }
+        let labels = rule.action.labels.as_ref().zip(fire.subject.as_ref());
+        if let Some(why) = labels.and_then(|(l, s)| l.refusal(s)) {
+            return Err(Outcome::Skipped { why });
+        }
         let Some(key) = fire.key() else {
             return Ok(0);
         };
@@ -1739,6 +1976,28 @@ impl Store {
     }
 }
 
+/// Whether `upper` is built on `lower`, directly or through others, by what git says and
+/// by `text`.
+fn built_on(seen: &BTreeMap<u64, SeenPr>, upper: u64, lower: u64, text: Option<&str>) -> bool {
+    let mut todo = vec![upper];
+    let mut done = BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !done.insert(at) {
+            continue;
+        }
+        for (n, link) in seen.get(&at).into_iter().flat_map(|s| &s.under) {
+            if !link.by.contains(BY_BRANCH) && !text.is_some_and(|t| link.by.contains(t)) {
+                continue;
+            }
+            if *n == lower && link.was_open {
+                return true;
+            }
+            todo.push(*n);
+        }
+    }
+    false
+}
+
 /// Keep every number still listed, and the newest [`MAX_GONE`] of the rest.
 fn forget_oldest<T>(seen: &mut BTreeMap<u64, T>, listed: impl Fn(&u64) -> bool) {
     let gone: Vec<u64> = seen.keys().filter(|n| !listed(n)).copied().collect();
@@ -1831,6 +2090,7 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
         for run in store.runs.get(&r.id).into_iter().flatten() {
             let (state, text, session) = match &run.outcome {
                 Outcome::Skipped { why } => (RunState::Skipped, format!("Skipped, {why}"), None),
+                Outcome::Done { what } => (RunState::Done, what.clone(), None),
                 Outcome::Failed { why } => (RunState::Failed, why.clone(), None),
                 Outcome::Waiting { .. } => (RunState::Queued, "Waits for its turn".into(), None),
                 Outcome::Started {
@@ -1927,6 +2187,7 @@ mod tests {
             clock: None,
             watch: None,
             tries: None,
+            parent_text: None,
             off: false,
         }
     }
@@ -1940,6 +2201,7 @@ mod tests {
             args: "{pr}".into(),
             prompt: String::new(),
             place: Place::OwnWorktree,
+            labels: None,
         }
     }
 
@@ -2891,6 +3153,191 @@ mod tests {
             off: false
         }))
         .contains("fit"));
+    }
+
+    fn stack_rule(text: &str, labels: Option<(&str, &str)>) -> Rule {
+        let mut r = rule(&[Kind::PrParentMerged], vec![]);
+        r.when[0].parent_text = Some(text.into());
+        r.action.labels = labels.map(|(remove, add)| Labels {
+            remove: remove.into(),
+            add: add.into(),
+        });
+        r
+    }
+
+    /// An open PR whose description says what it is built on.
+    fn on_top_of(n: u64, below: u64) -> Pr {
+        Pr {
+            mentions: vec![("Slipstream of".into(), below)],
+            ..pr(n, Checks::Passing, "a")
+        }
+    }
+
+    #[test]
+    fn a_merge_is_told_to_every_pr_above_it() {
+        let (_, r) = only(stack_rule("slipstream of", None));
+        let mut s = Store::default();
+        let all = [
+            pr(1, Checks::Passing, "a"),
+            on_top_of(2, 1),
+            on_top_of(3, 2),
+            pr(4, Checks::Passing, "a"),
+        ];
+        s.saw_prs(&r, &all);
+        assert!(
+            s.saw_stacks(&r, &all, &[]).is_empty(),
+            "all of them are open"
+        );
+        let left = &all[1..];
+        s.saw_prs(&r, left);
+        assert_eq!(s.saw_stacks(&r, left, &[]), [1]);
+        // Also through a restart.
+        let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        let fires = s.saw_below(&r, left, 1, Some(PrOutcome::Merged));
+        assert_eq!(
+            said(&fires),
+            [(Kind::PrParentMerged, 2), (Kind::PrParentMerged, 3)]
+        );
+        // The description still names it, and that is no news any more.
+        assert!(s.saw_stacks(&r, left, &[]).is_empty());
+        assert!(s.saw_below(&r, left, 1, Some(PrOutcome::Merged)).is_empty());
+    }
+
+    /// The two of a stack that merge between two polls, whichever is asked first.
+    #[test]
+    fn two_merges_in_one_poll_are_told_twice() {
+        for order in [[1, 2], [2, 1]] {
+            let (_, r) = only(stack_rule("Slipstream of", None));
+            let mut s = Store::default();
+            let all = [
+                pr(1, Checks::Passing, "a"),
+                on_top_of(2, 1),
+                on_top_of(3, 2),
+            ];
+            s.saw_prs(&r, &all);
+            s.saw_stacks(&r, &all, &[]);
+            let left = &all[2..];
+            s.saw_prs(&r, left);
+            assert_eq!(s.saw_stacks(&r, left, &[]), [2]);
+            // The poller asks the first one's end too: it left the list with a worktree.
+            for n in order {
+                let fires = s.saw_below(&r, left, n, Some(PrOutcome::Merged));
+                assert_eq!(said(&fires), [(Kind::PrParentMerged, 3)], "{order:?}");
+            }
+        }
+    }
+
+    /// A colleague's PR is in no poll of yours, so whether it was open is asked.
+    #[test]
+    fn a_pr_that_had_merged_before_it_was_seen_open_is_no_news() {
+        let (_, r) = only(stack_rule("Slipstream of", None));
+        let mut s = Store::default();
+        let mine = [on_top_of(2, 9), on_top_of(3, 8)];
+        s.saw_prs(&r, &mine);
+        assert_eq!(s.saw_stacks(&r, &mine, &[]), [8, 9]);
+        assert!(s
+            .saw_below(&r, &mine, 9, Some(PrOutcome::Merged))
+            .is_empty());
+        assert!(s.saw_below(&r, &mine, 8, None).is_empty());
+        assert_eq!(s.saw_stacks(&r, &mine, &[]), [8]);
+        let fires = s.saw_below(&r, &mine, 8, Some(PrOutcome::Merged));
+        assert_eq!(said(&fires), [(Kind::PrParentMerged, 3)]);
+    }
+
+    /// Git and the base branch need no text, and a text of one rule is not of another.
+    #[test]
+    fn a_stack_is_known_from_git_and_a_text_counts_for_its_own_rule() {
+        let mut r = Rules {
+            rules: vec![stack_rule("", None), stack_rule("on top of", None)],
+            ..Rules::default()
+        };
+        r.rules[0].when[0].base = Some(pr(1, Checks::Passing, "a").base_ref);
+        let texted = Pr {
+            mentions: vec![("This is on top of".into(), 1)],
+            ..pr(3, Checks::Passing, "a")
+        };
+        let all = [
+            Pr {
+                children: vec![4],
+                ..pr(1, Checks::Passing, "a")
+            },
+            pr(2, Checks::Passing, "a"),
+            texted,
+            pr(4, Checks::Passing, "a"),
+        ];
+        let mut s = Store::default();
+        s.saw_prs(&r, &all);
+        s.saw_stacks(&r, &all, &[(2, 1)]);
+        // It merged, and its branch went with it.
+        let left = &all[1..];
+        s.saw_prs(&r, left);
+        assert_eq!(s.saw_stacks(&r, left, &[]), [1]);
+        let fires = s.saw_below(&r, left, 1, Some(PrOutcome::Merged));
+        let of = |i: usize| -> Vec<u64> {
+            let id = r.rules[i].id;
+            let mine = fires.iter().filter(|f| f.rule == id);
+            mine.map(|f| f.subject.as_ref().unwrap().number).collect()
+        };
+        assert_eq!(of(0), [2, 4]);
+        assert_eq!(of(1), [2, 3, 4]);
+        // One that closed without a merge says nothing.
+        let mut s = Store::default();
+        s.saw_prs(&r, &all);
+        s.saw_stacks(&r, &all, &[(2, 1)]);
+        assert!(s.saw_below(&r, left, 1, Some(PrOutcome::Closed)).is_empty());
+    }
+
+    #[test]
+    fn labels_change_only_where_there_is_something_to_change() {
+        let with = |labels: &[&str]| {
+            Subject::of_pr(
+                &Pr {
+                    labels: labels.iter().map(|l| l.to_string()).collect(),
+                    ..pr(1, Checks::Passing, "a")
+                },
+                &[],
+            )
+        };
+        let swap = stack_rule("", Some(("Slipstream (2x)", "Slipstream")));
+        assert_eq!(swap.check(), Ok(()));
+        let labels = swap.action.labels.clone().unwrap();
+        let fire = |s| Fire {
+            rule: swap.id,
+            on: Kind::PrParentMerged,
+            ..of(s)
+        };
+        let s = Store::default();
+        let f = Facts::default();
+        assert_eq!(
+            s.decide(&swap, &fire(with(&["slipstream (2X)"])), &f),
+            Ok(0)
+        );
+        let Err(Outcome::Skipped { why }) = s.decide(&swap, &fire(with(&["Slipstream"])), &f)
+        else {
+            panic!("it swapped a label that is not there");
+        };
+        assert_eq!(why, "it does not have the label Slipstream (2x)");
+        assert_eq!(
+            labels.applied(&["bugfix".into(), "Slipstream (2x)".into()]),
+            ["bugfix", "Slipstream"]
+        );
+        assert_eq!(
+            labels.done(),
+            "Changed the label Slipstream (2x) to Slipstream"
+        );
+        let add = stack_rule("", Some(("", "x"))).action.labels.unwrap();
+        assert_eq!(add.refusal(&with(&[])), None);
+        assert_eq!(
+            add.refusal(&with(&["X"])).unwrap(),
+            "it has the label X".replace('X', "x")
+        );
+
+        let why = |r: Rule| r.check().unwrap_err();
+        assert!(why(stack_rule("", Some(("", " ")))).contains("needs a label"));
+        assert!(why(stack_rule("", Some(("a", "a")))).contains("different"));
+        let mut merged = stack_rule("", Some(("a", "b")));
+        merged.when.push(when(Kind::PrMerged));
+        assert!(why(merged).contains("open pull request"));
     }
 
     /// The counts were kept by number before a story had one, and a file keeps them.

@@ -74,6 +74,10 @@ pub trait Forge: Send + Sync + Clone + 'static {
     /// poll's open PRs are not enough: a PR you want to link may have merged.
     fn search_prs(&self, q: &str) -> Result<Vec<FoundPr>>;
 
+    /// Take the label `remove` off a PR and put `add` on it. Fails before it changes
+    /// anything when the repo has no label `add`: GitHub would make one.
+    fn change_labels(&self, pr: u64, remove: Option<&str>, add: Option<&str>) -> Result<()>;
+
     /// A browser URL for one file at one ref.
     ///
     /// On the trait rather than built in the SPA because the path grammar is the
@@ -177,6 +181,11 @@ impl Forge for ForgeImpl {
     fn search_prs(&self, q: &str) -> Result<Vec<FoundPr>> {
         match self {
             ForgeImpl::GitHub(f) => f.search_prs(q),
+        }
+    }
+    fn change_labels(&self, pr: u64, remove: Option<&str>, add: Option<&str>) -> Result<()> {
+        match self {
+            ForgeImpl::GitHub(f) => f.change_labels(pr, remove, add),
         }
     }
     fn blob_url(&self, r#ref: &str, path: &str) -> String {

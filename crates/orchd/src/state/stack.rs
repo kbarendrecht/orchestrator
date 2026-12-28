@@ -106,6 +106,18 @@ impl Inner {
         Progress::of(pr)
     }
 
+    /// The open PRs built on another open one, the upper first.
+    pub fn stacked_prs(&self) -> Vec<(u64, u64)> {
+        let pr = |ws: &str| self.progress(ws).pr;
+        self.stacks
+            .iter()
+            .filter_map(|((a, b), st)| {
+                let (lower, upper) = if st.lower_is_a { (a, b) } else { (b, a) };
+                Some((pr(upper)?, pr(lower)?))
+            })
+            .collect()
+    }
+
     /// Every branch built on `workspace`, through each stack it is the lower
     /// half of and theirs in turn, nearest first: a branch always comes after
     /// the one it is built on.

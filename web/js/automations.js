@@ -26,7 +26,7 @@ import { $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptySta
 /** @typedef {import('../repo').TrackerBoard} Board */
 /** @typedef {'pr' | 'clock' | 'story' | 'epic'} Source */
 /** @typedef {'when' | 'if' | 'do'} Part */
-/** @typedef {{ label: string, key: string, options?: [any, string][], number?: [number, number], long?: boolean, pick?: keyof Board }} Field
+/** @typedef {{ label: string, key: string, options?: [any, string][], number?: [number, number], long?: boolean, pick?: keyof Board, labels?: boolean }} Field
  *    One control of a card's settings. `options` is a select of value and word, and `pick`
  *    one of what the tracker has. */
 /** @typedef {{ group: string, glyph: string, name: string, about: string, say: (c: any) => string, fields: Field[], make: () => any }} Def */
@@ -63,7 +63,7 @@ const into = (/** @type {any} */ t) => (t.base ? ` for ${t.base}` : '');
 
 /** The keys every trigger has. All of them, as the daemon writes them back: a rule you just
  *  saved is compared with that. */
-const BLANK = { base: null, clock: null, watch: null, tries: null, off: false };
+const BLANK = { base: null, clock: null, watch: null, tries: null, parent_text: null, off: false };
 
 /** @type {(kind: Kind, glyph: string, name: string, about: string, fields?: Field[], start?: object) => Def} */
 const trigger = (kind, glyph, name, about, fields = [], start = {}) => ({
@@ -116,6 +116,8 @@ const TRIGGERS = {
   'pr.needs_you': trigger('pr.needs_you', 'msg', 'Review threads wait on me', 'A reviewer wrote on my pull request'),
   'pr.conflict': trigger('pr.conflict', 'conflict', 'A conflict appears', 'The pull request no longer merges'),
   'pr.merged': trigger('pr.merged', 'merge', 'A pull request merges', 'One with a worktree or a session here'),
+  'pr.parent_merged': trigger('pr.parent_merged', 'stack', 'The pull request under it merges', 'Mine is built on it, directly or further down',
+    [{ label: 'Also when the description names it after', key: 'parent_text' }]),
   'review.requested': trigger('review.requested', 'eye', 'My review is requested', 'By name or through a team'),
   'clock.at': clock('clock.at', 'At a time', 'Once a day, on the days you choose', {},
     [{ label: 'Time', key: 'from' }], (c) => `At ${c.from}`),
@@ -189,7 +191,7 @@ const TESTS = Object.fromEntries([
   test('pr.branch', 'Pull requests', 'tag', 'Branch name', 'How it starts', { is: true, prefix: 'fix/' },
     [{ label: 'The branch', key: 'is', options: PREFIX }, { label: 'Text', key: 'prefix' }], (c) => `The branch ${word(PREFIX, c.is)} ${c.prefix}`),
   test('pr.label', 'Pull requests', 'tag', 'Label', 'Whether it has one, also for a review', { is: true, label: '' },
-    [{ label: 'It', key: 'is', options: HAS }, { label: 'Label', key: 'label' }], (c) => `It ${word(HAS, c.is)} the label ${c.label || '…'}`),
+    [{ label: 'It', key: 'is', options: HAS }, { label: 'Label', key: 'label', labels: true }], (c) => `It ${word(HAS, c.is)} the label ${c.label || '…'}`),
   test('review.size', 'Reviews', 'page', 'Size', 'How many files changed', { is: 'less', files: 20 },
     [{ label: 'It changes', key: 'is', options: FEWER_MORE }, { label: 'Files', key: 'files', number: [1, 9999] }],
     (c) => `It changes ${word(FEWER_MORE, c.is)} ${c.files} files`),
@@ -216,6 +218,9 @@ const BUILT_IN = /** @type {Record<string, { about: string, mine: boolean }>} */
   'orchd:handle-review': { about: 'Fix and answer the review threads', mine: true },
   'orchd:review': { about: 'Read a pull request and report to me', mine: false },
 });
+
+/** The key of the action without a skill or a prompt; no skill can have this name. */
+const RELABEL = '@labels';
 
 const HEAD = { when: 'When', if: 'And if', do: 'Then do' };
 const NOTE = { when: 'one of these happens', if: 'all of these are true (optional)', do: '' };
@@ -539,7 +544,9 @@ function when(/** @type {number} */ ms) {
   return at.toLocaleDateString('en', { day: 'numeric', month: 'short' });
 }
 
-const actionLine = (/** @type {Rule} */ r) => (r.do.skill ? `Run ${r.do.skill.replace(/^orchd:/, '')}` : r.do.prompt);
+const labelLine = (/** @type {{ remove: string, add: string }} */ { remove, add }) =>
+  (remove && add ? `Change the label ${remove} to ${add}` : remove ? `Remove the label ${remove}` : `Add the label ${add || '…'}`);
+const actionLine = (/** @type {Rule} */ r) => (r.do.labels ? labelLine(r.do.labels) : r.do.skill ? `Run ${r.do.skill.replace(/^orchd:/, '')}` : r.do.prompt);
 
 const ABOUT = 'A rule starts an agent when a pull request or a review changes, a story arrives, or at a time.';
 
@@ -758,7 +765,7 @@ function newRule(/** @type {string} */ at) {
   void leave(() => {
     edit(at, {
       id: crypto.randomUUID(), name: 'New rule', on: true, when: [], if: [],
-      do: { agent: 'claude', model: null, effort: null, skill: null, args: '', prompt: '', in: 'own-worktree' },
+      do: { agent: 'claude', model: null, effort: null, skill: null, args: '', prompt: '', in: 'own-worktree', labels: null },
     });
     openAdd('when');
   });
@@ -766,7 +773,7 @@ function newRule(/** @type {string} */ at) {
 
 /* ---------- the editor ---------- */
 
-const hasAction = (/** @type {Rule} */ r) => !!r.do.skill || !!r.do.prompt || state.card?.part === 'do';
+const hasAction = (/** @type {Rule} */ r) => !!r.do.labels || !!r.do.skill || !!r.do.prompt || state.card?.part === 'do';
 
 function drawEditor() {
   const d = state.draft;
@@ -836,6 +843,9 @@ function moved() {
 /** What a card says, and what it is drawn with.
  *  @returns {{ glyph: string, name: string, text: string, sub: string, bad: boolean, off: boolean }} */
 function cardOf(/** @type {Rule} */ d, /** @type {Part} */ part, /** @type {number} */ i) {
+  if (part === 'do' && d.do.labels) {
+    return { glyph: 'tag', name: 'Change labels', text: labelLine(d.do.labels), sub: 'Without an agent', bad: false, off: false };
+  }
   if (part === 'do') {
     const text = d.do.skill ? `Run ${d.do.skill.replace(/^orchd:/, '')}` : 'Start with a prompt';
     return { glyph: d.do.skill ? 'run' : 'pen', name: d.do.skill?.replace(/^orchd:/, '') ?? 'Prompt', text, sub: firstLine(d), bad: false, off: false };
@@ -914,7 +924,7 @@ function cardMenu(/** @type {MouseEvent} */ e, /** @type {Part} */ part, /** @ty
     openMenu(e, [
       ['Change action', null, () => openAdd('do')],
       ['Delete', 'danger', () => {
-        d.do = { ...d.do, skill: null, args: '', prompt: '' };
+        d.do = { ...d.do, skill: null, args: '', prompt: '', labels: null };
         reshape();
       }],
     ]);
@@ -1015,6 +1025,13 @@ function control(id, on, f, after) {
   i.id = id;
   i.value = String(on[f.key] ?? '');
   i.spellcheck = !!f.long;
+  if (f.labels) {
+    const known = el('datalist');
+    known.id = `${id}-known`;
+    known.append(...(choicesNow()?.labels ?? []).map((name) => { const o = el('option'); o.value = name; return o; }));
+    i.setAttribute('list', known.id);
+    label.append(known);
+  }
   if (f.number && i instanceof HTMLInputElement) {
     const [min, max] = f.number;
     i.inputMode = 'numeric';
@@ -1079,6 +1096,7 @@ function drawSettings(d, at, side) {
       else form.append(el('p', 'autohint', 'It does nothing for a story that came while the app was closed.'));
     }
     if (it.type === 'pr.checks_red') form.append(el('p', 'autohint', 'A try is one start of this rule. If the checks are red again on the next commit, that is the next try. Green checks start the count again.'));
+    if (it.type === 'pr.parent_merged') form.append(el('p', 'autohint', 'The app sees a stack in git and in the base branch. If only the description says it, type the words before the link or the number there, such as “Slipstream of”.'));
     if (it.type.startsWith('usage.')) form.append(...usageNow(it.type === 'usage.claude' ? 'claude' : 'codex'));
     if (at.part === 'if') form.append(el('p', 'autohint', 'If this is not true, the rule does not start.'));
   }
@@ -1182,6 +1200,14 @@ function launchFields(a, again) {
 
 function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
   const a = d.do;
+  if (a.labels) {
+    return [
+      ...control('autof-remove', a.labels, { label: 'Remove', key: 'remove', labels: true }, again),
+      ...control('autof-add', a.labels, { label: 'Add', key: 'add', labels: true }, again),
+      el('p', 'autohint', 'One of them is enough. With both, it happens only where the first one is on the pull request.'),
+      el('p', 'autohint', 'The app does this itself through gh, with your login. No agent starts.'),
+    ];
+  }
   const own = a.skill && !BUILT_IN[a.skill];
   const out = /** @type {HTMLElement[]} */ ([]);
   if (a.skill) out.push(...control('autof-args', a, { label: 'Arguments', key: 'args' }, again));
@@ -1236,6 +1262,8 @@ function offers(/** @type {Part} */ part) {
       .map(([key, b]) => ({ key, group: 'Built in', glyph: 'run', name: key.replace(/^orchd:/, ''), about: b.about })),
     ...(choicesNow()?.skills ?? []).map((s) => ({ key: s.name, group: s.owner === 'project' ? 'This project' : 'Yours', glyph: 'run', name: s.name, about: s.about })),
     { key: '', group: 'No skill', glyph: 'pen', name: 'Type a prompt', about: 'Start a session with your own words' },
+    ...(source(d) === 'pr' && d.when.every((t) => t.off || t.type !== 'pr.merged')
+      ? [{ key: RELABEL, group: 'No skill', glyph: 'tag', name: 'Change labels', about: 'On the pull request, without an agent' }] : []),
   ]);
 }
 
@@ -1312,7 +1340,9 @@ function drawFound() {
 function take(/** @type {Part} */ part, /** @type {string} */ key) {
   const d = state.draft;
   if (!d) return;
-  if (part === 'do') {
+  if (part === 'do' && key === RELABEL) {
+    d.do = { ...d.do, skill: null, args: '', prompt: '', labels: { remove: '', add: '' } };
+  } else if (part === 'do') {
     const mine = !!BUILT_IN[key]?.mine;
     const agent = key && !BUILT_IN[key] ? 'claude' : d.do.agent;
     d.do = {
@@ -1323,6 +1353,7 @@ function take(/** @type {Part} */ part, /** @type {string} */ key) {
       args: key ? FIRST[source(d)].args : '',
       prompt: key ? '' : FIRST[source(d)].prompt,
       in: mine ? 'own-worktree' : d.do.in,
+      labels: null,
     };
   } else if (part === 'when') {
     d.when.push(TRIGGERS[/** @type {Kind} */ (key)].make());

@@ -11,12 +11,13 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::agent::Agent;
+use crate::forge::{Forge, PrOutcome};
 use crate::locate::PrPlace;
 use crate::model::{Pass, Session, SessionId, State, TurnReason, MAIN};
 use crate::state::{now_ms, AppState, Inner};
 use crate::tracker::Story;
 use crate::trigger::{
-    now_of, Action, Facts, Fire, Kind, Now, Outcome, Place, Rule, Source, Subject, Test, Tracked,
+    now_of, Action, Facts, Fire, Labels, Now, Outcome, Place, Rule, Source, Subject, Test, Tracked,
 };
 
 /// Run what a poll matched, off the poller: a start cuts a worktree.
@@ -28,6 +29,29 @@ pub fn start_all(app: &Arc<AppState>, fires: Vec<Fire>) {
     tokio::spawn(async move {
         for fire in fires {
             run(&app, fire).await;
+        }
+    });
+}
+
+/// Tell the rules what became of the PRs under yours. **One answer after the other**: a
+/// rule that changes labels has to see what the merge before this one left.
+pub fn heard_below(app: &Arc<AppState>, answers: Vec<(u64, Option<PrOutcome>)>) {
+    if answers.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tokio::spawn(async move {
+        for (n, became) in answers {
+            let fires = {
+                let mut inner = app.inner.write().await;
+                let prs = inner.prs.clone();
+                inner.with_triggers("a pr under yours", |s, rules| {
+                    s.saw_below(rules, &prs, n, became)
+                })
+            };
+            for fire in fires {
+                run(&app, fire).await;
+            }
         }
     });
 }
@@ -78,13 +102,8 @@ async fn run(app: &Arc<AppState>, fire: Fire) -> bool {
         });
     let outcome = match decided {
         Err(outcome) => outcome,
-        Ok(attempt) => match start(app, &rule, &fire, false).await {
-            Ok(session) => Outcome::Started {
-                session,
-                attempt,
-                red: fire.on == Kind::PrChecksRed,
-                green: false,
-            },
+        Ok(attempt) => match carry_out(app, &rule, &fire, attempt, false).await {
+            Ok(outcome) => outcome,
             Err(e) => {
                 app.inner
                     .write()
@@ -132,7 +151,9 @@ pub struct Pick {
 
 /// Start `rule` because somebody pressed Run now: no conditions and no limit, and a
 /// session you have open on the branch is given the line, as every press does.
-pub async fn run_now(app: &Arc<AppState>, rule: &Rule, pick: Pick) -> Result<SessionId> {
+///
+/// Answers the session, for an action that has one.
+pub async fn run_now(app: &Arc<AppState>, rule: &Rule, pick: Pick) -> Result<Option<SessionId>> {
     let old = {
         let inner = app.inner.read().await;
         let runs = inner.triggers.runs.get(&rule.id).into_iter().flatten();
@@ -174,12 +195,14 @@ pub async fn run_now(app: &Arc<AppState>, rule: &Rule, pick: Pick) -> Result<Ses
         waited: None,
     };
     let _turn = app.rule_turn.lock().await;
-    let session = start(app, rule, &fire, true).await?;
-    let outcome = Outcome::Started {
-        session,
-        attempt: 0,
-        red: false,
-        green: false,
+    let labels = rule.action.labels.as_ref().zip(fire.subject.as_ref());
+    if let Some(why) = labels.and_then(|(l, s)| l.refusal(s)) {
+        bail!("nothing to change: {why}");
+    }
+    let outcome = carry_out(app, rule, &fire, 0, true).await?;
+    let session = match outcome {
+        Outcome::Started { session, .. } => Some(session),
+        _ => None,
     };
     let number = fire.subject.as_ref().map(|s| s.number);
     app.inner.write().await.with_triggers("run now", |s, _| {
@@ -308,6 +331,44 @@ impl std::fmt::Display for InUse {
 }
 
 impl std::error::Error for InUse {}
+
+/// Do what `rule` says. `attempt` is the try at red checks this is, 0 for no such try.
+async fn carry_out(
+    app: &Arc<AppState>,
+    rule: &Rule,
+    fire: &Fire,
+    attempt: u32,
+    pressed: bool,
+) -> Result<Outcome> {
+    if let Some(labels) = &rule.action.labels {
+        let n = fire.subject.as_ref().context("there is no pull request")?;
+        relabel(app, n.number, labels).await?;
+        return Ok(Outcome::Done {
+            what: labels.done(),
+        });
+    }
+    Ok(Outcome::Started {
+        session: start(app, rule, fire, pressed).await?,
+        attempt,
+        red: attempt > 0,
+        green: false,
+    })
+}
+
+async fn relabel(app: &Arc<AppState>, n: u64, labels: &Labels) -> Result<()> {
+    let forge = crate::api::url_forge(app).map_err(|e| e.0)?;
+    let change = labels.clone();
+    crate::proc::run_blocking("changing labels", move || {
+        forge.change_labels(n, change.remove(), change.add())
+    })
+    .await??;
+    // The next poll is minutes away, and the next rule reads these.
+    let mut inner = app.inner.write().await;
+    if let Some(p) = inner.prs.iter_mut().find(|p| p.number == n) {
+        p.labels = labels.applied(&p.labels);
+    }
+    Ok(())
+}
 
 async fn start(app: &Arc<AppState>, rule: &Rule, fire: &Fire, pressed: bool) -> Result<SessionId> {
     let act = &rule.action;

@@ -595,7 +595,7 @@ fork: string | null, };
 export type Rule = { id: string, name: string, on: boolean, when: Array<RuleTrigger>, if: Array<RuleCondition>, do: RuleAction, };
 
 /**
- * The one thing a rule does: a skill with its arguments, or a prompt.
+ * The one thing a rule does: a skill with its arguments, a prompt, or a change of labels.
  */
 export type RuleAction = { agent: Agent, 
 /**
@@ -606,7 +606,11 @@ model: string | null, effort: string | null,
 /**
  * The name as typed after the slash, `orchd:fix-pr`. `None` is a prompt.
  */
-skill: string | null, args: string, prompt: string, in: RulePlace, };
+skill: string | null, args: string, prompt: string, in: RulePlace, 
+/**
+ * Set for a rule that changes labels, and then nothing above says anything.
+ */
+labels: RuleLabels | null, };
 
 export type RuleChecks = "green" | "red" | "running";
 
@@ -623,6 +627,10 @@ skills: Array<OwnSkill>, claude: UsageReading | null, codex: UsageReading | null
  */
 bases: Array<string>, 
 /**
+ * The labels on those PRs and reviews.
+ */
+labels: Array<string>, 
+/**
  * Whether the app can read this project's tracker, so a rule can listen to stories.
  */
 stories: boolean, 
@@ -636,6 +644,12 @@ export type RuleCompare = "less" | "more";
 export type RuleCondition = { off: boolean, } & ({ "type": "usage.claude", is: RuleCompare, percent: number, } | { "type": "usage.codex", is: RuleCompare, percent: number, } | { "type": "session.none" } | { "type": "agents.working", below: number, } | { "type": "main.free" } | { "type": "me.away", minutes: number, } | { "type": "clock.time", from: string, to: string, } | { "type": "clock.day", is: RuleDays, } | { "type": "pr.draft", is: boolean, } | { "type": "pr.checks", is: RuleChecks, } | { "type": "pr.threads", is: RuleCompare, count: number, } | { "type": "pr.changes_requested", is: boolean, } | { "type": "pr.stacked", is: boolean, } | { "type": "pr.branch", is: boolean, prefix: string, } | { "type": "pr.label", is: boolean, label: string, } | { "type": "review.size", is: RuleCompare, files: number, } | { "type": "review.author", is: boolean, login: string, } | { "type": "review.age", hours: number, } | { "type": "review.again", is: boolean, } | { "type": "story.type", is: boolean, kind: string, } | { "type": "story.label", is: boolean, label: string, } | { "type": "story.owner", is: StoryOwner, } | { "type": "story.epic", is: boolean, watch: RuleWatch, });
 
 export type RuleDays = "weekday" | "weekend";
+
+/**
+ * Labels a rule changes on a pull request, without an agent. With both it is a swap,
+ * which happens only where `remove` is.
+ */
+export type RuleLabels = { remove: string, add: string, };
 
 export type RulePlace = "own-worktree" | "new-worktree" | "main";
 
@@ -698,7 +712,13 @@ watch: RuleWatch | null,
  * red. **The one trigger that can repeat without its problem ever being gone**: a
  * conflict or an open thread has to be solved before it is news again.
  */
-tries: number | null, off: boolean, };
+tries: number | null, 
+/**
+ * For [`Kind::PrParentMerged`]: a PR named after this text in the description is
+ * one it is built on. For stacks whose PRs all want to merge into the same branch,
+ * where only the description says it.
+ */
+parent_text: string | null, off: boolean, };
 
 /**
  * The epic or the state a trigger watches. The name is for the page, which cannot ask
@@ -1088,7 +1108,7 @@ covers: TurnReason, } | { "state": "error", message: string, } | { "state": "exi
 /**
  * What a rule listens for.
  */
-export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.conflict" | "pr.merged" | "review.requested" | "clock.at" | "clock.every" | "story.added" | "story.assigned" | "story.state" | "epic.over";
+export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.conflict" | "pr.merged" | "pr.parent_merged" | "review.requested" | "clock.at" | "clock.every" | "story.added" | "story.assigned" | "story.state" | "epic.over";
 
 /**
  * Why a session is waiting on you.

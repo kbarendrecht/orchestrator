@@ -8,7 +8,8 @@ the token, because a hook Claude Code spawns cannot easily carry a per-start one
 They are confined to their own prefix and a schema that can only ever update state.
 GitHub **reads** resolve `ORCHD_GITHUB_TOKEN`, then a `0600` `github_token_file`,
 then `gh auth token`, and read scopes are all they need. **The daemon writes
-nothing to GitHub.** A review reply or a 👍 is the agent's, through its own `gh`
+nothing to GitHub but the labels of an automation rule you switched on**, and those
+through `gh`, with your login. A review reply or a 👍 is the agent's, through its own `gh`
 in a pane you are watching, and a fix run pushes with the agent's own git. So the
 token here can be read-only, and `gh` signed in is what the *agent* needs.
 

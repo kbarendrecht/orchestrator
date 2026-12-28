@@ -4399,8 +4399,8 @@ fn open_external(url: &str, settle: Option<std::time::Duration>) -> anyhow::Resu
 // What the routes that reach the forge share.
 // ---------------------------------------------------------------------------
 
-/// The forge for minting a browser URL, which needs the repo and no token: the
-/// daemon writes nothing to GitHub, and a URL is not a request.
+/// The forge for what needs the repo and no token: a browser URL, which is not a
+/// request, and the labels an automation rule changes, which go through `gh`.
 pub(crate) fn url_forge(app: &Arc<AppState>) -> Result<crate::forge::ForgeImpl, ApiError> {
     let (owner, name) = repo_of(app).context("no GitHub repo configured and none on the remote")?;
     Ok(crate::forge::ForgeImpl::for_kind(
