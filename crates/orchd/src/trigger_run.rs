@@ -519,7 +519,7 @@ async fn fresh(
         workspace,
         tree,
         Some(line_for(&rule.action, agent, fire)?),
-        crate::agent::Launch::default(),
+        rule.action.launch(),
     )
     .await
     .map_err(|e| e.0)?;

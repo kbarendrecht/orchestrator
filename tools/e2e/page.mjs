@@ -645,6 +645,9 @@ try {
     await page.click('.autooffer[data-key="usage.claude"]')
     await page.click('.autoaddbtn[data-part="do"]')
     await page.click('.autooffer[data-key=""]')
+    await page.selectOption('#autof-model', { label: 'opus' })
+    await page.selectOption('#autof-agent', { label: 'Codex' })
+    check(await page.inputValue('#autof-model') === '', 'another agent starts from its own default model')
     await page.fill('#autotitle', 'mine')
     await page.focus('#autof-prompt')
     // A rename is a snapshot, and the one that would redraw the form under you.

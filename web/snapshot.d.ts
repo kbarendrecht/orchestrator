@@ -599,6 +599,11 @@ export type Rule = { id: string, name: string, on: boolean, when: Array<RuleTrig
  */
 export type RuleAction = { agent: Agent, 
 /**
+ * Of a session this rule starts; unset is the agent's own default. One that is
+ * there already keeps what it runs on.
+ */
+model: string | null, effort: string | null, 
+/**
  * The name as typed after the slash, `orchd:fix-pr`. `None` is a prompt.
  */
 skill: string | null, args: string, prompt: string, in: RulePlace, };
@@ -620,7 +625,11 @@ bases: Array<string>,
 /**
  * Whether the app can read this project's tracker, so a rule can listen to stories.
  */
-stories: boolean, };
+stories: boolean, 
+/**
+ * The efforts each agent takes.
+ */
+claude_efforts: Array<string>, codex_efforts: Array<string>, };
 
 export type RuleCompare = "less" | "more";
 

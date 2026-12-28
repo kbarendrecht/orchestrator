@@ -1434,6 +1434,8 @@ pub struct RunSpec {
     pub args: String,
     /// The agent it runs on.
     pub agent: crate::agent::Agent,
+    /// What the automation rule asks for; empty for a press.
+    pub launch: crate::agent::Launch,
     /// Variables the run needs beyond the checkout's own and the daemon's.
     pub extra_env: Vec<(String, String)>,
     /// A first turn the repo chose in place of the skill line, typed as written.
@@ -1461,6 +1463,7 @@ impl RunSpec {
                 .unwrap_or_else(|| self.agent.skill_line(&self.skill, &self.args)),
         );
         session.agent = self.agent;
+        session.launch = self.launch.clone();
         session
     }
 }
@@ -1728,6 +1731,7 @@ pub async fn spawn_fix_pr_session(
         skill: Pass::FIX_PR.to_string(),
         args: pr.to_string(),
         agent: run_agent(app, by).await?,
+        launch: by.map(|a| a.launch()).unwrap_or_default(),
         extra_env,
         prompt: by.map(|a| a.line(a.agent, Some(pr), None)),
     };
@@ -3262,6 +3266,10 @@ mod tests {
             skill: "fix-pr".to_string(),
             args: "7".to_string(),
             agent: crate::agent::Agent::Claude,
+            launch: crate::agent::Launch {
+                model: Some("haiku".to_string()),
+                effort: None,
+            },
             extra_env: Vec::new(),
             prompt: None,
         };
@@ -3269,6 +3277,7 @@ mod tests {
         let s = spec.session(id, "pr-7", PathBuf::from("/tmp"), 7);
         assert_eq!(s.pending_prompt.as_deref(), Some("/orchd:fix-pr 7"));
         assert_eq!(s.id, id);
+        assert_eq!(s.launch, spec.launch);
         assert!(matches!(
             &s.pass,
             Some(Pass { pr: 7, command }) if command == Pass::FIX_PR

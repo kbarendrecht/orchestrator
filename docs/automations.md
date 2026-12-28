@@ -63,6 +63,8 @@ This file holds what was decided and what was proven. What is open is in
   configured review command that does not say so gives every row it lists.
 - `fix-pr` and `handle-review` run only on your own open PR, in its own worktree.
 - Your own skills run only on Claude.
+- An action can name a model and an effort, for the sessions the rule starts. A session
+  that is already there keeps its own.
 - "Run now" ignores the conditions and asks which PR or review.
 - "I am away" is measured from touches on the page.
 - Claude Code gives its usage only to a status line, so every session here gets

@@ -18,6 +18,7 @@ import { $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptySta
 /** @typedef {import('../snapshot').RuleRun} Run */
 /** @typedef {import('../snapshot').RuleTrigger} Trigger */
 /** @typedef {import('../snapshot').RuleCondition} Condition */
+/** @typedef {import('../snapshot').RuleAction} Action */
 /** @typedef {import('../snapshot').RuleSchedule} Schedule */
 /** @typedef {import('../snapshot').RuleChoices} Choices */
 /** @typedef {import('../snapshot').TriggerKind} Kind */
@@ -757,7 +758,7 @@ function newRule(/** @type {string} */ at) {
   void leave(() => {
     edit(at, {
       id: crypto.randomUUID(), name: 'New rule', on: true, when: [], if: [],
-      do: { agent: 'claude', skill: null, args: '', prompt: '', in: 'own-worktree' },
+      do: { agent: 'claude', model: null, effort: null, skill: null, args: '', prompt: '', in: 'own-worktree' },
     });
     openAdd('when');
   });
@@ -1163,6 +1164,22 @@ const FIRST = {
   epic: { args: '{stories}', prompt: 'Read stories {stories} of epic {epic} and say which to do first' },
 };
 
+/** The aliases of Claude Code, which are always the newest of their kind. */
+const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
+
+/** Codex has no aliases, so its model is typed.
+ *  @param {Action} a @param {() => void} again */
+function launchFields(a, again) {
+  const or = (/** @type {readonly string[]} */ all, /** @type {string | null} */ now) =>
+    /** @type {[any, string][]} */ ([[null, 'default'], ...[...new Set([...all, ...(now ? [now] : [])])].map((x) => [x, x])]);
+  const model = a.agent === 'claude'
+    ? control('autof-model', a, { label: 'Model', key: 'model', options: or(MODELS, a.model) }, again)
+    : control('autof-model', a, { label: 'Model, empty for the default', key: 'model' }, () => { a.model = a.model?.trim() || null; again(); });
+  const efforts = choicesNow()?.[a.agent === 'claude' ? 'claude_efforts' : 'codex_efforts'] ?? [];
+  return [...model, ...control('autof-effort', a, { label: 'Effort', key: 'effort', options: or(efforts, a.effort) }, again),
+    el('p', 'autohint', 'For a session this rule starts. One that is there already keeps its own.')];
+}
+
 function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
   const a = d.do;
   const own = a.skill && !BUILT_IN[a.skill];
@@ -1171,7 +1188,13 @@ function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
   else out.push(...control('autof-prompt', a, { label: 'Prompt', key: 'prompt', long: true }, again));
   /** @type {[any, string][]} */
   const agents = [['claude', 'Claude'], ...(own ? [] : /** @type {[any, string][]} */ ([['codex', 'Codex']]))];
-  out.push(...control('autof-agent', a, { label: 'Agent', key: 'agent', options: agents }, again));
+  out.push(...control('autof-agent', a, { label: 'Agent', key: 'agent', options: agents }, () => {
+    // Each agent has its own models and efforts.
+    a.model = a.effort = null;
+    drawSide();
+    $('autof-agent').focus();
+    again();
+  }), ...launchFields(a, again));
   /* The two that push rewrite the pull request's own branch, so there is one place
      they can work. */
   const pushes = !!a.skill && !!BUILT_IN[a.skill]?.mine;
@@ -1291,8 +1314,11 @@ function take(/** @type {Part} */ part, /** @type {string} */ key) {
   if (!d) return;
   if (part === 'do') {
     const mine = !!BUILT_IN[key]?.mine;
+    const agent = key && !BUILT_IN[key] ? 'claude' : d.do.agent;
     d.do = {
-      agent: key && !BUILT_IN[key] ? 'claude' : d.do.agent,
+      agent,
+      model: agent === d.do.agent ? d.do.model : null,
+      effort: agent === d.do.agent ? d.do.effort : null,
       skill: key || null,
       args: key ? FIRST[source(d)].args : '',
       prompt: key ? '' : FIRST[source(d)].prompt,

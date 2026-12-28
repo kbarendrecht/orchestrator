@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-use crate::agent::Agent;
+use crate::agent::{Agent, Launch};
 use crate::forge::{Checks, Pr};
 use crate::model::{Pass, Session, State, TurnReason};
 use crate::proc::LocalTime;
@@ -408,6 +408,12 @@ pub enum Place {
 )]
 pub struct Action {
     pub agent: Agent,
+    /// Of a session this rule starts; unset is the agent's own default. One that is
+    /// there already keeps what it runs on.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
     /// The name as typed after the slash, `orchd:fix-pr`. `None` is a prompt.
     #[serde(default)]
     pub skill: Option<String>,
@@ -988,6 +994,14 @@ impl Action {
         agent == Agent::Claude || self.skill.is_none() || self.built_in().is_some()
     }
 
+    /// The model and effort of the session it starts.
+    pub fn launch(&self) -> Launch {
+        Launch {
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        }
+    }
+
     /// The first line of the session.
     ///
     /// **The number and never the title or the body.** Those are written by whoever
@@ -1021,6 +1035,7 @@ impl Action {
         if self.args.len() > MAX_FIELD || self.prompt.len() > MAX_PROMPT {
             return Err(format!("a prompt is at most {MAX_PROMPT} bytes"));
         }
+        self.launch().check(self.agent)?;
         let text = if self.skill.is_some() {
             &self.args
         } else {
@@ -1919,6 +1934,8 @@ mod tests {
     fn action(skill: &str) -> Action {
         Action {
             agent: Agent::Claude,
+            model: None,
+            effort: None,
             skill: Some(skill.into()),
             args: "{pr}".into(),
             prompt: String::new(),
@@ -2458,6 +2475,8 @@ mod tests {
             r.action.place = Place::Main;
         })
         .contains("own worktree"));
+        assert!(why(&|r| r.action.effort = Some("minimal".into())).contains("effort"));
+        assert!(why(&|r| r.action.model = Some("--help".into())).contains("model"));
         assert!(why(&|r| {
             r.action.skill = Some("orchd:fix-pr".into());
             r.when.push(when(Kind::ReviewRequested));

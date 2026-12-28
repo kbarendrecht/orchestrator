@@ -474,6 +474,7 @@ async fn start_with_prompt(
         skill: command.to_string(),
         args: pr.to_string(),
         agent: crate::spawn::run_agent(app, by).await?,
+        launch: by.map(|a| a.launch()).unwrap_or_default(),
         extra_env: vec![
             (crate::skills::VAR_PR.to_string(), pr.to_string()),
             // Asked by `may_push` before anything was spawned, so it is the answer
@@ -566,6 +567,7 @@ pub async fn spawn_review_for(
         skill: Pass::REVIEW.to_string(),
         args: pr.to_string(),
         agent: crate::spawn::run_agent(app, by).await?,
+        launch: by.map(|a| a.launch()).unwrap_or_default(),
         extra_env: vec![
             (crate::skills::VAR_PR.to_string(), pr.to_string()),
             (

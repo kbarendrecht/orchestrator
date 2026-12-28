@@ -42,7 +42,7 @@ export async function run(t) {
   const rule = (name, extra) => ({
     id: randomUUID(), name, on: true,
     when: [{ type: 'pr.checks_red', base: null, off: false }], if: [],
-    do: { agent: 'claude', skill: null, args: '', prompt: 'look at #{pr}', in: 'own-worktree' },
+    do: { agent: 'claude', model: 'haiku', skill: null, args: '', prompt: 'look at #{pr}', in: 'own-worktree' },
     ...extra,
   })
   for (const n of [1, 2]) set(n, 'SUCCESS', `green-${n}`)
@@ -50,7 +50,7 @@ export async function run(t) {
   const red = rule('Red')
   const review = rule('Review', {
     when: [{ type: 'review.requested', base: null, off: false }],
-    do: { agent: 'claude', skill: 'orchd:review', args: '{pr}', prompt: '', in: 'own-worktree' },
+    do: { agent: 'claude', effort: 'low', skill: 'orchd:review', args: '{pr}', prompt: '', in: 'own-worktree' },
   })
   await t.api('POST', '/api/reviews/refresh')
   await until('the review queue', async () => (await t.state()).reviews.state === 'ok')
@@ -60,6 +60,7 @@ export async function run(t) {
   set(1, 'FAILURE', 'a')
   const first = await ran(1, 1)
   await until('the first line', async () => typed('look at #1') === 1)
+  assert.match(t.agentLog(), new RegExp(`${first.session.slice(0, 8)} new in .* model haiku`), 'on the model of the rule')
   await t.settled(first.session)
   set(1, 'FAILURE', 'b')
   const second = await ran(1, 2)
@@ -121,6 +122,7 @@ export async function run(t) {
   }, { context })
   assert.equal(asked.state, 'done', asked.text)
   await until('the review line', async () => typed('/orchd:review 7') === 1)
+  assert.match(t.agentLog(), new RegExp(`${asked.session.slice(0, 8)} new in .* effort low`), 'a built-in skill gets the effort too')
 
   // Codex takes the prompt too.
   const { rules } = (await t.state()).automations
