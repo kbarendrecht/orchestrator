@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
+import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyText, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -502,6 +502,9 @@ function markDrop(/** @type {HTMLElement | null} */ row, /** @type {DropZone | n
  *  0.7s was tried in the mock-up first and asked to be a fifth shorter. */
 const GROUP_HOLD_MS = 560;
 
+/** A random id, not a counter: two windows on one checkout share the list. */
+const newGroupId = () => `g${Math.random().toString(36).slice(2, 10)}`;
+
 /** Where the pointer has rested during the current drag, and since when. A key
  *  rather than the node, because a rebuild may replace the node under a pointer
  *  that never moved. */
@@ -666,8 +669,7 @@ function placeRow(entries, moved, onto, nameOf) {
       if (!at) return entries;
       if (at.group) at.group.members.splice(at.i + 1, 0, item);
       else {
-        // A random id, not a counter: two windows on one checkout share the list.
-        const g = { g: `g${Math.random().toString(36).slice(2, 10)}`, name: nameOf(onto.id), members: [onto.id, item] };
+        const g = { g: newGroupId(), name: nameOf(onto.id), members: [onto.id, item] };
         list.splice(at.i, 1, g);
       }
     }
@@ -683,10 +685,54 @@ function placeRow(entries, moved, onto, nameOf) {
   return list.flatMap((e) => (isGroup(e) && e.members.length < 2 ? e.members : [e]));
 }
 
+/** Whether a session is a review: the worktree says so, and `triage::review_tree`
+ *  names it for the Review button and for an automation alike, also one that
+ *  reviews with a skill of its own and so carries no review pass. */
+const isReview = (/** @type {SessionView} */ s) => /^review-\d+$/.test(s.workspace);
+
+/** Put the reviews that are in no group in the checkout's reviews group, newest on
+ *  top, and make that group once there are two to hold.
+ *
+ *  Only while drawing, and only for a loose one: a review you dragged into another
+ *  group stays there, and one you took out stays out (`looseReviews`). A group you
+ *  named Reviews yourself is used rather than joined by a second one.
+ *
+ *  @param {string} path
+ *  @param {SessionView[]} sessions the live sessions of the checkout
+ */
+function groupReviews(path, sessions) {
+  const stored = sessionOrder[path] ?? [];
+  const groups = stored.filter(isGroup);
+  const joining = sessions
+    .filter((s) => isReview(s) && !looseReviews.has(s.id) && !groups.some((g) => g.members.includes(s.id)))
+    .sort(byNewest)
+    .map((s) => s.id);
+  if (!joining.length) return;
+  const into = groups.find((g) => g.reviews) ?? groups.find((g) => g.name.trim().toLowerCase() === 'reviews');
+  if (into && sessions.some((s) => into.members.includes(s.id))) {
+    setSessionOrder(path, stored
+      .filter((e) => isGroup(e) || !joining.includes(e))
+      .map((e) => (e === into ? { ...into, members: [...joining, ...into.members] } : e)));
+    return;
+  }
+  // A group of one is drawn as its row, so the first review waits for a second.
+  if (joining.length < 2) return;
+  const drawn = layoutEntries(railLayout(path, inRailOrder(path, sessions)));
+  const at = drawn.findIndex((e) => !isGroup(e) && joining.includes(e));
+  /** @type {RailGroup} */
+  const made = { g: newGroupId(), name: 'Reviews', members: joining, reviews: true };
+  setSessionOrder(path, drawn.flatMap((e, i) => {
+    if (i === at) return [made];
+    return !isGroup(e) && joining.includes(e) ? [] : [e];
+  }));
+}
+
 /** Rewrite one group of a checkout's list — fold it, rename it, or with `null`
  *  dissolve it into its members where it stands. */
 function editGroup(/** @type {string} */ path, /** @type {string} */ gid, /** @type {((g: RailGroup) => RailGroup) | null} */ edit) {
   const order = sessionOrder[path] ?? [];
+  // Before the write: the next draw would put ungrouped reviews straight back.
+  if (!edit) setLooseReviews(order.flatMap((e) => (isGroup(e) && e.g === gid ? e.members : [])), true);
   setSessionOrder(path, order.flatMap((e) => {
     if (!isGroup(e) || e.g !== gid) return [e];
     return edit ? [edit(e)] : e.members;
@@ -1479,6 +1525,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
      `inRailOrder`. **Main's sessions are in the same list and have no place of
      their own**: the `M` on the row says which they are, and a session in main can
      then be grouped with the worktree sessions it started. */
+  groupReviews(c.path, [...mainActive, ...treeActive]);
   const rows = inRailOrder(c.path, [...mainActive, ...treeActive]);
   const layout = railLayout(c.path, rows);
   /* **The drop handler closes over this list**, so it belongs in every row's
@@ -1494,7 +1541,13 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
     return s ? railName(s, { id: s.workspace }) : 'group';
   };
   const place = (/** @type {{ id: string | null, g: string | null }} */ moved, /** @type {{ id: string | null, g: string | null, zone: DropZone }} */ onto) => {
-    setSessionOrder(c.path, placeRow(entries, moved, onto, nameOf));
+    const placed = placeRow(entries, moved, onto, nameOf);
+    const id = moved.id;
+    if (id !== null) {
+      const grouped = placed.some((e) => isGroup(e) && e.members.includes(id));
+      if (grouped || memberOf.has(id)) setLooseReviews([id], !grouped);
+    }
+    setSessionOrder(c.path, placed);
     renderRail();
   };
 

@@ -2101,6 +2101,58 @@ try {
   }, mixed?.[1])
   await page.waitForFunction(() => !document.querySelector('#rail .ghead'), null, { timeout: 5000 })
 
+  /* **Reviews group themselves.** Two sessions in `review-<n>` trees, which is where
+     the Review button and an automation both put one, end up in one group; a third
+     joins on top; and one dragged out stays out over a reload. */
+  const beforeReviews = await page.evaluate(() => [localStorage.getItem('orch.sessionOrder'), localStorage.getItem('orch.looseReviews')])
+  const reviewIds = []
+  const startReview = async (/** @type {number} */ n) => {
+    const { session: id } = await t.api('POST', '/api/worktree', { name: `review-${n}` })
+    await t.settled(id)
+    reviewIds.push(id)
+    return id
+  }
+  const membersAre = (/** @type {string[]} */ ids) => page.waitForFunction((want) =>
+    [...document.querySelectorAll('#rail .sess.member')].map((r) => r.getAttribute('data-id')).join('|') === want,
+  ids.join('|'), { timeout: 5000 }).then(() => true, () => false)
+  const r1 = await startReview(901)
+  await page.waitForSelector(`#rail .sess[data-id="${r1}"]`, { timeout: 5000 })
+  check(await page.$('#rail .ghead') === null, 'one review is a row, not a group')
+  const selectedBefore = await page.evaluate(async () => (await import('/js/core.js')).selected)
+  const r2 = await startReview(902)
+  check(await membersAre([r2, r1]), 'two reviews are one group, newest first')
+  check(await page.$eval('#rail .ghead .sess-name', (n) => n.textContent) === 'Reviews', 'and it is called Reviews')
+  const r3 = await startReview(903)
+  check(await membersAre([r3, r2, r1]), 'a third review joins on top')
+  check(await page.evaluate(async () => (await import('/js/core.js')).selected) === selectedBefore,
+    'and grouping them leaves the selection alone')
+  await page.evaluate((id) => {
+    const from = document.querySelector(`#rail .sess.member[data-id="${id}"]`)
+    const head = document.querySelector('#rail .ghead')
+    if (!from || !head) return
+    const y = head.getBoundingClientRect().top + 2
+    for (const [node, type] of [[from, 'dragstart'], [head, 'dragover'], [head, 'drop'], [from, 'dragend']]) {
+      node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientY: y, dataTransfer: new DataTransfer() }))
+    }
+  }, r3)
+  check(await membersAre([r2, r1]), 'a review dragged out leaves the group')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 15_000 })
+  await page.waitForSelector(`#rail .sess[data-id="${r3}"]`, { timeout: 5000 })
+  check(await membersAre([r2, r1]), 'and is not put back, also after a reload')
+  for (const id of reviewIds) await t.api('POST', `/api/session/${id}/delete`)
+  await page.waitForFunction((ids) => ids.every((id) => !document.querySelector(`#rail .sess[data-id="${id}"]`)),
+    reviewIds, { timeout: 10_000 })
+  await page.evaluate(([order, loose]) => {
+    for (const [key, was] of [['orch.sessionOrder', order], ['orch.looseReviews', loose]]) {
+      if (was === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, was)
+    }
+  }, beforeReviews)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 15_000 })
+  await page.waitForSelector('#rail .sess[data-id]', { timeout: 10_000 })
+
   const del = await rowMenu('delete')
   check(!!del, 'the row offers a delete')
   await del?.click()

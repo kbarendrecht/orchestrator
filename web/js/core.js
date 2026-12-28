@@ -2846,7 +2846,8 @@ export function setProcOrder(/** @type {string | null} */ wsId, /** @type {strin
    Groups and the order are one value so that a drop which moves a row *and*
    changes a group is one write, the property `dropSessionRow` relies on for the
    order alone. A list written before groups existed is a list with none. */
-/** @typedef {{ g: string, name: string, members: string[], folded?: boolean }} RailGroup */
+/** `reviews` marks the group the rail makes itself, so a rename does not lose it.
+ *  @typedef {{ g: string, name: string, members: string[], folded?: boolean, reviews?: boolean }} RailGroup */
 /** @type {Record<string, (string | RailGroup)[]>} */
 export let sessionOrder = (() => {
   try {
@@ -2864,6 +2865,29 @@ export function setSessionOrder(path, ids) {
   try {
     localStorage.setItem('orch.sessionOrder', JSON.stringify(sessionOrder));
   } catch (e) { /* private mode: the order still holds for this session */ }
+}
+
+/** The review sessions you took out of a group, by id. The rail groups reviews by
+ *  itself (`groupReviews` in rail.js), and without this it would put each one
+ *  straight back. */
+/** @type {Set<string>} */
+export const looseReviews = (() => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem('orch.looseReviews') || '[]'));
+  } catch (e) {
+    return new Set();
+  }
+})();
+
+/** @param {string[]} ids @param {boolean} loose */
+export function setLooseReviews(ids, loose) {
+  for (const id of ids) {
+    if (loose) looseReviews.add(id);
+    else looseReviews.delete(id);
+  }
+  try {
+    localStorage.setItem('orch.looseReviews', JSON.stringify([...looseReviews]));
+  } catch (e) { /* private mode: it still holds for this session */ }
 }
 
 /** Is the keyboard in a text box that is not a terminal?
