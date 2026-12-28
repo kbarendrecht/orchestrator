@@ -156,7 +156,7 @@ pub fn origin_ok(
 /// A list rather than a growing chain of `ends_with`, because it has been
 /// outgrown once already — see the note in [`guard`].
 fn is_ask_route(path: &str) -> bool {
-    const ASK_ROUTES: [&str; 20] = [
+    const ASK_ROUTES: [&str; 22] = [
         "/ask",
         "/wait",
         // The worktree grant, asked by the agent and read by the push guard —
@@ -165,6 +165,10 @@ fn is_ask_route(path: &str) -> bool {
         "/outside",
         "/spawn",
         "/process",
+        // `orch stop`. Not `/close`, the drawer's own, which reaches any process.
+        "/process-stop",
+        // `orch wait-for`, which only reads.
+        "/at-rest",
         // `orch kill`. Not `/kill` or `/delete`, which are the SPA's own routes on
         // any session — a suffix matcher cannot tell those apart from a narrower
         // verb spelled the same way.
@@ -1460,6 +1464,53 @@ pub async fn queue_inbox(
     }
 }
 
+/// `orch wait-for`: block until another session is [`Session::at_rest`], or say
+/// "not yet". Any session, because it only reads what `orch ls` already prints.
+///
+/// The daemon's own look rather than a loop over `orch ls` in the agent, which is a
+/// turn per look and cannot see a prompt that is still to be typed.
+pub async fn wait_at_rest(
+    State(app): State<Arc<AppState>>,
+    Path((id, child)): Path<(Uuid, Uuid)>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    ask_token_ok(&app, id, &headers).await?;
+    if child == id {
+        refuse!("{child} is this session, and its turn cannot end while it waits");
+    }
+    // Every state change publishes a snapshot, so that is the wake. Subscribed before
+    // the first look, or a turn that ends in between waits out the deadline.
+    let mut changed = app.events.subscribe();
+    let (secs, hand_back) = {
+        let inner = app.inner.read().await;
+        let me = inner
+            .sessions
+            .get(&id)
+            .ok_or_else(|| crate::state::no_such_session(id))?;
+        inbox_wait(me.agent)
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        {
+            let inner = app.inner.read().await;
+            let s = inner
+                .sessions
+                .get(&child)
+                .ok_or_else(|| crate::state::no_such_session(child))?;
+            if s.at_rest() {
+                return Ok(Json(json!({ "at_rest": true, "state": s.state })));
+            }
+        }
+        tokio::select! {
+            // Lagged is a wake like any other: the look above reads the state itself.
+            _ = changed.recv() => {}
+            _ = tokio::time::sleep_until(deadline) => {
+                return Ok(Json(json!({ "at_rest": false, "hand_back": hand_back })));
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The refinement: the agent writes the board, the page answers through the queue
 // ---------------------------------------------------------------------------
@@ -2538,6 +2589,43 @@ pub async fn process_from_session(
     let process = crate::managed::start_managed(&app, &workspace, &spec).await?;
     app.notify().await;
     Ok(Json(json!({ "process": process, "workspace": workspace })))
+}
+
+/// `orch stop`: the other half of [`process_from_session`], on the same terms: a name
+/// this workspace declares, in the caller's own workspace.
+///
+/// Never a shell, which is a person's. The tab stays, as it does when the last session
+/// leaves, so its output can still be read and its button can start it again.
+pub async fn stop_process_from_session(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ProcessBody>,
+) -> ApiResult<serde_json::Value> {
+    ask_token_ok(&app, id, &headers).await?;
+    let (workspace, pty) = {
+        let inner = app.inner.read().await;
+        let s = inner
+            .sessions
+            .get(&id)
+            .ok_or_else(|| crate::state::no_such_session(id))?;
+        let running = inner.workspaces.get(&s.workspace).and_then(|w| {
+            w.processes
+                .iter()
+                .filter(|p| p.name == body.name && matches!(p.kind, ProcKind::Managed { .. }))
+                .find_map(|p| p.pty.clone().filter(|h| h.exit_code().is_none()))
+        });
+        (s.workspace.clone(), running)
+    };
+    let Some(pty) = pty else {
+        refuse!("no process called {} is running in {workspace}", body.name);
+    };
+    // Outside the lock: a `stop_command` may take seconds.
+    crate::managed::stop_managed(&app, &workspace, &body.name, &pty).await;
+    app.notify().await;
+    Ok(Json(
+        json!({ "stopped": body.name, "workspace": workspace }),
+    ))
 }
 
 /// What Continue types into a session the restart stopped: `continue`, and
@@ -6171,6 +6259,8 @@ mod tests {
             // `orch run`. Named processes only, so this exemption widens what an
             // agent can start without widening it to arbitrary commands (§12).
             "/api/session/<id>/process",
+            "/api/session/<id>/process-stop",
+            "/api/session/<id>/spawned/<child>/at-rest",
             // `orch kill`. Only the caller's own spawns, which `discard_spawned`
             // enforces from the record — the exemption is what lets it be called at
             // all, not what decides which sessions it reaches.

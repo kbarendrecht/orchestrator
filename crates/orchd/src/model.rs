@@ -1246,6 +1246,26 @@ impl Session {
         }
     }
 
+    /// Whether the work this session was given is over: `orch wait-for` returns on it.
+    ///
+    /// **Not simply "idle".** A fresh spawn sits at its prompt before the daemon types
+    /// the line it was started with, and one that was told something is idle until
+    /// that lands; a wait that returned there would report a turn that never began.
+    /// One asking the person something is not done either: the waiting agent cannot
+    /// answer, and handing it back would only have it call again in a loop.
+    pub fn at_rest(&self) -> bool {
+        match &self.state {
+            State::Starting | State::Working => false,
+            State::YourTurn { reason, .. } | State::BuildFailing { covers: reason, .. } => {
+                self.had_a_turn
+                    && self.pending_prompt.is_none()
+                    && self.inbox.is_empty()
+                    && !reason.awaits_an_answer()
+            }
+            State::Error { .. } | State::Exited | State::Archived { .. } => true,
+        }
+    }
+
     /// Start waiting for you, unless this session already is.
     ///
     /// **The wait clock is the metric, so a second notice about one idle turn must
@@ -1870,6 +1890,31 @@ mod tests {
 
     /// A red build is drawn over a wait, and the wait is still there underneath:
     /// a restart under a question is not safe because the build is red.
+    #[test]
+    fn a_session_is_at_rest_only_once_its_own_work_is_over() {
+        let mut s = Session::new(Uuid::new_v4(), MAIN.to_string(), "/x".into(), None);
+        assert!(!s.at_rest(), "starting");
+        s.pending_prompt = Some("do it".into());
+        s.opened();
+        assert!(!s.at_rest(), "its prompt is still to be typed");
+        s.pending_prompt = None;
+        assert!(!s.at_rest(), "typed, and the agent has not said so yet");
+        s.set_state(State::Working);
+        assert!(!s.at_rest(), "mid-turn");
+        let turn = |reason| State::YourTurn {
+            since: SystemTime::now(),
+            reason,
+        };
+        s.set_state(turn(TurnReason::AskedAQuestion));
+        assert!(!s.at_rest(), "it waits on the person and then goes on");
+        s.set_state(turn(TurnReason::TurnComplete));
+        assert!(s.at_rest());
+        s.inbox.push("orchd: a message".into());
+        assert!(!s.at_rest(), "a message is its next turn");
+        s.set_state(State::Exited);
+        assert!(s.at_rest(), "nothing goes on in a session that ended");
+    }
+
     #[test]
     fn a_red_build_over_a_question_is_still_a_question() {
         let red = |covers| State::BuildFailing {

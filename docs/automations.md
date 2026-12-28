@@ -40,7 +40,7 @@ This file holds what was decided and what was proven. What is open is in
 
 ## Agents, decided by the user on 2026-12-28
 
-- An agent lists and reads the rules with `orch automations`, and adds, changes, runs or
+- An agent lists the rules, and reads them and their runs, with `orch automations`, and adds, changes, runs or
   deletes one only after a yes in its ask box. The page itself asks nobody.
 - The question shows the rule as JSON, and a change as a diff. A yes covers that rule
   exactly: the same id with another prompt is a new question.

@@ -86,8 +86,14 @@ orch — talk to the orchestrator you are running inside
       Message a session that changes files you changed. It reads it as its
       next turn, once it is idle.
 
+  orch wait-for <id>
+      Block until another session has finished its turn, and print its state.
+
   orch run <name>
       Start one of the processes this workspace declares.
+
+  orch stop <name>
+      Stop one of them.
 
   orch automations ls
   orch automations show <id>
@@ -95,6 +101,7 @@ orch — talk to the orchestrator you are running inside
   orch automations edit <id> --file <rule.json>
   orch automations rm <id>
   orch automations run <id> [--pr <number> | --story <key>]
+  orch automations runs <id>
       The project's automations: rules that start an agent on a PR, a review,
       a story or the clock. Every add, edit, rm and run asks the user first.
 
@@ -482,6 +489,31 @@ daemon calls an overlap. Anyone else is refused.
 question is the user's: ask them with `orch ask`.
 ";
 
+const HELP_WAIT_FOR: &str = "\
+orch wait-for <id>
+
+Block until that session has finished its turn, then print `<id>  <state>` and,
+for `your_turn`, why. Use it after `orch new` instead of asking `orch ls` again and
+again.
+
+It waits through a prompt that is still to be typed, and through a question the
+session has for the user, which you cannot answer. So it returns when the work ended,
+was interrupted or failed, or the session is gone from its pane. A session nobody
+gave a prompt has no turn to finish, and the wait goes on until it does.
+
+When it prints `not yet`, run it again, with nothing in between. On Claude Code it
+does not print that; the call moves to the background and wakes you.
+";
+
+const HELP_STOP: &str = "\
+orch stop <name>
+
+Stop a process this workspace declares, the ones `orch run` starts. Only in your own
+workspace, and never a shell the user opened. Its tab stays, with its output.
+
+The user may be reading it, so stop what you started or what is in your way.
+";
+
 const HELP_RUN: &str = "\
 orch run <name>
 
@@ -499,6 +531,7 @@ orch automations add --file <rule.json>
 orch automations edit <id> --file <rule.json>
 orch automations rm <id>
 orch automations run <id> [--pr <number> | --story <key>]
+orch automations runs <id>
 
 The rules on the app's Automations page. A rule starts an agent later, with
 nobody watching, so every add, edit, rm and run is a question to the user in
@@ -514,6 +547,9 @@ the app first. Each blocks until they answer, and a no changes nothing.
   run    Start it now, like Run now on the page: its conditions and its limit
          are skipped. A rule on PRs or reviews needs --pr, one on stories
          --story; a rule on the clock or on an epic needs neither.
+
+  runs   What became of it, newest first: `age  state  about  text  session`. A
+         `skipped` run says which condition was not true.
 
   --file <path>   The rule as JSON. `-` reads it from stdin.
 
@@ -624,6 +660,8 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "ls" => HELP_LS,
         "ask" => HELP_ASK,
         "wait" => HELP_WAIT,
+        "wait-for" => HELP_WAIT_FOR,
+        "stop" => HELP_STOP,
         "refine" => HELP_REFINE,
         "review" => HELP_REVIEW,
         "tell" => HELP_TELL,
@@ -690,6 +728,8 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
         ],
         "tell" => &[("--text", Arity::Value)],
         "wait" => &[],
+        "wait-for" => &[],
+        "stop" => &[],
         "refine" => &[
             ("--title", Arity::Value),
             ("--file", Arity::Value),
@@ -740,6 +780,8 @@ fn words_wanted(cmd: &str) -> (usize, &'static str) {
             "teardown needs the name of a worktree — `orch ls` prints them",
         ),
         "run" => (1, "run needs the name of a process"),
+        "stop" => (1, "stop needs the name of a process"),
+        "wait-for" => (1, "wait-for needs the id of a session"),
         "tell" => (1, "tell needs the id of the session to message"),
         "outside" => (1, "outside needs the path you were refused"),
         // `guard push`: the sub-verb is a word, and `guard` checks which one.
@@ -750,7 +792,7 @@ fn words_wanted(cmd: &str) -> (usize, &'static str) {
             1,
             "review needs chapters, ask, findings, say, draft, payload or posted",
         ),
-        "automations" => (1, "automations needs ls, show, add, edit, rm or run"),
+        "automations" => (1, "automations needs ls, show, add, edit, rm, run or runs"),
         _ => (0, ""),
     }
 }
@@ -1098,16 +1140,39 @@ fn json_file(a: &Parsed) -> Result<Value, Failure> {
     serde_json::from_str(&raw).map_err(|e| format!("{path} is not JSON: {e}").into())
 }
 
+/// One run of a rule as `orch automations runs` prints it. An age rather than a time,
+/// because an agent has no clock to hold one against.
+fn run_line(r: &Value, now_ms: u64) -> String {
+    let at = r.get("at_ms").and_then(Value::as_u64).unwrap_or(now_ms);
+    let mins = now_ms.saturating_sub(at) / 60_000;
+    let age = match mins {
+        0..=59 => format!("{mins}m"),
+        60..=2879 => format!("{}h", mins / 60),
+        _ => format!("{}d", mins / 1440),
+    };
+    let about = match r.get("number").and_then(Value::as_u64) {
+        Some(n) => format!("#{n}"),
+        None => str_at(r, "about"),
+    };
+    // One line a run: the text can be an agent's or git's own, with breaks in it.
+    let text = str_at(r, "text");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let session = str_at(r, "session");
+    format!("{age}  {}  {about}  {text}  {session}", str_at(r, "state"))
+}
+
 /// `orch automations`.
 fn automations(a: &Parsed, base: &str, me: &str, token: &str) -> Result<String, Failure> {
-    let rules = || -> Result<Vec<Value>, Failure> {
-        let snap = reply(&http("GET", &format!("{base}/api/state"), token, None)?)?;
-        Ok(snap
-            .pointer("/automations/rules/rules")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default())
+    let state = || -> Result<Value, Failure> {
+        reply(&http("GET", &format!("{base}/api/state"), token, None)?)
     };
+    let list = |snap: &Value, at: &str| -> Vec<Value> {
+        let found = snap.pointer(at).and_then(Value::as_array);
+        found.cloned().unwrap_or_default()
+    };
+    let rules =
+        || -> Result<Vec<Value>, Failure> { Ok(list(&state()?, "/automations/rules/rules")) };
+    let unknown = |id: &str| format!("there is no rule {id} — `orch automations ls` lists them");
     let id = a.words.get(1).map(String::as_str).unwrap_or("");
     let post = |route: &str, body: Value| {
         approved_post(
@@ -1142,10 +1207,30 @@ fn automations(a: &Parsed, base: &str, me: &str, token: &str) -> Result<String, 
             let rule = rules()?
                 .into_iter()
                 .find(|r| r.get("id").and_then(Value::as_str) == Some(id))
-                .ok_or_else(|| {
-                    format!("there is no rule {id} — `orch automations ls` lists them")
-                })?;
+                .ok_or_else(|| unknown(id))?;
             serde_json::to_string_pretty(&rule).map_err(|e| e.to_string().into())
+        }
+        "runs" => {
+            let snap = state()?;
+            if !list(&snap, "/automations/rules/rules")
+                .iter()
+                .any(|r| str_at(r, "id") == id)
+            {
+                return Err(unknown(id).into());
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            let lines: Vec<String> = list(&snap, "/automations/runs")
+                .iter()
+                .filter(|r| str_at(r, "rule") == id)
+                .map(|r| run_line(r, now))
+                .collect();
+            Ok(if lines.is_empty() {
+                "no runs".to_string()
+            } else {
+                lines.join("\n")
+            })
         }
         verb @ ("add" | "edit") => {
             let mut rule = json_file(a)?;
@@ -1185,7 +1270,9 @@ fn automations(a: &Parsed, base: &str, me: &str, token: &str) -> Result<String, 
                 None => format!("not run — the user said no to running {id}"),
             })
         }
-        other => Err(format!("automations {other}: use ls, show, add, edit, rm or run").into()),
+        other => {
+            Err(format!("automations {other}: use ls, show, add, edit, rm, run or runs").into())
+        }
     }
 }
 
@@ -2201,6 +2288,38 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                 _ => note.to_string(),
             })
         }
+        "wait-for" => loop {
+            let child = &a.words[0];
+            let v = reply(&http(
+                "GET",
+                &format!("{base}/api/session/{me}/spawned/{child}/at-rest"),
+                &token,
+                None,
+            )?)?;
+            if v.get("at_rest").and_then(Value::as_bool) == Some(true) {
+                let word = |at: &str| v.pointer(at).and_then(Value::as_str);
+                let mut said = format!("{child}  {}", word("/state/state").unwrap_or("?"));
+                let why = ["/state/reason", "/state/message", "/state/summary"];
+                if let Some(why) = why.into_iter().find_map(word) {
+                    said.push_str(&format!("  {why}"));
+                }
+                return Ok(said);
+            }
+            if v.get("hand_back").and_then(Value::as_bool) == Some(true) {
+                return Ok(format!(
+                    "not yet: {child} is still busy. Run `orch wait-for` again."
+                ));
+            }
+        },
+        "stop" => {
+            let v = reply(&http(
+                "POST",
+                &format!("{base}/api/session/{me}/process-stop"),
+                &token,
+                Some(&json!({ "name": a.words[0] }).to_string()),
+            )?)?;
+            Ok(format!("stopped {}", str_at(&v, "stopped")))
+        }
         "wait" => loop {
             // Polls, each held by the daemon until something is sent or its own
             // deadline. Whether to poll again inside this call or hand it back is
@@ -2296,6 +2415,16 @@ mod tests {
         rules.check().unwrap();
     }
 
+    #[test]
+    fn a_run_is_one_line_whatever_its_text_holds() {
+        let r = json!({
+            "at_ms": 1_000, "state": "skipped", "number": 7, "about": null,
+            "text": "The usage of Claude\n is 90%", "session": null,
+        });
+        let line = run_line(&r, 1_000 + 3 * 3_600_000);
+        assert_eq!(line, "3h  skipped  #7  The usage of Claude is 90%  -");
+    }
+
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| w.to_string()).collect()
     }
@@ -2311,7 +2440,7 @@ mod tests {
         // `ask` sends a question nobody meant to ask.
         for cmd in [
             "ask", "ls", "run", "kill", "rename", "teardown", "outside", "guard", "wait", "refine",
-            "review",
+            "review", "wait-for", "stop",
         ] {
             assert!(
                 parse(cmd, &argv(&["--nonsense"])).is_err(),

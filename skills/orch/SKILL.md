@@ -23,9 +23,10 @@ Then none of this applies, and you must not simulate it.
 | `orch ls` | The sessions, their state, their branch and their path |
 | `orch pr` | The pull requests linked to this session or one it spawned, and adding or taking one off |
 | `orch done` | The PR pass you were asked for is finished, so the app offers its button again |
-| `orch run` | Start one of the processes this workspace declares |
+| `orch wait-for` | Block until another session has finished its turn, instead of asking `orch ls` again and again |
+| `orch run`, `orch stop` | Start or stop one of the processes this workspace declares |
 | `orch tell` | Message a session that changes files you changed or are about to, to settle the overlap |
-| `orch automations` | The project's automations, and adding, changing, running or deleting one after the user says yes |
+| `orch automations` | The project's automations, what became of each run, and adding, changing, running or deleting one after the user says yes |
 
 **`orch <command> --help` is the reference, and it is the only one.** Read it
 before you use a command. What each flag means lives there, beside the code that
