@@ -14,8 +14,8 @@ import { el } from './core.js';
 const said = new Intl.NumberFormat('en', { maximumSignificantDigits: 4 });
 const withUnit = (/** @type {number} */ n, /** @type {string} */ unit) => unit ? `${said.format(n)} ${unit}` : said.format(n);
 
-/** The chart, with its source under it. */
-export function chartEl(/** @type {RefineQuestion} */ q, /** @type {RefineChart} */ chart) {
+/** The chart, with its source under it. Without answers no bar is one's. */
+export function chartEl(/** @type {Pick<RefineQuestion, 'options'>} */ q, /** @type {RefineChart} */ chart) {
   const box = el('figure', 'rf-chart');
   box.appendChild(chart.bars.length ? bars(q, chart) : lines(chart));
   box.appendChild(el('figcaption', 'rf-source', chart.source));
@@ -24,7 +24,7 @@ export function chartEl(/** @type {RefineQuestion} */ q, /** @type {RefineChart}
 
 /** One row per bar. A bar named after an answer is that answer's, and lights up
  *  while it is marked (`data-answer`). */
-function bars(/** @type {RefineQuestion} */ q, /** @type {RefineChart} */ chart) {
+function bars(/** @type {Pick<RefineQuestion, 'options'>} */ q, /** @type {RefineChart} */ chart) {
   const rows = el('div', 'rf-bars');
   const most = Math.max(...chart.bars.map((b) => b.value));
   for (const { label, value } of chart.bars) {

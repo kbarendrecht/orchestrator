@@ -524,6 +524,7 @@ async function loadConfigInto(force = false) {
   ctl('setrvprompt').value = cfg.review_prompt || '';
   ctl('sethrprompt').value = cfg.handle_review_prompt || '';
   ctl('setwalk').checked = !!cfg.walkthrough_preview;
+  ctl('setwalklang').value = cfg.walkthrough_language || '';
   ctl('setrvplaceme').value = rules.asked_of_me || 'above';
   ctl('setrvplaceteam').value = rules.asked_of_team || 'above';
   ctl('setrvany').value = (filter.labels_any || []).join(', ');
@@ -719,6 +720,7 @@ function draftBody() {
     review_prompt: ctl('setrvprompt').value.trim() || null,
     handle_review_prompt: ctl('sethrprompt').value.trim() || null,
     walkthrough_preview: !!ctl('setwalk').checked,
+    walkthrough_language: ctl('setwalklang').value.trim() || null,
     /* **Sent whichever source is selected.** The daemon ignores them unless the
        source is `custom`, and keeping them means picking `command` for an
        afternoon does not cost you the labels you had worked out. */

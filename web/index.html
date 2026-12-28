@@ -1068,6 +1068,13 @@
         each finding in its chapter. Also adds <i>walk through all</i> to the review
         queue, which keeps three prepared and starts the next when you finish one.
         Saving a change to this restarts the app.</p>
+
+      <label class="settings-field">
+        <span class="settings-k">Walkthrough language</span>
+        <input class="settings-in" id="setwalklang" type="text" spellcheck="false" placeholder="English">
+      </label>
+      <p class="settings-help">What a walkthrough explains the PR in, like Dutch. Code stays
+        as it is, and what goes on GitHub follows the output language.</p>
     </section>
 
     <!-- `data-config` marks the half that is a *draft* until Save, which is what
@@ -1267,10 +1274,11 @@
       <dt>Shift&nbsp;Shift</dt><dd>find a file by name</dd>
       <dt>Enter</dt><dd>open the found file on its own, with the markdown view</dd>
       <dt data-mod>MOD&nbsp;Shift&nbsp;D</dt><dd>toggle the diff</dd>
-      <dt>J&nbsp;/&nbsp;K</dt><dd>previous / next find result or changed file</dd>
+      <dt>J&nbsp;/&nbsp;K</dt><dd>previous / next find result, changed file or review finding</dd>
       <dt>G</dt><dd data-mod>go to line in the diff or a file (MOD&nbsp;G while editing)</dd>
       <dt>B</dt><dd>show or hide who last changed each line, in a file</dd>
       <dt data-mod>MOD&nbsp;Enter</dt><dd>submit what you are typing in: a dialog, an answer or settings</dd>
+      <dt>1&nbsp;&ndash;&nbsp;9</dt><dd>give that answer to the open question</dd>
       <dt>Esc</dt><dd>close the topmost overlay or menu, or fold an open question away</dd>
 
       <div class="settings-group">View</div>

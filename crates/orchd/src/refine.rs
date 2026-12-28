@@ -396,7 +396,7 @@ fn check_visual(q: &Question) -> Result<(), String> {
     })
 }
 
-fn check_chart(c: &Chart) -> Result<(), String> {
+pub(crate) fn check_chart(c: &Chart) -> Result<(), String> {
     if c.source.trim().is_empty() {
         return Err("names no source; say what measured the numbers".into());
     }
@@ -448,7 +448,7 @@ fn check_chart(c: &Chart) -> Result<(), String> {
 /// Refused: anything that is not an `.html` file that exists, and anything that
 /// leaves the directory — the card is served from the worktree, and a path out of it
 /// would be a way to put any file on the machine in front of the page.
-fn page_in(cwd: &Path, asked: &str) -> Result<String, String> {
+pub(crate) fn page_in(cwd: &Path, asked: &str) -> Result<String, String> {
     let asked = asked.trim();
     if asked.is_empty() {
         return Err("no file named".into());

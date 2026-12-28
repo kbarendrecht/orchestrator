@@ -2025,7 +2025,13 @@ try {
     const rename = (name) => t.api('POST', `/api/session/${id}/spawned/${id}/name`, { name })
     await page.click(row)
     await rename('open')
-    await page.click('#oq .oqopt:has-text("Allow every rename")', { timeout: 5000 }).catch(() => {})
+    await page.waitForSelector('#oq .oqopt', { timeout: 5000 })
+    const every = await page.$$eval('#oq .oqopt', (os) => os.findIndex((o) => o.textContent.includes('Allow every rename')) + 1)
+    await page.focus('#termwrap .xterm-helper-textarea')
+    await page.keyboard.type(`a${every}`)
+    check(!await page.$eval('#oq .oqopt', (o) => o.disabled), 'a digit in the middle of typing answers nothing')
+    await page.waitForTimeout(1100)
+    await page.keyboard.press(String(every))
     await page.waitForSelector('#oq', { state: 'hidden', timeout: 5000 }).catch(() => {})
     check((await rename('merged')).name === 'merged', 'one yes in the box covers the next rename')
     await t.api('POST', `/api/session/${id}/delete`)
@@ -5338,24 +5344,45 @@ try {
     await t.api('POST', `/api/session/${walked}/prs`, { add: [77] })
     const write = (body) => t.api('POST', `/api/session/${walked}/review-write`, body)
     const chapters = [
-      { title: 'Why this is here', text: 'It counts.' },
-      { title: 'It counts to two', text: 'And **no** further.', places: [{ path: 'walked.txt', from: 1, to: 2 }] },
+      { title: 'Een mislukte feed wordt 5 minuten onthouden',
+        text: 'Scienta haalde een kapotte RSS-feed of agenda opnieuw op bij elke keer dat iemand het dashboard opende. Dat kostte 252 seconden servertijd op één ochtend. Nu onthoudt Scienta de fout 5 minuten.',
+        before: 'Elke keer dat het dashboard opent: de feed ophalen, een warning loggen en een `422` teruggeven.',
+        now: 'Alleen de eerste keer ophalen en loggen. Daarna 5 minuten lang direct dezelfde `422`.',
+        choices: [
+          { label: 'Een fout heeft een eigen cache entry', detail: 'Met één gedeelde entry kan een late 429 een goede feed vervangen.' },
+          { label: '5 minuten voor elke soort fout', detail: 'De meeste duren dagen. Een herstelde feed kan dus nog 5 minuten een fout tonen.' },
+          { label: 'RSS onthoudt per feed en aantal items', detail: 'Een ongeldig item kan een lange lijst breken en een korte niet.' },
+        ] },
+      { title: 'It counts to two', text: 'And **no** further.', places: [{ path: 'walked.txt', from: 1, to: 2 }], show: 'flow.html' },
     ]
+    fs.writeFileSync(path.join(at, 'flow.html'), `<!doctype html><html><head></head><body data-orch-figure><svg viewBox="0 0 640 170">
+      <rect class="box" x="0" y="50" width="150" height="56" rx="8"/><text x="75" y="83" text-anchor="middle">Dashboard opent</text>
+      <path class="link" d="M150 78H212" marker-end="url(#orch-arrow)"/>
+      <rect class="mark" x="216" y="50" width="190" height="56" rx="8"/><text x="311" y="83" text-anchor="middle">RecentFeedFailures</text>
+      <path class="link mark" d="M406 66L468 34" marker-end="url(#orch-arrow)"/><path class="link" d="M406 90L468 128" marker-end="url(#orch-arrow)"/>
+      <rect class="box" x="472" y="6" width="168" height="50" rx="8"/><text x="556" y="36" text-anchor="middle">422 uit de cache</text>
+      <rect class="box" x="472" y="106" width="168" height="50" rx="8"/><text x="556" y="136" text-anchor="middle">feed ophalen</text>
+    </svg></body></html>`)
     await write({ do: 'chapters', chapters: chapters.slice(0, 1), more: true })
     await page.click(`#rail .sess[data-id="${walked}"]`)
     const pane = '#reviewpane'
     await page.waitForSelector(`${pane}:not([hidden]) .rv-title`, { timeout: 5000 })
     check((await page.$$eval('#ctxtabs .ctxtab', (bs) => bs.map((b) => b.textContent))).join() === 'Review,Agent,PRs1', 'a walkthrough opens on its Review tab')
     await write({ do: 'chapters', chapters })
-    await until('the last chapter', async () => (await page.$$(`${pane} .rv-step`)).length === 3, { timeout: 5000 })
+    await until('the last chapter', async () => (await page.$$(`${pane} .rv-step`)).length === 2, { timeout: 5000 })
 
+    check((await page.$$(`${pane} .rv-side`)).length === 2 && (await page.$$(`${pane} .rv-choice`)).length === 3,
+      'the intent shows the change and its choices')
+    if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-intent.png` })
     await page.keyboard.press('ArrowRight')
     await page.waitForSelector(`${pane} .rf-ln.add`, { timeout: 5000 })
     const lines = () => page.$$eval(`${pane} .rf-ln .rf-src`, (ls) => ls.map((l) => l.textContent).join())
     check(await lines() === 'one,two', `a chapter shows the lines it names, got ${await lines()}`)
+    await page.waitForFunction(() => /** @type {HTMLElement} */ (document.querySelector('#reviewpane .rf-pic'))?.clientHeight > 60, null, { timeout: 5000 })
+    await page.$eval(`${pane} .rf-page`, (f) => { /** @type {any} */ (f).kept = true })
     await write({ do: 'ask', question: { id: 'tier', title: 'Inline or deep?', recommended: 1, options: [{ label: 'Inline', detail: 'One pass.' }, { label: 'Deep' }] } })
     await page.waitForSelector(`${pane} .rv-q`, { timeout: 5000 })
-    check((await page.textContent(`${pane} .rv-q .oqsend`)) === 'Answer: Deep', 'the button names the answer it gives')
+    check(await page.isHidden(`${pane} .rv-q .oqsend`), 'an answer needs no second button')
     // Said in the box under it, the very words of an answer are still a message.
     await page.fill(`${pane} .rv-ask input`, 'Deep')
     await page.keyboard.press('Enter')
@@ -5363,38 +5390,54 @@ try {
     check((await page.textContent(`${pane} .rf-stat`)) === 'asked, not an answer', 'and a message says it is none')
     check(await page.isVisible(`${pane} .rv-q`), 'the question stays open')
     check(await page.inputValue(`${pane} .rv-ask input`) === '', 'a sent message leaves the box')
+    check(await page.$eval(`${pane} .rf-page`, (f) => /** @type {any} */ (f).kept), 'and the diagram does not load again')
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-question.png` })
     await page.focus(pane)
     await page.keyboard.press('1')
-    await page.keyboard.press('Enter')
     await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
     const heard = async () => (await t.api('GET', `/api/session/${walked}/queue`)).items.map((i) => `${i.source}:${i.text}`)
     check((await heard()).join() === 'review-chat:Deep,review:Inline', `the agent hears which is which, got ${await heard()}`)
+    await write({ do: 'ask', question: { id: 'more', title: 'And the tests?', options: [{ label: 'Skip' }, { label: 'Read them' }] } })
+    await page.click(`${pane} .rv-q .rf-opt >> nth=1`)
+    await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
+    check((await heard()).at(-1) === 'review:Read them', 'one click gives an answer')
+    await write({ do: 'ask', question: { id: 'own', title: 'What else?', options: [{ label: 'Nothing' }, { label: 'The docs' }] } })
+    await page.waitForSelector(`${pane} .rv-q`, { timeout: 5000 })
+    await page.keyboard.press('3')
+    await page.keyboard.type('Look at 1')
+    await page.click(`${pane} .rv-q .oqsend`)
+    await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
+    check((await heard()).at(-1) === 'review:Look at 1', 'and your own words have a button')
 
-    await page.keyboard.press('ArrowRight')
-    await until('the rest', async () => await lines() === 'nobody names me,three', { timeout: 5000 })
-    check(true, 'what no chapter names is under Rest')
     await write({ do: 'findings', findings: [
       { n: 1, chapter: 1, critical: true, title: 'It stops at two', text: 'Three is there.', at: 'walked.txt:2' },
       { n: 2, chapter: 1, title: 'A matter of taste' },
     ] })
-    await until('the finish page', async () => (await page.$$(`${pane} .rv-step`)).length === 4, { timeout: 5000 })
-    await page.keyboard.press('ArrowLeft')
+    await until('the finish page', async () => (await page.$$(`${pane} .rv-step`)).length === 3, { timeout: 5000 })
     await page.waitForSelector(`${pane} .rv-find >> nth=1`, { timeout: 5000 })
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-finding.png` })
-    await page.click(`${pane} .rv-find >> nth=1 >> text=Drop`)
-    await page.waitForSelector(`${pane} .rv-find.dropped`, { timeout: 5000 })
+    check((await page.$$(`${pane} .rv-body .oqopt`)).length === 0 && await page.isVisible(`${pane} .rv-card >> text=It stops at two`), 'a finding is decided in the box at the bottom')
+    // The first is kept with its number, which hands the numbers to the second.
     await page.focus(pane)
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.press('ArrowRight')
-    await page.click(`${pane} .rf-opt >> nth=1`)
-    await page.click(`${pane} .rv-body .oqsend`)
+    await page.keyboard.press('1')
+    await page.waitForSelector(`${pane} .rv-find.on >> text=A matter of taste`, { timeout: 5000 })
+    await page.keyboard.press('2')
+    await page.waitForFunction(() => document.querySelector('#reviewpane .rv-where')?.textContent?.startsWith('Finish'), null, { timeout: 5000 })
+    check(true, 'the last finding of a page goes on to the next page')
+    await page.waitForSelector(`${pane} .rv-listrow.dropped`, { timeout: 5000 })
+    check(await lines() === '', 'what no chapter names stays folded')
+    await page.click(`${pane} .rv-fold`)
+    await until('the rest', async () => await lines() === 'nobody names me,three', { timeout: 5000 })
+    check(true, 'and opens on the last page')
+    if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-finish.png` })
+    await page.focus(pane)
+    await page.keyboard.press('2')
     await until('the verdict to reach the agent', async () => (await heard()).some((h) => h.includes('Verdict: request changes. Keep: 1. Dropped: 2.')), { timeout: 5000 })
     await write({ do: 'draft', draft: { body: 'Please count on.', comments: [{ path: 'walked.txt', line: 2, body: 'Three is **missing**.' }] } })
     await page.waitForSelector(`${pane} .rv-draft`, { timeout: 5000 })
     check(!(await heard()).some((h) => h.startsWith('review-post')), 'a draft on screen posts nothing')
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-draft.png` })
-    await page.click(`${pane} .rv-body .oqsend`)
+    await page.click(`${pane} .rv-card .oqsend`)
     await until('Post to reach the agent', async () => (await heard()).some((h) => h.startsWith('review-post')), { timeout: 5000 })
     const out = await t.api('GET', `/api/session/${walked}/review-payload`)
     check(out.event === 'REQUEST_CHANGES' && out.comments.length === 1 && out.body === 'Please count on.', 'what goes out is what was on screen')

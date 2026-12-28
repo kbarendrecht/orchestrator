@@ -144,10 +144,15 @@ pub struct Config {
     /// Start a review as a walkthrough: the PR in chapters first, then the review this
     /// checkout uses. Also puts "walk through all" on the review queue ([`crate::skills::WALKTHROUGH`]).
     ///
-    /// Off, because it is built in steps on `main` and has no tab yet. Read at start:
-    /// the skill is written into the plugin directory then.
+    /// Off, because it is a preview. Read at start: the skill is written into the plugin directory then.
     #[serde(default)]
     pub walkthrough_preview: bool,
+    /// The language a walkthrough explains a PR in, `Dutch`. Unset is English.
+    ///
+    /// Apart from `default_language`, which is what goes on GitHub: this is read by you
+    /// alone, so it can differ from what your team writes in.
+    #[serde(default)]
+    pub walkthrough_language: Option<String>,
     /// Where the project's dev server runs, `http://localhost:5173`: the page
     /// `orch refine capture` saves when it is given no address.
     ///
@@ -469,6 +474,9 @@ pub struct Settings {
     /// Defaulted, so a save from a page that predates it still parses.
     #[serde(default)]
     pub walkthrough_preview: bool,
+    /// Defaulted, so a save from a page that predates it still parses.
+    #[serde(default)]
+    pub walkthrough_language: Option<String>,
 }
 
 /// A story ref the terminals and the markdown viewer turn into a link:
@@ -522,6 +530,7 @@ impl Settings {
             review_prompt: cfg.review_prompt.clone(),
             handle_review_prompt: cfg.handle_review_prompt.clone(),
             walkthrough_preview: cfg.walkthrough_preview,
+            walkthrough_language: cfg.walkthrough_language.clone(),
         }
     }
 
@@ -1993,6 +2002,7 @@ mod tests {
             review_prompt: None,
             handle_review_prompt: None,
             walkthrough_preview: false,
+            walkthrough_language: None,
         };
         let out = s
             .merge_into(r#"{"main_checkout":"/tmp/x","port":8080}"#)
@@ -2082,6 +2092,7 @@ mod tests {
             review_prompt: None,
             handle_review_prompt: None,
             walkthrough_preview: false,
+            walkthrough_language: None,
         };
         assert!(
             !base.queue_differs(&base),

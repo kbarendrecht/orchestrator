@@ -58,7 +58,8 @@ async fn board_at(app: &AppState, id: Uuid) -> Result<(std::path::PathBuf, Board
 
 #[derive(Deserialize)]
 pub struct CodeQuery {
-    /// The chapter, counted from 0; the number after the last one is Rest.
+    /// The chapter, counted from 0; the number after the last one is what no
+    /// chapter names.
     pub chapter: usize,
 }
 
@@ -137,13 +138,13 @@ pub async fn say(
     Ok(Json(json!({ "sent": told })))
 }
 
-/// You are finished with this PR: the page's `orch done`.
+/// You are finished with this PR: the page's `orch done`, which closes the session too.
 pub async fn done(
     State(app): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<serde_json::Value> {
-    let ended = crate::api::end_pass(&app, id).await?;
-    Ok(Json(json!({ "session": id, "ended": ended })))
+    crate::api::end_pass(&app, id).await?;
+    crate::api::kill_session(State(app), Path(id)).await
 }
 
 /// Read the PR's diff and check what the agent says about it. Off the runtime: a
@@ -200,12 +201,24 @@ pub async fn agent_write(
     let mut note = String::new();
     let written: Result<(), String> = match body {
         Write::Chapters {
-            chapters: list,
+            chapters: mut list,
             rest,
             more,
             base,
         } => {
             crate::review_tab::check_chapters(&list, &rest).map_err(said_no)?;
+            let cwd = at.clone();
+            list = crate::proc::run_blocking("checking a chapter's page", move || {
+                for (i, c) in list.iter_mut().enumerate() {
+                    if let Some(show) = &mut c.show {
+                        *show = crate::refine::page_in(&cwd, show)
+                            .map_err(|e| format!("chapter {i}: {e}"))?;
+                    }
+                }
+                Ok::<_, String>(list)
+            })
+            .await?
+            .map_err(said_no)?;
             let upstream = app.cfg.upstream_ref.clone();
             let (files, commits) = diff_of(at, upstream, base, None).await?;
             let places: Vec<Place> = list.iter().flat_map(|c| c.places.clone()).collect();
@@ -219,7 +232,7 @@ pub async fn agent_write(
             if let Some(left) = left.as_ref().filter(|l| !l.is_empty()) {
                 let names: Vec<&str> = left.iter().take(20).map(|f| f.path.as_str()).collect();
                 note = format!(
-                    "{} file(s) have changes in no chapter, shown under Rest: {}",
+                    "{} file(s) have changes in no chapter, folded on the last page: {}",
                     left.len(),
                     names.join(", ")
                 );

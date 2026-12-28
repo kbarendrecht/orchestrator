@@ -20,7 +20,9 @@
 
 import { activeCheckout, callOn, checkoutOf, el, reason } from './core.js';
 
-/** @typedef {import('../snapshot').RefineQuestion} RefineQuestion */
+/** What has a picture: a refinement's question, or a review's chapter as one with a single
+ *  answer.
+ *  @typedef {Pick<import('../snapshot').RefineQuestion, 'id' | 'round' | 'show' | 'focus'> & { options: { show: string | null }[] }} Pictured */
 /** @typedef {import('../snapshot').SessionView} SessionView */
 /** @typedef {{ x: number, y: number, w: number, h: number }} Rect */
 
@@ -35,15 +37,15 @@ const TALLEST = 0.45;
 const MARGIN = 32;
 const MOST_ZOOM = 1.6;
 
-/** @type {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: RefineQuestion } | null} */
+/** @type {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: Pictured } | null} */
 let now = null;
 
 /** The page an answer shows: its own, else the question's. */
-const pageOf = (/** @type {RefineQuestion} */ q, /** @type {number} */ i) => q.options[i]?.show ?? q.show;
+const pageOf = (/** @type {Pictured} */ q, /** @type {number} */ i) => q.options[i]?.show ?? q.show;
 
 /** The picture for a question, or null when it has none. The same element for as
  *  long as the question is the one asked. */
-export function pictureFor(/** @type {SessionView} */ s, /** @type {RefineQuestion} */ q) {
+export function pictureFor(/** @type {SessionView} */ s, /** @type {Pictured} */ q) {
   const paths = [...new Set(q.options.map((_, i) => pageOf(q, i)).filter((p) => p != null))];
   if (!paths.length) return null;
   const key = JSON.stringify([s.id, q.id, q.round, paths, q.focus]);

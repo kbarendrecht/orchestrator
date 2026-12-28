@@ -634,7 +634,19 @@ text: string,
 /**
  * The lines it is about. The intent has none.
  */
-places: Array<ReviewPlace>, };
+places: Array<ReviewPlace>, 
+/**
+ * The change in one look, on the intent alone: how it went, and how it goes now.
+ */
+before: string, now: string, 
+/**
+ * What somebody could disagree with, and why it was chosen. On the intent alone.
+ */
+choices: Array<ReviewOption>, 
+/**
+ * A page in the worktree that draws this step, as a refinement's question has.
+ */
+show: string | null, chart: RefineChart | null, };
 
 /**
  * One inline comment, in the words that go out.
@@ -657,7 +669,7 @@ export type ReviewFinding = {
  */
 n: number, 
 /**
- * The chapter it belongs to, counted from 0; `None` puts it under Rest.
+ * The chapter it belongs to, counted from 0; `None` gives it the page after them.
  */
 chapter: number | null, critical: boolean, title: string, text: string, 
 /**

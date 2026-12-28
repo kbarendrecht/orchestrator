@@ -85,6 +85,10 @@ export async function run(t) {
   const walk = await t.api('POST', '/api/config', { ...settings, walkthrough_preview: true })
   assert.equal(walk.restart_required, true, 'the walkthrough preview needs a restart')
   assert.equal(config(t).walkthrough_preview, true)
+  // The next walkthrough reads the language, so it needs none.
+  const dutch = await t.api('POST', '/api/config', { ...settings, walkthrough_language: 'Dutch' })
+  assert.equal(dutch.restart_required, false, 'the walkthrough language applies at once')
+  assert.equal(config(t).walkthrough_language, 'Dutch')
   const back = await t.api('POST', '/api/config', settings)
   assert.equal(back.restart_required, false, 'and putting it back does not')
 

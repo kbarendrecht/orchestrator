@@ -360,8 +360,9 @@ function renderInteraction() {
   if (q.detail) host.appendChild(detailEl(q.detail));
 
   const opts = el('div', 'oqopts');
-  for (const o of q.options) {
-    const b = el('button', 'oqopt' + (o.free ? ' esc' : ''));
+  for (const [i, o] of q.options.entries()) {
+    const b = el('button', 'oqopt rf-opt' + (o.free ? ' esc' : ''));
+    b.appendChild(el('span', 'rf-k', String(i + 1)));
     b.appendChild(el('div', 'ol', o.label));
     if (o.sub) b.appendChild(el('div', 'od', o.sub));
     // An option that asks for words does not answer on click: it opens the box.
@@ -1828,6 +1829,7 @@ function stepCheckout(step) {
 window.addEventListener('keydown', (e) => {
   keymap(e);
   if (e.defaultPrevented) e.stopPropagation();
+  else if (e.key.length === 1) typedAt = e.timeStamp;
 }, true);
 
 /* **The mouse's back and forward buttons walk the sessions you were on.** Button
@@ -1926,6 +1928,26 @@ for (const ev of /** @type {const} */ (['pointerdown', 'wheel'])) {
  *  the file open. */
 const inSplit = (/** @type {KeyboardEvent} */ e) => document.body.classList.contains('agentsplit-open')
   && !!/** @type {HTMLElement} */ (e.target).closest?.('#termwrap');
+
+/** When a character last went somewhere other than to a binding. */
+let typedAt = -Infinity;
+/** A question can open in the middle of a sentence, and a digit in that sentence is not
+ *  an answer to it. */
+const MID_SENTENCE = 1000;
+
+/** Press the ask box's answer with this number. Answers whether there was one. */
+function digitAnswers(/** @type {KeyboardEvent} */ e) {
+  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || !askShowing()) return false;
+  if (Diff.state.open || FileView.isOpen() || Find.isOpen() || Settings.isOpen() || Automations.isOpen()
+      || Open.isOpen() || !$('keyhelp').hidden || menuOpen()) return false;
+  // A shell in the drawer is a terminal of its own, and takes its own digits.
+  const at = /** @type {HTMLElement} */ (e.target);
+  if (typingElsewhere() || (at.closest?.('.xterm') && !at.closest('#termwrap'))) return false;
+  if (e.timeStamp - typedAt < MID_SENTENCE) return false;
+  const opt = /** @type {HTMLButtonElement | undefined} */ ($('oq').querySelectorAll('.oqopt')[Number(e.key) - 1]);
+  opt?.click();
+  return !!opt;
+}
 
 function keymap(/** @type {KeyboardEvent} */ e) {
   /* **A note's box and the notes list answer their own Escape and Enter** (#52):
@@ -2095,6 +2117,13 @@ function keymap(/** @type {KeyboardEvent} */ e) {
       if (!go.disabled) go.click();
       return;
     }
+  }
+  /* A digit gives that answer in the ask box, from the agent's own terminal too: the
+     box covers it, and the agent is stopped until you answer. Above the tabs, as the
+     box is drawn. */
+  if (/^[1-9]$/.test(e.key) && digitAnswers(e)) {
+    e.preventDefault();
+    return;
   }
   /* The Refine tab, over the terminal: its bare keys while it is up, and Esc back
      to the agent. Below the overlays, which cover it, and above the ask box's

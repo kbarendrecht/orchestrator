@@ -35,8 +35,15 @@ const MAX_CHAPTERS: usize = 12;
 const MAX_FINDINGS: usize = 60;
 const MAX_CHAT: usize = 400;
 const MAX_TEXT: usize = 8 * 1024;
+/// What the first page takes, in characters. It is read before any code, to decide
+/// whether the approach is right, and only a refusal keeps it short.
+const MAX_LEAD: usize = 450;
+const MAX_SIDE: usize = 240;
+const MAX_CHOICES: usize = 3;
+const MAX_CHOICE: usize = 80;
+const MAX_REASON: usize = 160;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(
     any(test, feature = "test-util"),
@@ -51,6 +58,19 @@ pub struct Chapter {
     /// The lines it is about. The intent has none.
     #[serde(default)]
     pub places: Vec<Place>,
+    /// The change in one look, on the intent alone: how it went, and how it goes now.
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub now: String,
+    /// What somebody could disagree with, and why it was chosen. On the intent alone.
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+    /// A page in the worktree that draws this step, as a refinement's question has.
+    #[serde(default)]
+    pub show: Option<String>,
+    #[serde(default)]
+    pub chart: Option<crate::refine::Chart>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -62,7 +82,7 @@ pub struct Chapter {
 pub struct Finding {
     /// The number the review gave it.
     pub n: u32,
-    /// The chapter it belongs to, counted from 0; `None` puts it under Rest.
+    /// The chapter it belongs to, counted from 0; `None` gives it the page after them.
     #[serde(default)]
     pub chapter: Option<usize>,
     #[serde(default)]
@@ -206,7 +226,7 @@ pub struct Draft {
     pub rev: u32,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(
     any(test, feature = "test-util"),
     derive(ts_rs::TS),
@@ -337,6 +357,34 @@ fn text(what: &str, s: &str, needed: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn short(what: &str, s: &str, most: usize) -> Result<(), String> {
+    match s.chars().count() {
+        n if n > most => Err(format!("{what} is {n} characters; keep it under {most}")),
+        _ => Ok(()),
+    }
+}
+
+fn intent(c: &Chapter) -> Result<(), String> {
+    short("chapter 0's text", &c.text, MAX_LEAD)?;
+    if c.before.trim().is_empty() != c.now.trim().is_empty() {
+        return Err("chapter 0 has one of before and now; give both or neither".into());
+    }
+    short("before", &c.before, MAX_SIDE)?;
+    short("now", &c.now, MAX_SIDE)?;
+    if c.choices.len() > MAX_CHOICES {
+        return Err(format!(
+            "{} choices; keep the {MAX_CHOICES} that shape the approach",
+            c.choices.len()
+        ));
+    }
+    for o in &c.choices {
+        text("a choice's label", &o.label, true)?;
+        short("a choice's label", &o.label, MAX_CHOICE)?;
+        short("a choice's detail", &o.detail, MAX_REASON)?;
+    }
+    Ok(())
+}
+
 /// The chapters' own rules. That their places exist is checked against the diff.
 pub fn check_chapters(chapters: &[Chapter], rest: &str) -> Result<(), String> {
     if chapters.is_empty() || chapters.len() > MAX_CHAPTERS {
@@ -348,7 +396,23 @@ pub fn check_chapters(chapters: &[Chapter], rest: &str) -> Result<(), String> {
     for (i, c) in chapters.iter().enumerate() {
         text(&format!("chapter {i}'s title"), &c.title, true)?;
         text(&format!("chapter {i}'s text"), &c.text, true)?;
+        // One look, or it is several things to read before the code.
+        let visuals = [!c.before.is_empty(), c.show.is_some(), c.chart.is_some()];
+        if visuals.iter().filter(|has| **has).count() > 1 {
+            return Err(format!(
+                "chapter {i} has more than one of before/now, show and chart; keep the one that shows it best"
+            ));
+        }
+        if let Some(chart) = &c.chart {
+            crate::refine::check_chart(chart).map_err(|e| format!("chapter {i}'s chart {e}"))?;
+        }
+        if i > 0 && !(c.before.is_empty() && c.now.is_empty() && c.choices.is_empty()) {
+            return Err(format!(
+                "chapter {i} has before, now or choices; those are chapter 0's"
+            ));
+        }
     }
+    intent(&chapters[0])?;
     text("rest", rest, false)
 }
 
@@ -714,7 +778,41 @@ mod tests {
             title: title.into(),
             text: "what it does".into(),
             places: Vec::new(),
+            before: String::new(),
+            now: String::new(),
+            choices: Vec::new(),
+            show: None,
+            chart: None,
         }
+    }
+
+    /// The first page is read before any code, so what makes it long is refused.
+    #[test]
+    fn the_intent_stays_one_short_page() {
+        let says = |c: Chapter| check_chapters(&[c], "").unwrap_err();
+        let choice = |detail: String| Choice {
+            label: "five minutes".into(),
+            detail,
+        };
+        let mut good = chapter("why");
+        (good.before, good.now) = ("fetched each time".into(), "é".repeat(MAX_SIDE));
+        good.choices = vec![choice("r".repeat(MAX_REASON)); MAX_CHOICES];
+        assert_eq!(check_chapters(&[good.clone()], ""), Ok(()));
+
+        let mut long = good.clone();
+        long.text = "w".repeat(MAX_LEAD + 1);
+        assert!(says(long).contains("451 characters"));
+        let mut many = good.clone();
+        many.choices.push(choice(String::new()));
+        assert!(says(many).contains("4 choices"));
+        let mut half = good.clone();
+        half.now.clear();
+        assert!(says(half).contains("both or neither"));
+        let mut two = good.clone();
+        two.show = Some("a.html".into());
+        assert!(says(two).contains("more than one of"));
+        let later = check_chapters(&[chapter("why"), good], "").unwrap_err();
+        assert!(later.contains("those are chapter 0's"), "{later}");
     }
 
     fn finding(n: u32, chapter: Option<usize>) -> Finding {

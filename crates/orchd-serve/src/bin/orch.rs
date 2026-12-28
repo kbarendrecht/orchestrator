@@ -407,10 +407,17 @@ chapters  Every chapter so far, in order; a later call replaces them all.
      "text": "markdown",          what it does and what it causes
      "places": [{"path": "src/a.rs", "from": 120, "to": 148}]}],
    "rest": "markdown"}            about the files no chapter names
+  Chapter 0 is the intent, and short: its text is 450 characters at most. It alone also
+  takes "before" and "now", 240 each, and up to 3 "choices":
+     "choices": [{"label": "80 characters", "detail": "the reason, 160"}]
+  A chapter can have one visual under its text. Chapter 0 has before and now, or this:
+     "show": ".plan/review/77/flow.html"    a diagram, drawn as `orch refine --help` says
+     "chart": {"source": "...", "bars": [...]}    numbers you measured, the same as there
+  A diagram you changed needs a new file name, or the tab keeps the old one.
   The app takes the code from the PR's diff, so quote none. `from` and `to` are
   new-side lines, the old side's with "old": true; without them it is the whole file.
-  A place that holds no change is refused. Changes in no chapter go under Rest, and
-  the answer names them.
+  A place that holds no change is refused. Changes in no chapter are folded on the
+  last page, and the answer names them.
 
 ask       One question, then `orch wait`. Refused while another is open.
   {"id": "tier", "title": "Inline or deep?", "body": "...", "recommended": 1,
@@ -418,7 +425,7 @@ ask       One question, then `orch wait`. Refused while another is open.
 
 findings  All of the review's findings, once every chapter is in. An empty list is one.
   [{"n": 1, "chapter": 2, "critical": true, "title": "...", "text": "markdown",
-    "at": "src/a.rs:130"}]        chapter counts from 0; none puts it under Rest
+    "at": "src/a.rs:130"}]        chapter counts from 0; none gives it a page of its own
 
 say       Answer a message, on the page it was sent from.
 

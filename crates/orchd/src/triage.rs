@@ -564,14 +564,27 @@ pub async fn spawn_review_for(
     let settings = app.settings();
     let agent = crate::spawn::run_agent(app, by).await?;
     /* The walkthrough is a review with chapters in front, so it stays the review pass.
-    The review to run goes in the arguments rather than the environment, which a
-    resume rebuilds without it. A rule names its own skill and keeps it. */
+    The review to run and the language go in the arguments rather than the
+    environment, which a resume rebuilds without them. A rule names its own skill and keeps it. */
     let walk = app.cfg.walkthrough_preview && by.is_none();
     let (skill, args) = if walk {
         let review = settings
             .review_line(pr)
             .unwrap_or_else(|| agent.skill_line(Pass::REVIEW, &pr.to_string()));
-        (crate::skills::WALKTHROUGH_NAME, format!("{pr} {review}"))
+        let language = settings
+            .walkthrough_language
+            .as_deref()
+            .unwrap_or("")
+            .trim();
+        let language = if language.is_empty() {
+            String::new()
+        } else {
+            format!("language={language}, ")
+        };
+        (
+            crate::skills::WALKTHROUGH_NAME,
+            format!("{pr} {language}{review}"),
+        )
     } else {
         (Pass::REVIEW, pr.to_string())
     };

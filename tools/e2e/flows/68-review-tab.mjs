@@ -95,4 +95,7 @@ export async function run(t) {
   })
   orch('posted', '--url', 'https://example.com/r')
   assert.throws(() => orch('payload'), /posted already/)
+
+  await t.api('POST', `/api/session/${session}/review/done`)
+  await until('Done to close the session', async () => !(await t.session(session)).alive)
 }

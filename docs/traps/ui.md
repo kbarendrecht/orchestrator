@@ -62,6 +62,12 @@ box disagreeing with the rail and the waitbar, which read `wants_attention` off
 the daemon and are right — the agent really is still stopped until somebody
 answers. Folded per ask rather than with one flag (`askFolded`), so the next
 question opens by itself.
+
+**A digit gives that answer, from the terminal under the box too**, which is where the
+keyboard usually is. A question can open in the middle of a sentence, so a digit within a
+second of the last character typed goes to the agent instead (`digitAnswers` in
+`web/app.js`).
+
 This was recorded inside the overlay review's entry about the same box, and went
 with it; the behaviour did not.
 

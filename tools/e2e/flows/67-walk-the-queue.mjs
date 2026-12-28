@@ -14,7 +14,7 @@ export const options = {
   githubToken: 'e2e-token',
   pollSeconds: 3600,
   reviewsCommand: [],
-  config: { walkthrough_preview: true, review_prompt: '/review {pr}' },
+  config: { walkthrough_preview: true, review_prompt: '/review {pr}', walkthrough_language: 'Dutch' },
 }
 
 const VIEWER = 'e2e-viewer'
@@ -44,7 +44,7 @@ export async function run(t) {
   assert.deepEqual(await reviews(), [301, 302, 303], 'three, in the order of the queue')
   // The repo's own review goes along as the argument, so nothing in it knows of this.
   await until('the walkthrough to be typed', async () =>
-    t.agentLog().includes('turn: /orchd:walkthrough 301 /review 301'))
+    t.agentLog().includes('turn: /orchd:walkthrough 301 language=Dutch, /review 301'))
 
   // #304 merges while it waits, and #302 while it is prepared. Nothing has started for
   // either, and nothing does until one is finished.
