@@ -53,12 +53,14 @@ const state = {
   row: { asks: '', label: '' },
 };
 
-/** @typedef {{ at: number, step: string, code: Set<number>, seen: Set<number>, more: Set<number>, heard: number, struck: Map<number, { dropped: boolean, at: number }>, on: number | null }} Place */
+/** @typedef {{ at: number, step: string, code: Set<number>, seen: Set<number>, more: Set<number>, heard: number, struck: Map<number, { dropped: boolean, at: number }>, on: number | null, fresh: boolean }} Place */
 
 /** Where you are in each review: the page and the step on it, the pages whose code you
  *  asked for, the ones you have seen, the ones you unfolded the text of, and how many
  *  lines of the talk. `struck` is what you dropped or kept again and did not see happen
- *  yet, `on` the page you are done with while the next is not written. Page memory only; a reload starts at the first chapter. */
+ *  yet, `on` the page you are done with while the next is not written. Page memory only:
+ *  a reload starts at the first chapter, or at the end when you gave your verdict, and
+ *  `fresh` is until the board says which. */
 const places = /** @type {Map<string, Place>} */ (new Map());
 
 /** The fewest lines of code a step shows, however small the window. */
@@ -79,7 +81,7 @@ const endpoint = (/** @type {string} */ id) => checkoutOf(id) ?? activeCheckout(
 
 function place(/** @type {string} */ id) {
   let p = places.get(id);
-  if (!p) places.set(id, p = { at: 0, step: '', code: new Set(), seen: new Set(), more: new Set(), heard: 0, struck: new Map(), on: null });
+  if (!p) places.set(id, p = { at: 0, step: '', code: new Set(), seen: new Set(), more: new Set(), heard: 0, struck: new Map(), on: null, fresh: true });
   return p;
 }
 
@@ -368,6 +370,8 @@ function paint() {
   const b = state.board;
   const me = place(s.id);
   if (b?.chapters.length) {
+    if (me.fresh && (b.verdict || b.posted)) me.at = finishAt(b);
+    me.fresh = false;
     // The last two pages can go away again, when the agent writes the chapters anew.
     if (!pages(b).includes(me.at)) Object.assign(me, { at: 0, step: '' });
     // The page you waited for is there. Not under a message you are typing about this one.

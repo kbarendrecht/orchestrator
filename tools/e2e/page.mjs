@@ -5681,6 +5681,13 @@ try {
     check(out.event === 'REQUEST_CHANGES' && out.comments.length === 1 && out.body === 'Please count on.', 'what goes out is what was on screen')
     await write({ do: 'posted', url: 'https://example.com/r' })
     await page.waitForSelector(`${pane} .rv-link`, { timeout: 5000 })
+    // The app started again knows no page you were on, and a posted review is not a new one.
+    const again = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+    await again.goto(`http://127.0.0.1:${t.port}/`)
+    await again.click(`#rail .sess[data-id="${walked}"]`)
+    await again.waitForSelector(`${pane}:not([hidden]) .rv-title`, { timeout: 5000 })
+    check(await again.textContent(`${pane} .rv-title`) === 'Posted', `a posted review opens at its end after a restart, got ${await again.textContent(`${pane} .rv-title`)}`)
+    await again.close()
     fs.rmSync(plans, { recursive: true })
     await page.focus(pane)
     await page.keyboard.press('Escape')
