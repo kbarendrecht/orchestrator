@@ -641,6 +641,7 @@ try {
     await page.click('.autooffer[data-key="pr.checks_red"]')
     await page.click('.autoaddbtn[data-part="if"]')
     check(await page.$('.autooffer[data-key="review.size"]') === null, 'a condition that does not fit the trigger is not offered')
+    check(await page.$('.autooffer[data-key="pr.label"]') !== null, 'a label is')
     await page.click('.autooffer[data-key="usage.claude"]')
     await page.click('.autoaddbtn[data-part="do"]')
     await page.click('.autooffer[data-key=""]')

@@ -397,6 +397,7 @@ const PR_NODES: &str = r#"nodes {
         headRefName
         baseRefName
         isDraft
+        labels(first: 20) { nodes { name } }
         mergeable
         mergeStateStatus
         headRepository { nameWithOwner viewerPermission }
@@ -1061,7 +1062,21 @@ fn parse_pr(n: &Value, viewer: &str) -> Option<Pr> {
         changes_requested,
         needs_you: needs_you(awaiting_you, changes_requested, unresolved, n, capped),
         children: Vec::new(),
+        labels: label_names(n),
     })
+}
+
+/// The label names on a PR node, as GitHub spells them.
+pub(crate) fn label_names(n: &Value) -> Vec<String> {
+    n.pointer("/labels/nodes")
+        .and_then(Value::as_array)
+        .map(|ls| {
+            ls.iter()
+                .filter_map(|l| l.get("name").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// GitHub's status-check rollup enum → our four states. Shared by the PR poll
@@ -1293,10 +1308,12 @@ mod tests {
             "number": 7, "title": "t", "url": "u", "headRefName": "feature/x",
             "headRepository": { "nameWithOwner": "acme/monorepo", "viewerPermission": "WRITE" },
             "baseRefName": "develop", "isDraft": false,
+            "labels": { "nodes": [{ "name": "bugfix" }] },
             "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
             "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
         });
         let pr = parse_pr(&with, "me").expect("parsed");
+        assert_eq!(pr.labels, ["bugfix"]);
         assert_eq!(pr.head_repo.as_deref(), Some("acme/monorepo"));
         assert_eq!(pr.head_pushable, Some(true));
 

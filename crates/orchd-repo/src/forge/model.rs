@@ -143,6 +143,10 @@ pub struct Pr {
     /// PRs stacked directly on this one.
     #[cfg_attr(any(test, feature = "test-util"), ts(type = "Array<number>"))]
     pub children: Vec<u64>,
+    /// For the automation rules. Off the wire, because no pane draws them.
+    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
+    pub labels: Vec<String>,
 }
 
 impl Pr {
@@ -257,6 +261,7 @@ mod tests {
             changes_requested: false,
             needs_you: false,
             children: vec![],
+            labels: vec![],
         }
     }
 

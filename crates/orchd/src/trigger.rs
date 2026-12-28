@@ -349,6 +349,9 @@ pub enum Test {
     Stacked { is: bool },
     #[serde(rename = "pr.branch")]
     Branch { is: bool, prefix: String },
+    /// Of your own PR, and of one you are asked to review.
+    #[serde(rename = "pr.label")]
+    Label { is: bool, label: String },
     #[serde(rename = "review.size")]
     Size { is: Compare, files: u32 },
     #[serde(rename = "review.author")]
@@ -716,6 +719,11 @@ fn plural(n: u64, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
+/// As GitHub and Shortcut compare them.
+fn labelled(all: &[String], label: &str) -> bool {
+    all.iter().any(|l| l.eq_ignore_ascii_case(label.trim()))
+}
+
 impl Test {
     /// Whether this can be asked of what `kind` is about.
     fn fits(&self, kind: Kind) -> bool {
@@ -732,6 +740,7 @@ impl Test {
             | Test::ChangesRequested { .. }
             | Test::Stacked { .. }
             | Test::Branch { .. } => kind != Kind::ReviewRequested && source == Source::Prs,
+            Test::Label { .. } => source == Source::Prs,
             Test::Size { .. } | Test::Author { .. } | Test::Age { .. } | Test::Again { .. } => {
                 kind == Kind::ReviewRequested
             }
@@ -808,6 +817,15 @@ impl Test {
                 head.starts_with(prefix.as_str()) == *is,
                 format!("the branch is {head}"),
             );
+        }
+        if let Test::Label { is, label } = self {
+            let of_pr = s.pr.as_ref().map(|p| &p.labels);
+            let Some(all) = of_pr.or(s.review.as_ref().map(|r| &r.labels)) else {
+                return Some("its labels are not known".into());
+            };
+            let has = labelled(all, label);
+            let verb = if has { "has" } else { "does not have" };
+            return unless(has == *is, format!("it {verb} the label {label}"));
         }
         if let Some(r) = &s.review {
             return match self {
@@ -889,7 +907,7 @@ impl Test {
                 format!("the story is a {}", s.kind),
             ),
             Test::StoryLabel { is, label } => {
-                let has = s.labels.iter().any(|l| l.eq_ignore_ascii_case(label));
+                let has = labelled(&s.labels, label);
                 let verb = if has { "has" } else { "does not have" };
                 (has == *is, format!("the story {verb} the label {label}"))
             }
@@ -936,7 +954,7 @@ impl Test {
             Test::StoryType { kind, .. } if !short(kind) => {
                 return Err("the story type condition needs a type".into())
             }
-            Test::StoryLabel { label, .. } if !short(label) => {
+            Test::Label { label, .. } | Test::StoryLabel { label, .. } if !short(label) => {
                 return Err("the label condition needs a label".into())
             }
             Test::StoryEpic { watch, .. } if !short(&watch.id) => {
@@ -1323,8 +1341,8 @@ impl Store {
         let seen = self.reviews.get_or_insert_with(BTreeMap::new);
         let mut fires = Vec::new();
         for r in &rows {
-            // `None` is a configured command, whose rows are all work for you.
-            if r.requested == Some(false) {
+            // `None` is a command that does not say, whose rows are all work for you.
+            if r.asks_you == Some(false) {
                 seen.remove(&r.number);
                 continue;
             }
@@ -1954,10 +1972,12 @@ mod tests {
             reviewers: 1,
             changed_files: None,
             checks: None,
-            requested,
+            requested: None,
             rank: 0,
             base_ref: None,
             size: Some(12),
+            labels: vec!["risk: low".into()],
+            asks_you: requested,
         }
     }
 
@@ -2113,6 +2133,7 @@ mod tests {
                     unresolved: 6,
                     changes_requested: true,
                     head_ref: "fix/x".into(),
+                    labels: vec!["Slipstream".into()],
                     ..pr(1, Checks::Failing, "a")
                 },
                 &[],
@@ -2163,6 +2184,10 @@ mod tests {
             (Test::Size { is: More, files: 20 }, &asked, Some("12 files")),
             (Test::Author { is: true, login: "ADA".into() }, &asked, None),
             (Test::Author { is: false, login: "ada".into() }, &asked, Some("the author is ada")),
+            (Test::Label { is: true, label: "Risk: low".into() }, &asked, None),
+            (Test::Label { is: false, label: "Slipstream".into() }, &asked, None),
+            (Test::Label { is: false, label: "slipstream ".into() }, &pull, Some("it has the label slipstream ")),
+            (Test::Label { is: true, label: "x".into() }, &pull, Some("it does not have the label x")),
             (Test::Age { hours: 24 }, &asked, Some("open for 5 hours")),
             (Test::Again { is: true }, &asked, Some("you did not review it before")),
         ];

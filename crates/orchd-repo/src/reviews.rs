@@ -76,6 +76,17 @@ pub struct Review {
     #[serde(skip)]
     #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
     pub size: Option<u32>,
+    /// Its labels, for the same rules.
+    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
+    pub labels: Vec<String>,
+    /// Whether it asks for you, for the same rules: `requested`, and what a configured
+    /// command says about its row. **Apart from `requested`**, which would hide the rows
+    /// of a command that ranks everything and marks a few. `None` when a command does
+    /// not say, and then every row of it is work for you.
+    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
+    pub asks_you: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -290,7 +301,7 @@ fn from_graphql(v: &Value, rules: &QueueRules) -> Result<ReviewQueue> {
         if !seen.insert(number) {
             continue;
         }
-        let labels = label_names(n);
+        let labels = crate::forge::github::label_names(n);
         /* **Dropped here rather than in the search, and that is the trade.** A
         `-label:` term would spend the page cap better, but GitHub's search has no
         way to say "none of these" that survives a label name with a comma in it,
@@ -435,19 +446,6 @@ fn has_label(labels: &[String], names: &[String]) -> bool {
     })
 }
 
-/// The label names on a PR node, as GitHub spells them.
-fn label_names(n: &Value) -> Vec<String> {
-    n.pointer("/labels/nodes")
-        .and_then(Value::as_array)
-        .map(|ls| {
-            ls.iter()
-                .filter_map(|l| l.get("name").and_then(Value::as_str))
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// One PR, as the pane reads it.
 fn row(n: &Value, viewer: &str, asked: &std::collections::HashSet<u64>) -> Review {
     let number = n.get("number").and_then(Value::as_u64).unwrap_or(0);
@@ -554,6 +552,8 @@ fn row(n: &Value, viewer: &str, asked: &std::collections::HashSet<u64>) -> Revie
             .get("changedFiles")
             .and_then(Value::as_u64)
             .map(|c| c as u32),
+        labels: crate::forge::github::label_names(n),
+        asks_you: Some(requested || requested_of_you),
     }
 }
 
@@ -731,6 +731,12 @@ struct EntryDoc {
     age_days: Option<f64>,
     #[serde(default)]
     prio: Option<u32>,
+    /// You by name, and a team of yours. `Value`s, as `reviewers` is: a row is not worth
+    /// losing over a field that only the automation rules read.
+    #[serde(default)]
+    requested: Value,
+    #[serde(default)]
+    team_requested: Value,
 }
 
 /// The `Pr` inside an entry. `number` is the one field a row is useless without.
@@ -750,6 +756,9 @@ struct PrDoc {
     changed_files: Option<u32>,
     #[serde(default)]
     checks: Option<String>,
+    /// Names. A `Value` for the reason above.
+    #[serde(default)]
+    labels: Value,
 }
 
 /// Takes the document by value: it holds every actionable and blocked row, and
@@ -785,6 +794,7 @@ fn parse(v: Value, repo: Option<&str>) -> Result<ReviewQueue> {
 
 fn review_of(e: EntryDoc, repo: Option<&str>) -> Review {
     let number = e.pr.number;
+    let asks = [e.requested.as_bool(), e.team_requested.as_bool()];
     Review {
         number,
         title: e.pr.title,
@@ -829,6 +839,10 @@ fn review_of(e: EntryDoc, repo: Option<&str>) -> Review {
         rank: 0,
         base_ref: None,
         size: e.pr.changed_files,
+        labels: (e.pr.labels.as_array().into_iter().flatten())
+            .filter_map(|l| l.as_str().map(str::to_string))
+            .collect(),
+        asks_you: (asks != [None, None]).then(|| asks.contains(&Some(true))),
     }
 }
 
@@ -844,6 +858,24 @@ mod tests {
     }
 
     use super::*;
+
+    /// Only the rules read these: the pane keeps showing every row of a command.
+    #[test]
+    fn a_command_says_which_rows_ask_for_you_and_their_labels() {
+        let row = |extra: &str| {
+            let doc = format!(
+                r#"{{"actionable":[{{"pr":{{"number":1,"labels":["risk: low"]}}{extra}}}]}}"#
+            );
+            parse_t(v(&doc)).unwrap().actionable.remove(0)
+        };
+        assert_eq!(row("").asks_you, None);
+        let no = row(r#","requested":false,"teamRequested":false"#);
+        assert_eq!((no.asks_you, no.requested), (Some(false), None));
+        assert_eq!(no.labels, ["risk: low"]);
+        let team = row(r#","requested":false,"teamRequested":true"#);
+        assert_eq!(team.asks_you, Some(true));
+        assert_eq!(row(r#","requested":"yes""#).asks_you, None);
+    }
 
     fn v(s: &str) -> Value {
         serde_json::from_str(s).unwrap()

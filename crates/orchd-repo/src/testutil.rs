@@ -41,6 +41,7 @@ pub fn pr(number: u64) -> Pr {
         changes_requested: false,
         needs_you: false,
         children: vec![],
+        labels: vec![],
     }
 }
 

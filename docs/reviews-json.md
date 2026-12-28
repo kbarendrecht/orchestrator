@@ -165,7 +165,10 @@ rules and no configuration**: every open PR not yours, marked `requested` where
 `review-requested:@me` holds it and ordered requested-then-oldest, amber when you
 were named rather than a team, and draft/conflicting/failing sunk below the fold.
 `requested` is the built-in's own field and not part of this contract: a command's
-rows leave it unset, and the pane then offers no `asked` filter.
+rows leave it unset, and the pane then offers no `asked` filter. A command may put
+`requested` (you by name) and `teamRequested` on an entry. Only the automation rules
+read those, together with `pr.labels`: a rule on requested reviews then starts for the
+rows that ask for you, and without them for every row.
 
 **This file is still the contract for replacing it.** Set `reviews_command` and
 the built-in never runs; everything below is unchanged, and it carries more than

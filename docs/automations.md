@@ -58,6 +58,9 @@ This file holds what was decided and what was proven. What is open is in
   another. Green checks start that count again.
 - No other trigger has a limit to choose. Each starts again only after its problem was
   gone. 10 starts in a day for one pull request or story is the most, against a loop.
+- "Has the label" can be asked of your own pull requests and of reviews.
+- A review rule starts only for a review that asks for you or for a team of yours. A
+  configured review command that does not say so gives every row it lists.
 - `fix-pr` and `handle-review` run only on your own open PR, in its own worktree.
 - Your own skills run only on Claude.
 - "Run now" ignores the conditions and asks which PR or review.

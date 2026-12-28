@@ -187,6 +187,8 @@ const TESTS = Object.fromEntries([
     [{ label: 'It', key: 'is', options: IS_NOT }], (c) => `It ${word(IS_NOT, c.is)} part of a stack`),
   test('pr.branch', 'Pull requests', 'tag', 'Branch name', 'How it starts', { is: true, prefix: 'fix/' },
     [{ label: 'The branch', key: 'is', options: PREFIX }, { label: 'Text', key: 'prefix' }], (c) => `The branch ${word(PREFIX, c.is)} ${c.prefix}`),
+  test('pr.label', 'Pull requests', 'tag', 'Label', 'Whether it has one, also for a review', { is: true, label: '' },
+    [{ label: 'It', key: 'is', options: HAS }, { label: 'Label', key: 'label' }], (c) => `It ${word(HAS, c.is)} the label ${c.label || '…'}`),
   test('review.size', 'Reviews', 'page', 'Size', 'How many files changed', { is: 'less', files: 20 },
     [{ label: 'It changes', key: 'is', options: FEWER_MORE }, { label: 'Files', key: 'files', number: [1, 9999] }],
     (c) => `It changes ${word(FEWER_MORE, c.is)} ${c.files} files`),
@@ -313,6 +315,7 @@ function dayOf(/** @type {Date} */ at) {
 function fits(/** @type {Rule} */ r, /** @type {string} */ key) {
   const group = TESTS[key]?.group;
   if (key === 'session.none') return source(r) === 'pr' || source(r) === 'story';
+  if (key === 'pr.label') return source(r) === 'pr';
   if (group === 'Stories') return source(r) === 'story';
   if (group !== 'Pull requests' && group !== 'Reviews') return true;
   return r.when.every((t) => t.off || TRIGGERS[t.type].group === group);
