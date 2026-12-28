@@ -17,7 +17,8 @@ log=/tmp/orchd-new.log
 
 [ -x "$new" ] || { echo "no build at $new" >&2; exit 1; }
 case $(ps -p "$app" -o args= || true) in
-  *orchestrator-desktop) ;;
+  # The second is an app that restarted itself.
+  *orchestrator-desktop | *'orchestrator-desktop --wait-for-pid '*) ;;
   *) echo "pid $app is not a running orchestrator-desktop" >&2; exit 1 ;;
 esac
 # A daemon that still holds its checkout's lock makes the new app refuse that
