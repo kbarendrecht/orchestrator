@@ -760,6 +760,102 @@ export function foldOut(node, ms = 180) {
     .finished.catch(() => {}).finally(() => node.remove());
 }
 
+/** The most cells `moveLines` moves; a longer fold of code just opens. Three to a
+ *  line in the split view, so about sixty lines there. */
+const LINES_MAX = 180;
+
+/** Open lines of code from nothing, or shut them, all as one block.
+ *
+ *  Its own function beside `growIn` because a fold is many rows: every height is
+ *  read before the first one is written, or each read costs a layout.
+ *  Shut lines stay shut, for the caller to draw again. `lead` is the height of a bar
+ *  the first line took the place of, so what is below does not hop up first.
+ *  @param {HTMLElement[]} cells @param {boolean} open @param {number} [lead]
+ *  @returns {Promise<void>} */
+export async function moveLines(cells, open, lead = 0) {
+  if (stillMotion() || !cells.length || cells.length > LINES_MAX) return;
+  const tall = cells.map((c) => c.getBoundingClientRect().height);
+  const first = cells[0]?.getBoundingClientRect().top;
+  const leads = cells.map((c) => c.getBoundingClientRect().top === first);
+  await Promise.all(cells.map((c, i) => {
+    const none = { height: `${leads[i] ? lead : 0}px`, opacity: 0 };
+    const full = { height: `${tall[i]}px`, opacity: 1 };
+    c.style.overflow = 'hidden';
+    const run = c.animate(open ? [none, full] : [full, none],
+      { duration: 200, easing: open ? EASE_OUT : 'ease-in', fill: open ? 'none' : 'forwards' });
+    return run.finished.catch(() => {}).finally(() => { if (open) c.style.overflow = ''; });
+  }));
+}
+
+/** The fold each bottom pane is in the middle of. @type {WeakMap<HTMLElement, Animation>} */
+const paneFolds = new WeakMap();
+
+/** Fold or open a bottom pane of a side column, by its own height.
+ *
+ *  `draw` puts it in its new state, and the rows of a pane that shuts have to stay
+ *  in it until `done`: `.folding` is what still shows them.
+ *  @param {HTMLElement} block @param {() => void} draw @param {() => void} [done] */
+export function foldPane(block, draw, done) {
+  const from = block.getBoundingClientRect().height;
+  paneFolds.get(block)?.cancel();
+  block.classList.remove('folding');
+  draw();
+  const to = block.getBoundingClientRect().height;
+  if (stillMotion() || Math.abs(to - from) < 1) {
+    paneFolds.delete(block);
+    done?.();
+    return;
+  }
+  block.classList.add('folding');
+  const run = block.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 200, easing: EASE_OUT });
+  paneFolds.set(block, run);
+  turnCaret(block, to > from);
+  run.finished.catch(() => {}).finally(() => {
+    if (paneFolds.get(block) !== run) return;
+    paneFolds.delete(block);
+    block.classList.remove('folding');
+    done?.();
+  });
+}
+
+/** Turn a caret whose head was built again in its new state, where the stylesheet's
+ *  own transition has nothing to start from. @param {HTMLElement} box @param {boolean} open */
+export function turnCaret(box, open) {
+  if (stillMotion()) return;
+  const at = (/** @type {boolean} */ o) => ({ transform: `rotate(${o ? 90 : 0}deg)` });
+  box.querySelector('.caretr')?.animate([at(!open), at(open)], { duration: 160, easing: EASE_OUT });
+}
+
+/** How a sheet goes: the way `sheetpop` brought it. */
+const SHEET_AWAY = { opacity: 0, transform: 'translateY(-6px) scale(.98)' };
+
+/** Fade out something that was just hidden.
+ *
+ *  **It is hidden already, by its own attribute or class**, so every reader of that
+ *  and every key press has moved on; `.goes` only keeps it painted, and takes no
+ *  press. Not a copy, as a menu's fade is: a copied sheet loses what was typed and
+ *  scrolled in it. Anything that shows it again meanwhile ends the fade, which is
+ *  watched for here rather than asked of every opener.
+ *
+ *  **Call it before the keyboard goes back.** `focus()` lays the page out, and a
+ *  sheet laid out as hidden has lost its scroll. The blur is for a sheet with
+ *  nowhere to hand the keyboard: still painted, it would go on taking keys.
+ *  @param {HTMLElement} node @param {Keyframe} [to] @param {number} [ms] */
+export function leave(node, to = SHEET_AWAY, ms = 110) {
+  if (stillMotion()) return;
+  node.classList.add('goes');
+  if (node.contains(document.activeElement)) /** @type {HTMLElement} */ (document.activeElement).blur();
+  const run = node.animate([{}, to], { duration: ms, easing: 'ease-in', fill: 'forwards' });
+  const shown = () => (node.classList.contains('overlay') ? node.classList.contains('on') : !node.hidden);
+  const back = new MutationObserver(() => { if (shown()) run.cancel(); });
+  back.observe(node, { attributes: true, attributeFilter: ['hidden', 'class'] });
+  run.finished.catch(() => {}).finally(() => {
+    back.disconnect();
+    node.classList.remove('goes');
+    run.cancel();
+  });
+}
+
 /** The highlight of a segmented control or a list's cursor, slid from where it was
  *  to `to`.
  *
@@ -1080,11 +1176,13 @@ let dlgPending = null;
 function dlgClose(/** @type {any} */ answer) {
   const host = $('dlg');
   host.hidden = true;
+  leave(host, { opacity: 0 });
   /* Before the children go: `returnFocus` asks whether the dialog still holds the
      keyboard, and an emptied host holds nothing — the answer would be "somewhere
      else has it" for a dialog that had it a line ago. */
   returnFocus('dlg', host);
-  host.replaceChildren();
+  // Kept while it fades: the next dialog empties the host before it fills it.
+  if (stillMotion()) host.replaceChildren();
   const settle = dlgSettle;
   dlgSettle = null;
   dlgAsking = null;
@@ -2010,7 +2108,10 @@ export function toggleLegend() {
  *  panel closes it too and `settings` cannot reach back up to the app layer —
  *  the same reason `closeMenu` lives down here. */
 export function closeLegend() {
-  $('keyhelp').hidden = true;
+  if (!$('keyhelp').hidden) {
+    $('keyhelp').hidden = true;
+    leave($('keyhelp'));
+  }
   returnFocus('legend', $('keyhelp'));
 }
 

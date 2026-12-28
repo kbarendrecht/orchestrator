@@ -6,7 +6,7 @@
 // knows about strings and nothing about changesets. Three other modules wanted
 // it and none of them wanted a diff.
 
-import { $, arrive, landOn, waited, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, rollCount, slideMark, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
+import { $, arrive, landOn, markAt, moveLines, stillMotion, waited, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, rollCount, slideMark, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
 import * as Editor from './editor.js';
 import * as Find from './find.js';
 import * as FileView from './fileview.js';
@@ -894,6 +894,10 @@ function renamedFrom(/** @type {string | null} */ path) {
   return f?.status.startsWith('R') ? f.old_path : null;
 }
 
+/** The lines of a fold a press is opening, for the draw that answers it.
+ *  @type {{ idx: number, from: number, to: number, bar: number } | null} */
+let unfolded = null;
+
 /** Draw the open file. `stay` keeps the view where it is, for a fold opening:
  *  that is not a move between changes, and emptying the body drops its scroll
  *  to the top, after which `markCursor` would centre the current change. */
@@ -924,7 +928,14 @@ function renderDiff(stay = false) {
     $('ovpath').appendChild(el('span', null, parts.length ? parts.join('/') + '/' : ''));
     $('ovpath').appendChild(document.createTextNode(name));
   }
-  $('ovmode').dataset.mode = diffState.split ? 'split' : 'unified';
+  const seg = $('ovmode');
+  const mode = diffState.split ? 'split' : 'unified';
+  if (seg.dataset.mode !== mode) {
+    const half = (/** @type {string | undefined} */ v) => `[data-v="${v}"]`;
+    const was = markAt(seg, half(seg.dataset.mode));
+    seg.dataset.mode = mode;
+    slideMark(seg, was, /** @type {HTMLElement | null} */ (seg.querySelector(half(mode))));
+  }
   $('ovws').setAttribute('aria-pressed', String(diffState.ignoreWs));
 
   /** A file with nothing to step through: a sentence, or a fold bar. */
@@ -987,6 +998,10 @@ function renderDiff(stay = false) {
     if (diffState.split) push3(lineEl(r, 'old'), lineEl(r, 'new'));
     else body.appendChild(lineEl(r, 'new'));
   };
+  /** The cells of the lines a press on a fold just brought in. @type {HTMLElement[]} */
+  const opened = [];
+  const fresh = unfolded;
+  unfolded = null;
   /** The unchanged lines between two hunks, as many as the fold shows. The
    *  heading goes straight under the bar, because it names what the fold still
    *  hides: drawn after the gap, it sat between the opened lines and the change. */
@@ -1012,14 +1027,25 @@ function renderDiff(stay = false) {
       kind: 'context', old: oldStart + k, new: newStart + k,
       text: (lines[newStart + k - 1] ?? '').replace(/\r$/, ''),
     });
+    const drawLine = (/** @type {number} */ k) => {
+      const n = body.childElementCount;
+      drawContext(row(k));
+      if (fresh?.idx === idx && k >= fresh.from && k < fresh.to) {
+        opened.push(.../** @type {HTMLElement[]} */ ([...body.children].slice(n)));
+      }
+    };
     if (seen.top + seen.bottom >= count) {
-      for (let k = 0; k < count; k++) drawContext(row(k));
+      for (let k = 0; k < count; k++) drawLine(k);
       return;
     }
-    for (let k = 0; k < seen.top; k++) drawContext(row(k));
+    for (let k = 0; k < seen.top; k++) drawLine(k);
     const hidden = count - seen.top - seen.bottom;
     const show = (/** @type {number} */ top, /** @type {number} */ bottom) => {
       diffState.reveal.set(idx, { top: seen.top + top, bottom: seen.bottom + bottom });
+      const from = top ? seen.top : Math.max(seen.top, count - seen.bottom - bottom);
+      const to = top ? Math.min(seen.top + top, count - seen.bottom) : count - seen.bottom;
+      // The bar and its heading go with the last of what they hid, and the first line grows out of it.
+      unfolded = { idx, from, to, bar: to - from >= hidden ? bar.offsetHeight + (heading?.offsetHeight ?? 0) : 0 };
       renderDiff(true);
     };
     const bar = el('div', 'fold');
@@ -1038,7 +1064,7 @@ function renderDiff(stay = false) {
     bar.appendChild(el('span', null, `⋯ ${hidden} unchanged line${hidden === 1 ? '' : 's'}`));
     body.appendChild(bar);
     if (heading) body.appendChild(heading);
-    for (let k = count - seen.bottom; k < count; k++) drawContext(row(k));
+    for (let k = count - seen.bottom; k < count; k++) drawLine(k);
   };
   /** The last line a hunk reaches on each side, so the next gap starts after it. */
   const ends = (/** @type {import('../repo').Hunk} */ h) => {
@@ -1145,6 +1171,8 @@ function renderDiff(stay = false) {
   if (stay) body.scrollTop = top;
   markCursor(!stay);
   drawMap();
+  // Last: the map measures the lines at the height they end on.
+  void moveLines(opened, true, fresh?.bar);
 }
 
 function revertArrow(/** @type {import('./revert.js').Block} */ b) {
@@ -1155,11 +1183,49 @@ function revertArrow(/** @type {import('./revert.js').Block} */ b) {
     : b.adds.length
     ? `Put these ${n} line${n === 1 ? '' : 's'} back as they were on the left`
     : `Put the ${n} removed line${n === 1 ? '' : 's'} back`;
-  btn.onclick = (e) => { e.stopPropagation(); void revertBlock(b); };
+  btn.onclick = (e) => { e.stopPropagation(); void revertBlock(b, btn); };
   return btn;
 }
 
-async function revertBlock(/** @type {import('./revert.js').Block} */ b) {
+/** Show a reverted block closing up in the diff that is still on screen: the lines
+ *  that go fold away, and the ones that are back light once.
+ *
+ *  Before the reload and not after it, because the block is usually its whole hunk,
+ *  and the new diff then has none of these lines left to show it on.
+ *  @param {import('./revert.js').Block} b @param {HTMLElement} arrow
+ *  @returns {Promise<number>} when the lines were lit */
+async function closeUp(b, arrow) {
+  const at = performance.now();
+  const blk = /** @type {HTMLElement | null} */ (arrow.parentElement?.nextElementSibling)?.dataset.blk;
+  if (stillMotion() || blk === undefined || !arrow.isConnected) return at;
+  const cells = /** @type {HTMLElement[]} */ ([...$('diffbody').querySelectorAll(`.ln[data-blk="${blk}"]`)]);
+  /** @type {HTMLElement[]} */
+  const going = [];
+  for (let k = 0; k * 2 + 1 < cells.length; k++) {
+    const lo = cells[k * 2];
+    const ro = cells[k * 2 + 1];
+    if (!lo || !ro) break;
+    const back = b.dels[k];
+    if (!back) {
+      going.push(lo, /** @type {HTMLElement} */ (lo.nextElementSibling), ro);
+      continue;
+    }
+    /* Both from the old side, which is where its colours are known; only the
+       number on the right is the file's own. */
+    const line = () => lineEl({ ...back, kind: 'context', words: [] }, 'old');
+    const right = line();
+    /** @type {HTMLElement} */ (right.firstElementChild).dataset.n = String(b.at + k);
+    lo.replaceWith(line());
+    ro.replaceWith(right);
+    landOn(right, at);
+  }
+  arrow.remove();
+  // Long enough to see which lines came back when none of them fold.
+  await Promise.all([moveLines(going, false), new Promise((r) => { setTimeout(r, 450); })]);
+  return at;
+}
+
+async function revertBlock(/** @type {import('./revert.js').Block} */ b, /** @type {HTMLElement} */ arrow) {
   const ws = diffState.ws || activeWorkspaceId();
   const path = diffState.path;
   if (!ws || !path) return;
@@ -1203,7 +1269,14 @@ async function revertBlock(/** @type {import('./revert.js').Block} */ b) {
       await reload();
     },
   });
+  const lit = await closeUp(b, arrow);
+  // You may have gone to another file, or closed the diff, while it closed up.
+  if (!diffState.open || diffState.path !== path) return loadSummary();
   await reload();
+  for (const [k] of b.dels.entries()) {
+    const n = $('diffbody').querySelector(`.gutter + .ln > i[data-n="${b.at + k}"]`);
+    if (n?.parentElement) landOn(n.parentElement, lit);
+  }
 }
 
 function markCursor(scroll = true) {

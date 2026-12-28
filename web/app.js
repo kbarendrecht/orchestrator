@@ -2,7 +2,7 @@
 
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
-import { $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, copyRow, EASE_OUT, stillMotion, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
+import { $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, copyRow, EASE_OUT, leave, stillMotion, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
 import { onBadgesChange } from './js/badges.js';
 import { APP_ZOOM, appZoom, onAppZoom, onScaleChange, saveAppZoom, setAppZoom } from './js/zoom.js';
 import { onThemeChange } from './js/theme.js';
@@ -590,6 +590,7 @@ function renderUpdate() {
     }
     if (u) updateDismissed = u.latest;
     bar.hidden = true;
+    stackBars();
     renderAgentUpdate();
   };
   keyActivate($('updatex'));
@@ -724,6 +725,7 @@ function renderAgentUpdate() {
   $('agentx').onclick = () => {
     agentDismissed = msg;
     bar.hidden = true;
+    stackBars();
     if (done) call('/api/agent/upgrade/dismiss').catch((e) => toast(e.message, true));
   };
   keyActivate($('agentx'));
@@ -842,8 +844,23 @@ function renderMachine() {
  *  visible ones is the only thing that can be right for any combination.
  */
 const BAR_IDS = ['updatebar', 'agentbar', 'agenterrbar', 'machinebar'];
+/** The bars on screen when they were last stacked, so one that came or went moves. */
+const barsUp = new Set();
 function stackBars() {
   let shown = 0;
+  for (const id of BAR_IDS) {
+    const bar = $(id);
+    if (barsUp.has(id) === !bar.hidden) continue;
+    // From the window's top edge, and back over it.
+    const away = { transform: 'translate(-50%, -60px)' };
+    if (bar.hidden) {
+      barsUp.delete(id);
+      leave(bar, { ...away, opacity: 0 }, 140);
+    } else {
+      barsUp.add(id);
+      if (!stillMotion()) bar.animate([away, { transform: 'translate(-50%, 0)' }], { duration: 240, easing: EASE_OUT });
+    }
+  }
   for (const id of BAR_IDS) {
     const bar = $(id);
     if (bar.hidden) continue;

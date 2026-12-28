@@ -18,7 +18,7 @@
 // keeps the right where a column of them still lines up.
 
 import {
-  $, activeCheckout, activeWorkspaceId, borrowFocus, el, get, markAt, MOD_LABEL, reason, returnFocus, slideMark, toast, workspaceById,
+  $, activeCheckout, activeWorkspaceId, borrowFocus, el, get, leave, markAt, MOD_LABEL, reason, returnFocus, slideMark, toast, workspaceById,
 } from './core.js';
 import * as Editor from './editor.js';
 import { charRanges, paintRanges } from './source.js';
@@ -168,6 +168,7 @@ export async function close() {
   clearTimeout(state.timer ?? undefined);
   state.timer = null;
   $('fnoverlay').classList.remove('on');
+  leave($('fnoverlay'));
   returnFocus('find', $('fnoverlay'));
   return true;
 }

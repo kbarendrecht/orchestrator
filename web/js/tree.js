@@ -37,6 +37,11 @@ const state = {
  *  only the one whose ask started the fetch. */
 const waiting = new Set();
 
+/** A folder was pressed, and the next draw is its answer. */
+let pressed = false;
+/** The most rows one press moves. */
+const MOVED_MAX = 60;
+
 /** Fold `paths` into `tree`, every ancestor folder included. */
 function fold(/** @type {Map<string, Folder>} */ tree, /** @type {string[]} */ paths) {
   const folder = (/** @type {string} */ dir) => {
@@ -260,6 +265,7 @@ export function render(mount, ws, changed, redraw, how = {}) {
             if (big || state.truncated) loadUnder(ws, d, redraw);
           }
           state.rev++;
+          pressed = true;
           redraw();
         }),
       });
@@ -280,7 +286,11 @@ export function render(mount, ws, changed, redraw, how = {}) {
     const none = only ? 'Nothing changed here.' : 'No files here.';
     items.push({ key: 'tnone', sig: none, build: () => el('div', 'fempty', none) });
   }
-  reconcile(mount, items);
+  /* A folder you pressed opens and shuts with motion; rows that come or go because
+     the disk changed do not. A folder of more rows than a pane shows just opens. */
+  const motion = pressed && Math.abs(items.length - mount.childElementCount) <= MOVED_MAX;
+  pressed = false;
+  reconcile(mount, items, motion);
 
   const n = state.total.toLocaleString();
   return state.truncated ? `first ${n} files` : `${n} file${state.total === 1 ? '' : 's'}`;

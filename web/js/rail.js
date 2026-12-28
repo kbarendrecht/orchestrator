@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
+import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -116,7 +116,7 @@ function renderRail() {
   /* `arcQuery` and `arcHits` are view state the snapshot cannot see: typing in
      the palette and the answer coming back both change what it draws. */
   if (unchanged(drawn, [states, CHECKOUTS, activeCheckout().path, [...folded], [...closing], [...groupClosing],
-    arcQuery, arcHits, showPrs, picked, selected, swapInFlight, creating(), creatingIn(),
+    arcQuery, arcHits, showPrs, prsFolding, picked, selected, swapInFlight, creating(), creatingIn(),
     sessionOrder, badgesShown(), Voice.recording()], NOT_DRAWN)) {
     return;
   }
@@ -1080,6 +1080,18 @@ function prDot(/** @type {import('../snapshot').PrView} */ p) {
 }
 
 let showPrs = true;
+/** The pane is folding shut, and its rows stay in it until it is. */
+let prsFolding = false;
+
+function togglePrs() {
+  showPrs = !showPrs;
+  prsFolding = !showPrs;
+  foldPane($('prpane'), renderRail, () => {
+    if (!prsFolding) return;
+    prsFolding = false;
+    renderRail();
+  });
+}
 
 /** The session a pointer just picked, so the `click` behind it does not pick it
  *  again. See `sessionRow`. */
@@ -1274,7 +1286,7 @@ function fillPrGroup(/** @type {HTMLElement} */ block, /** @type {HTMLElement} *
 
   /** @type {any[]} */
   const items = [{ key: 'head', sig: headSig, build: () => prHead(owner) }];
-  if (!showPrs) {
+  if (!showPrs && !prsFolding) {
     reconcile(group, items);
     return;
   }
@@ -1331,7 +1343,7 @@ function prHead(owner) {
      something were wrong. `token_source` is still in the snapshot for anyone
      diagnosing over the API; it is just not a thing to look at every day. */
   head.appendChild(refreshButton('pr', snap.pr_poll ?? 0, '/api/prs/refresh', snap.pr_polling));
-  head.onclick = () => { showPrs = !showPrs; renderRail(); };
+  head.onclick = togglePrs;
   return head;
 }
 

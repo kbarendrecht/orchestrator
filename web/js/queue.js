@@ -3,7 +3,7 @@
 // The first seam to become a real module: five names, one of which leaves. What
 // it needs from elsewhere is now an import list rather than an assumption about
 // what happens to be in scope.
-import { $, activeCheckout, arrive, waited, call, caret, CHROME, clock, compactAge, confirmBox, copyRow, el, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, rollCount, quietState, GLYPH, safeHref, snap, toast, unchanged } from './core.js';
+import { $, activeCheckout, arrive, waited, call, caret, CHROME, clock, compactAge, confirmBox, copyRow, el, foldPane, icon, keyActivate, openMenu, QUEUE_MAX, reason, refreshButton, rollCount, quietState, GLYPH, safeHref, snap, toast, unchanged } from './core.js';
 import { badgeKey, badgesShown, checkoutBadge } from './badges.js';
 
 /** Above this many, the press asks first.
@@ -338,7 +338,7 @@ function renderReviews() {
       head.appendChild(count);
       head.appendChild(refresh);
       head.title = why;
-      head.onclick = () => { showReviews = !showReviews; renderReviews(); };
+      head.onclick = () => foldPane(block, () => { showReviews = !showReviews; renderReviews(); });
     }
     if (drawList) {
       list.appendChild(pending
@@ -383,7 +383,7 @@ function renderReviews() {
     if (CHROME !== 'none') head.appendChild(openAllButton(rows));
     if (snap.walk) head.appendChild(walkButton(snap.walk, rows.length, narrow));
     head.appendChild(refresh);
-    head.onclick = () => { showReviews = !showReviews; renderReviews(); };
+    head.onclick = () => foldPane(block, () => { showReviews = !showReviews; renderReviews(); });
   }
   if (!drawList) return;
   if (snap.walk?.running) list.appendChild(walkLine(snap.walk));

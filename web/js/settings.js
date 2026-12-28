@@ -1,7 +1,7 @@
 // The settings panel. The zoom control it offers lives in core, because the
 // terminals read the scale too.
 
-import { AGENT_LABEL, railCompact, setRailCompact, CHECKOUTS, activeCheckout, callOn, getOn, snapshotOf, ctl, $, borrowFocus, callHost, getHost, caret, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, snap } from './core.js';
+import { AGENT_LABEL, railCompact, setRailCompact, CHECKOUTS, activeCheckout, callOn, getOn, leave, markAt, slideMark, snapshotOf, ctl, $, borrowFocus, callHost, getHost, caret, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, snap } from './core.js';
 import { badgesAlways, badgesShown, setBadgesAlways, BAND_NAMES, checkoutBadge, ownerAvatar } from './badges.js';
 import { WHEEL, ZOOM, loadAppZoom, setAppZoom, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, loadWheel, saveWheel, saveZoom, setWheel, setZoom, wheelSpeed } from './zoom.js';
 import { currentPreset, detectedFonts, FONTS, fontStack, onThemeChange, PRESETS, resetTheme, SEE_THROUGH, setTheme, SIZE_MAX, SIZE_MIN, theme, validFontName } from './theme.js';
@@ -307,6 +307,7 @@ function showDirty() {
 
 function closeSettings() {
   $('settings').hidden = true;
+  leave($('settings'));
   returnFocus('settings', $('settings'));
   $('gearbtn').setAttribute('aria-expanded', 'false');
 }
@@ -947,11 +948,14 @@ function currentTab() {
 }
 
 function showTab(/** @type {string} */ tab) {
+  const tabs = /** @type {HTMLElement} */ ($('settings').querySelector('.settings-tabs'));
+  const was = markAt(tabs, '.settings-tab[aria-selected="true"]');
   for (const b of document.querySelectorAll('#settings .settings-tab')) {
     const on = /** @type {HTMLElement} */ (b).dataset.tab === tab;
     b.setAttribute('aria-selected', String(on));
     b.setAttribute('tabindex', on ? '0' : '-1');
   }
+  slideMark(tabs, was, /** @type {HTMLElement | null} */ (tabs.querySelector('.settings-tab[aria-selected="true"]')));
   $('setprojects').querySelector('[data-open]')?.setAttribute('aria-selected', String(tab === 'project'));
   let lead = true;
   for (const sec of document.querySelectorAll('#settings .settings-sec')) {

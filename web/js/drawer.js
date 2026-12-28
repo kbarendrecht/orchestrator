@@ -11,7 +11,7 @@
 // It reaches for `term` the way `rail` does — a tab is a terminal — and for
 // nothing else of the SPA's beyond `core`.
 
-import { $, activeCheckout, call, caret, currentSession, currentWorkspaceId, drawerCollapsed, drawerTouched, el, icon, isRunning, openMenu, pendingProcFocus, procOrder, reason, selectedProc, setDrawerCollapsed, setDrawerTouched, setPendingProcFocus, setProcOrder, setSelectedProc, toast, told, unchanged, workspaceById, wsKey } from './core.js';
+import { $, activeCheckout, call, caret, currentSession, currentWorkspaceId, drawerCollapsed, drawerTouched, EASE_OUT, el, icon, isRunning, openMenu, pendingProcFocus, procOrder, reason, selectedProc, setDrawerCollapsed, setDrawerTouched, setPendingProcFocus, setProcOrder, setSelectedProc, stillMotion, toast, told, turnCaret, unchanged, workspaceById, wsKey } from './core.js';
 import * as Term from './term.js';
 
 /* The workspace whose tab strip is being dragged, or null. A snapshot arriving
@@ -20,6 +20,43 @@ import * as Term from './term.js';
    drop just saved. */
 /** @type {string | null} */
 let tabDrag = null;
+
+/** The workspace the drawer was last drawn for. @type {string | null} */
+let slidFor = null;
+/** @type {Animation | null} */
+let sliding = null;
+
+/** Slide the drawer over the session, up or down, from where it was (`before`).
+ *
+ *  **It takes no more than its bar from the column for the whole slide**: a
+ *  negative margin gives the rest back, so the terminal above keeps its height
+ *  and is fitted once, when the drawer is still, and not once per frame. The
+ *  drawer's own terminal has its open height throughout.
+ *  @param {HTMLElement} drawer @param {DOMRect} before @param {boolean} open */
+function slide(drawer, before, open) {
+  sliding?.cancel();
+  sliding = null;
+  drawer.classList.remove('sliding');
+  if (stillMotion()) return;
+  const now = drawer.getBoundingClientRect();
+  // The bar has no line under it, so an open head counts without its border.
+  const bar = open ? /** @type {HTMLElement} */ (drawer.querySelector('.drawer-head')).clientHeight : now.height;
+  const h = open ? now.height : before.height;
+  const over = h - bar;
+  if (over < 1) return;
+  const at = (/** @type {number} */ y) => ({ height: `${h}px`, marginTop: `${-over}px`, transform: `translateY(${y}px)` });
+  const from = Math.max(0, Math.min(over, before.top - (now.bottom - h)));
+  drawer.classList.add('sliding');
+  const run = drawer.animate([at(from), at(open ? 0 : over)], { duration: 220, easing: EASE_OUT });
+  sliding = run;
+  turnCaret(drawer, open);
+  run.finished.catch(() => {}).finally(() => {
+    if (sliding !== run) return;
+    sliding = null;
+    drawer.classList.remove('sliding');
+    Term.refit();
+  });
+}
 
 /** Reorder the drawer's tabs by dragging one.
  *
@@ -230,7 +267,12 @@ export function renderDrawer() {
   // something. `collapsed` is that same bar chosen on purpose while processes
   // run — only offered, and only honoured, when there is a body to hide.
   const collapsed = drawerCollapsed && procs.length > 0;
-  drawer.className = 'drawer' + (procs.length ? '' : ' empty') + (collapsed ? ' collapsed' : '');
+  // Only your own toggle slides: another workspace's drawer is another drawer.
+  const folds = slidFor === wsId && procs.length > 0 && !drawer.classList.contains('empty')
+    && collapsed !== drawer.classList.contains('collapsed');
+  slidFor = wsId;
+  const before = folds ? drawer.getBoundingClientRect() : null;
+  drawer.className = 'drawer' + (procs.length ? '' : ' empty') + (collapsed ? ' collapsed' : '') + (sliding ? ' sliding' : '');
   const toggle = $('dcollapse');
   toggle.hidden = procs.length === 0;
   // The same rotating caret the PR and review panes use. It was a pair of filled
@@ -386,6 +428,8 @@ export function renderDrawer() {
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
+  // After the tabs, which give the bar its height, and before the terminal is fitted.
+  if (before) slide(drawer, before, !collapsed);
   const shown = Term.show(activeCheckout(), active ? `proc:${active}` : null, $('drawerbody'));
   /* The pane's own menu, which is where this feature is really used: you select
      the lines that matter and send *those*. Registered on the wrapper rather than

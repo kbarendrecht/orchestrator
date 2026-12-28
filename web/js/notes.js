@@ -17,7 +17,7 @@
 // its scroll. The + is one button moved to the hovered row, a note row is a mark
 // in its gutter, and the box is a popover under the line.
 
-import { MOD_LABEL, activeCheckout, callFor, confirmBox, currentSession, el, reason, refuse, toast, told } from './core.js';
+import { MOD_LABEL, activeCheckout, callFor, confirmBox, currentSession, EASE_OUT, el, reason, refuse, stillMotion, toast, told } from './core.js';
 import * as Split from './split.js';
 
 /** @typedef {{ side: 'new' | 'old', line: number, text: string }} Anchor */
@@ -128,12 +128,36 @@ export function closeBox() {
   if (!box) return;
   const { view, ws, path, at, to, node } = box;
   const body = /** @type {HTMLTextAreaElement} */ (node.querySelector('textarea')).value.trim();
-  node.remove();
+  foldBox(node);
   box = null;
   if (body && body !== list(ws).find((n) => same(n, path, at))?.body) {
     put(ws, { path, side: at.side, line: at.line, to: Math.max(to, at.line), text: at.text, body });
   }
   view.mount.focus({ preventScroll: true });
+  const row = body ? rowOf(view, at) : null;
+  // The mark the note leaves on its line, as the box folds into it.
+  if (row?.classList.contains('noted') && !stillMotion()) {
+    row.querySelector('i')?.animate([{ transform: 'scale(.2)' }, { transform: 'scale(1.6)' }, { transform: 'none' }],
+      { duration: 260, delay: 90, easing: EASE_OUT, fill: 'backwards', pseudoElement: '::after' });
+  }
+}
+
+/** The box shut against its line, which is above it, or below when `place` found no
+ *  room there. The open side is cut wide of the box, or its shadow would go too. */
+const shutAt = (/** @type {HTMLElement} */ node) => ({
+  clipPath: 'above' in node.dataset ? 'inset(100% -40px 0 -40px)' : 'inset(0 -40px 100% -40px)', opacity: 0,
+});
+const OPENED = { clipPath: 'inset(-40px -40px -40px -40px)', opacity: 1 };
+
+/** Take the box down, folding back into its line. The box itself is gone at once;
+ *  what folds has no reader left. */
+function foldBox(/** @type {HTMLElement} */ node) {
+  if (stillMotion() || !node.isConnected) return node.remove();
+  node.className = 'notebox going';
+  delete node.dataset.form;
+  node.inert = true;
+  node.animate([OPENED, shutAt(node)], { duration: 130, easing: 'ease-in', fill: 'forwards' })
+    .finished.catch(() => {}).finally(() => node.remove());
 }
 
 function rowOf(/** @type {View} */ v, /** @type {Anchor} */ a) {
@@ -157,7 +181,10 @@ function place() {
   node.style.left = `${left}px`;
   node.style.width = `${Math.max(240, Math.min(560, m.right - left - 24))}px`;
   const below = r.bottom + 2;
-  node.style.top = `${below + node.offsetHeight > m.bottom ? Math.max(m.top, r.top - node.offsetHeight - 2) : below}px`;
+  const above = below + node.offsetHeight > m.bottom;
+  node.style.top = `${above ? Math.max(m.top, r.top - node.offsetHeight - 2) : below}px`;
+  if (above) node.dataset.above = '';
+  else delete node.dataset.above;
 }
 
 /** Open the box on `from`..`to` in a view, with the note already there if any. */
@@ -222,6 +249,7 @@ function open(/** @type {View} */ v, /** @type {Anchor} */ at, /** @type {number
   v.host.appendChild(node);
   box = { view: v, ws, path, at, to, node };
   place();
+  if (!stillMotion()) node.animate([shutAt(node), OPENED], { duration: 180, easing: EASE_OUT });
   area.focus();
 }
 

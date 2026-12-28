@@ -817,6 +817,31 @@ try {
 
   /* --- the settings pane's two halves stay apart ------------------------------- */
 
+  {
+    /* **A sheet that closes is hidden at once and still painted while it fades**
+       (`leave` in core.js). Both halves can break silently: a fade that hid it late
+       would hold the keyboard, and one that outlived a reopen would leave settings
+       open and invisible. */
+    const sheet = () => page.evaluate(() => {
+      const n = /** @type {HTMLElement} */ (document.getElementById('settings'))
+      const c = getComputedStyle(n)
+      return { hidden: n.hidden, painted: c.display !== 'none', solid: c.opacity === '1', keys: n.contains(document.activeElement) }
+    })
+    const pressGear = () => page.evaluate(() => document.getElementById('gearbtn')?.click())
+    await pressGear()
+    await page.waitForTimeout(400)
+    await page.keyboard.press('Escape')
+    const going = await sheet()
+    check(going.hidden && !going.keys, 'a closing settings sheet is hidden at once, and holds no key')
+    await pressGear()
+    await page.waitForTimeout(400)
+    const again = await sheet()
+    check(!again.hidden && again.painted && again.solid, 'and opened again in its fade, it stays')
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(300)
+    check(!(await sheet()).painted, 'and once it is gone nothing of it is painted')
+  }
+
   /* **Both directions, because this has broken both ways.** A config field added to
      the markup and not to the dirty list lost your typing in silence; delegating to
      the whole pane instead then made a *theme* change mark the config unsaved,
@@ -4772,7 +4797,8 @@ try {
     const b = document.getElementById('fvnotes')
     return n === 1 && b && !b.hidden ? b.textContent : null
   }, null, { timeout: 3000 }).then((h) => h.jsonValue()).catch(() => null)
-  check(!!noted && noted.includes('1') && !(await page.$('#fvoverlay .notebox')),
+  // `.going` is a box that has closed and is folding into its line.
+  check(!!noted && noted.includes('1') && !(await page.$('#fvoverlay .notebox:not(.going)')),
     `Enter keeps the note: a dot on line 2 and Notes 1 in the header, got ${JSON.stringify(noted)}`)
 
   /* The + on the line opens the note again, and MOD Enter asks it now: typed
