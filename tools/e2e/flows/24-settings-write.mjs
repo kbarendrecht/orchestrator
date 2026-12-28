@@ -89,6 +89,10 @@ export async function run(t) {
   const dutch = await t.api('POST', '/api/config', { ...settings, walkthrough_language: 'Dutch' })
   assert.equal(dutch.restart_required, false, 'the walkthrough language applies at once')
   assert.equal(config(t).walkthrough_language, 'Dutch')
+  assert.equal((await t.api('GET', '/api/config')).walkthrough_count, 2, 'two open when nobody chose')
+  const more = await t.api('POST', '/api/config', { ...settings, walkthrough_count: 4 })
+  assert.equal(more.restart_required, false, 'and so does how many are open')
+  assert.equal(config(t).walkthrough_count, 4)
   const back = await t.api('POST', '/api/config', settings)
   assert.equal(back.restart_required, false, 'and putting it back does not')
 

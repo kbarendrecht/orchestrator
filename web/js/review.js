@@ -18,12 +18,14 @@
 // **Nothing goes to GitHub before Post**, on the last page, under the exact comments.
 //
 // Bare keys while it is up: ←→ a step back or on, a digit or Enter for a row of the box,
-// ↑↓ scroll, or mark an answer while the agent asks something. Esc goes to the agent.
+// ↑↓ to mark another row, PageUp and PageDown to scroll. Esc goes to the agent.
 
 import { turnIn, $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, stillMotion, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
 import { langFor, lineTokens, paintRanges } from './source.js';
 import { chartEl } from './chart.js';
 import { figureIn, fitAll, pictureFor, showAnswer } from './picture.js';
+import * as Diff from './diff.js';
+import * as FileView from './fileview.js';
 import { bubble, mine, prose, typing } from './said.js';
 
 /** @typedef {import('../snapshot').SessionView} SessionView */
@@ -47,18 +49,20 @@ const state = {
   rest: false,
   /** You want another verdict than the one the draft is for. */
   again: false,
+  /** The row you went to with the arrows, and what the box asked then. */
+  row: { asks: '', label: '' },
 };
 
-/** @typedef {{ at: number, step: string, code: Set<number>, seen: Set<number>, more: Set<number>, heard: number, struck: Map<number, { dropped: boolean, at: number }> }} Place */
+/** @typedef {{ at: number, step: string, code: Set<number>, seen: Set<number>, more: Set<number>, heard: number, struck: Map<number, { dropped: boolean, at: number }>, on: number | null }} Place */
 
 /** Where you are in each review: the page and the step on it, the pages whose code you
  *  asked for, the ones you have seen, the ones you unfolded the text of, and how many
  *  lines of the talk. `struck` is what you dropped or kept again and did not see happen
- *  yet. Page memory only; a reload starts at the first chapter. */
+ *  yet, `on` the page you are done with while the next is not written. Page memory only; a reload starts at the first chapter. */
 const places = /** @type {Map<string, Place>} */ (new Map());
 
 /** The fewest lines of code a step shows, however small the window. */
-const FEWEST = 6;
+const FEWEST = 4;
 /** Text past this is folded to its first paragraph. */
 const LONG = 320;
 
@@ -75,7 +79,7 @@ const endpoint = (/** @type {string} */ id) => checkoutOf(id) ?? activeCheckout(
 
 function place(/** @type {string} */ id) {
   let p = places.get(id);
-  if (!p) places.set(id, p = { at: 0, step: '', code: new Set(), seen: new Set(), more: new Set(), heard: 0, struck: new Map() });
+  if (!p) places.set(id, p = { at: 0, step: '', code: new Set(), seen: new Set(), more: new Set(), heard: 0, struck: new Map(), on: null });
   return p;
 }
 
@@ -151,7 +155,8 @@ const findingsOn = (/** @type {Board} */ b, /** @type {number} */ at) =>
 function pages(/** @type {Board} */ b) {
   const out = b.chapters.map((_, i) => i);
   if (findingsOn(b, restAt(b)).length) out.push(restAt(b));
-  if (b.findings) out.push(finishAt(b));
+  // Also while the review runs: the last chapter has to lead somewhere.
+  if (b.findings || b.complete) out.push(finishAt(b));
   return out;
 }
 
@@ -187,28 +192,29 @@ function measure(/** @type {Node[]} */ nodes) {
   return { width, height, probe };
 }
 
-/** How many lines of code fit under `above`, and how many characters in one. With the
- *  tallest box a chapter has, so a step does not get other lines when its box changes. */
+/** The height left for code under `above`. With the tallest box a chapter has, so a step
+ *  does not get other lines when its box changes. */
 function room(/** @type {Node[]} */ above, title = '') {
   const pane = $('reviewpane');
   const tall = (/** @type {string} */ name) => /** @type {HTMLElement | null} */ (pane.querySelector(name))?.offsetHeight ?? 0;
   const row = { label: 'x', press: () => {} };
   const box = measure([askBox(title || 'x', '', [row, row, row], true)]).height;
-  const over = measure(above).height;
-  const { probe, width } = measure([codeBox('x', [el('div', 'rf-ln')])]);
-  const frame = probe.getBoundingClientRect().height;
-  const line = /** @type {HTMLElement} */ (probe.querySelector('.rf-ln'));
-  const src = line.appendChild(el('span', '', '0'.repeat(20)));
-  const one = probe.getBoundingClientRect().height - frame;
-  const wide = src.getBoundingClientRect().width / 20;
-  probe.replaceChildren();
   // The body's own padding, the card's, and the gap over the code.
-  const left = pane.clientHeight - tall('.rv-head') - tall('.rv-foot') - box - over - frame - 78;
-  return { lines: Math.max(FEWEST, Math.floor(left / (one || 24))), chars: Math.max(20, Math.floor((width - 62) / (wide || 9))) };
+  return pane.clientHeight - tall('.rv-head') - tall('.rv-foot') - box - measure(above).height - 78;
 }
 
-/** The lines on screen a row takes, once it is wrapped. */
-const tallness = (/** @type {{ text: string }} */ r, /** @type {number} */ chars) => Math.max(1, Math.ceil(r.text.replaceAll('\t', '    ').length / chars));
+/** What a file takes on screen: its frame, the gap between two hunks, one line, and each
+ *  row as it is wrapped. Drawn and measured, because where a line breaks is the engine's. */
+function sizes(/** @type {FileDiff} */ f) {
+  const { height, probe } = measure([fileEl(f)]);
+  const lines = [...probe.querySelectorAll('.rf-ln')].map((l) => l.getBoundingClientRect().height);
+  const between = probe.querySelector('.rv-gap');
+  const gap = between ? between.getBoundingClientRect().height + 2 * parseFloat(getComputedStyle(between).marginTop) : 0;
+  const frame = height - lines.reduce((n, h) => n + h, 0) - gap * Math.max(0, f.hunks.length - 1);
+  const rows = new Map(f.hunks.flatMap((h) => h.rows).map((r, i) => [r, lines[i] ?? 0]));
+  probe.replaceChildren();
+  return { frame, gap, one: Math.min(...lines), of: (/** @type {FileDiff['hunks'][0]['rows'][0]} */ r) => rows.get(r) ?? 0 };
+}
 
 const cutUp = /** @type {WeakMap<FileDiff[], { key: string, out: FileDiff[][] }>} */ (new WeakMap());
 
@@ -221,35 +227,39 @@ function blocks(/** @type {ReturnType<typeof codeFor>} */ code, /** @type {impor
   const key = JSON.stringify([pane.clientWidth, pane.clientHeight, c.title, c.check, under && c.text, me.more.has(me.at)]);
   const known = cutUp.get(code);
   if (known?.key === key) return known.out;
-  const { lines: later, chars } = room(words(c, me.at, true), c.check);
-  const first = under ? room(words(c, me.at, false), c.check).lines : later;
+  const later = room(words(c, me.at, true), c.check);
+  const first = under ? room(words(c, me.at, false), c.check) : later;
   const out = /** @type {FileDiff[][]} */ ([]);
   let left = 0;
-  const size = () => (out.length > 1 ? later : first);
-  const put = (/** @type {FileDiff} */ f, /** @type {FileDiff['hunks']} */ hunks, /** @type {number} */ tall) => {
-    // Another file has its own frame, and another hunk a gap.
-    const extra = () => (!out.length ? 0 : out.at(-1)?.at(-1)?.path === f.path ? 1 : 3);
-    if (!out.length || tall + extra() > left) { out.push([]); left = size(); } else left -= extra();
-    const block = /** @type {FileDiff[]} */ (out.at(-1));
-    const last = block.at(-1);
-    if (last?.path === f.path) block[block.length - 1] = { ...last, hunks: [...last.hunks, ...hunks] };
-    else block.push({ ...f, hunks });
-    left -= tall;
-  };
   for (const f of code) {
-    if (!f.hunks.length) put(f, [], 1);
+    const { frame, gap, one, of } = sizes(f);
+    const put = (/** @type {FileDiff['hunks']} */ hunks, /** @type {number} */ tall) => {
+      const last = out.at(-1)?.at(-1);
+      // Another file has its own frame, and another hunk a gap.
+      const extra = last?.path === f.path ? gap : frame + 14;
+      if (!out.length || tall + extra > left) {
+        out.push([{ ...f, hunks }]);
+        left = (out.length > 1 ? later : first) - frame - tall;
+        return;
+      }
+      const block = /** @type {FileDiff[]} */ (out.at(-1));
+      if (last?.path === f.path) block[block.length - 1] = { ...last, hunks: [...last.hunks, ...hunks] };
+      else block.push({ ...f, hunks });
+      left -= tall + extra;
+    };
+    if (!f.hunks.length) put([], 0);
     for (const h of f.hunks) {
       for (let from = 0; from < h.rows.length;) {
-        const most = out.length ? later : first;
+        const most = Math.max((out.length ? later : first) - frame, FEWEST * one);
         let [to, tall, empty] = [from, 0, 0];
-        for (let r = h.rows[to]; r && (to === from || tall + tallness(r, chars) <= most); r = h.rows[to]) {
-          tall += tallness(r, chars);
+        for (let r = h.rows[to]; r && (to === from || tall + of(r) <= most); r = h.rows[to]) {
+          tall += of(r);
           to++;
           if (!r.text.trim() && tall > most / 2) empty = to;
         }
         if (to < h.rows.length && empty) to = empty;
         const rows = h.rows.slice(from, to);
-        put(f, [{ ...h, rows }], rows.reduce((n, r) => n + tallness(r, chars), 0));
+        put([{ ...h, rows }], rows.reduce((n, r) => n + of(r), 0));
         from = to;
       }
     }
@@ -262,19 +272,20 @@ function blocks(/** @type {ReturnType<typeof codeFor>} */ code, /** @type {impor
 function around(/** @type {ReturnType<typeof codeFor>} */ code, /** @type {Finding} */ f, /** @type {Node[]} */ above) {
   if (!Array.isArray(code)) return code;
   const at = Number(/:(\d+)[^:]*$/.exec(f.at)?.[1] ?? 0);
-  const { lines, chars } = room(above);
+  const most = room(above);
   for (const file of code) {
     for (const h of file.hunks) {
       const mid = h.rows.findIndex((r) => (r.new ?? r.old) === at);
       if (mid < 0) continue;
       let [from, to] = [mid, mid + 1];
-      let left = lines - tallness(h.rows[mid] ?? { text: '' }, chars);
+      const { frame, one, of } = sizes({ ...file, hunks: [h] });
+      let left = Math.max(most - frame, FEWEST * one) - (h.rows[mid] ? of(h.rows[mid]) : 0);
       for (let grew = true; grew;) {
         grew = false;
         for (const next of [from - 1, to]) {
           const r = h.rows[next];
-          if (!r || tallness(r, chars) > left) continue;
-          left -= tallness(r, chars);
+          if (!r || of(r) > left) continue;
+          left -= of(r);
           if (next < from) from = next; else to = next + 1;
           grew = true;
         }
@@ -294,7 +305,7 @@ function turnTo(/** @type {number} */ at, step = '', by = 0) {
   const me = place(state.open);
   const order = state.board ? pages(state.board) : [];
   turning = by || Math.sign(order.indexOf(at) - order.indexOf(me.at)) || (step ? 1 : -1);
-  Object.assign(me, { at, step });
+  Object.assign(me, { at, step, on: null });
   // Entered anew, a chapter shows its diagram and not the code you once asked for.
   if (!step) me.code.delete(at);
   try { paint(); } finally { turning = 0; }
@@ -359,6 +370,11 @@ function paint() {
   if (b?.chapters.length) {
     // The last two pages can go away again, when the agent writes the chapters anew.
     if (!pages(b).includes(me.at)) Object.assign(me, { at: 0, step: '' });
+    // The page you waited for is there. Not under a message you are typing about this one.
+    const next = pages(b)[pages(b).indexOf(me.at) + 1];
+    if (me.on === me.at && next !== undefined && !(/** @type {HTMLInputElement} */ (pane.querySelector('.rv-ask input')).value)) {
+      Object.assign(me, { at: next, step: '', on: null });
+    }
     me.seen.add(me.at);
   }
   // What no chapter names is read once you ask for it, on the last page.
@@ -366,8 +382,9 @@ function paint() {
   const code = b?.chapters.length && me.at !== restAt(b) ? codeFor(s.id, b, from) : null;
   const size = [pane.clientWidth, pane.clientHeight];
   const walk = b?.chapters.length ? steps(b, me, code) : { all: ['page'], i: 0, up: 'page' };
-  // A read that lands moves you nowhere: the step has its name from here on.
-  if (code !== 'loading') me.step = walk.up;
+  // A read that lands moves you nowhere: the step has its name from here on. Nor does
+  // coming back to the session, before its board is read again.
+  if (b && code !== 'loading') me.step = walk.up;
   const f = b ? findingAt(b, me.at, walk.up) : null;
   const block = walk.up.startsWith('block:') ? Number(walk.up.slice(6)) : null;
 
@@ -417,8 +434,12 @@ function paint() {
     state.opt = q.recommended ?? 0;
   }
   // Of the board only what the box shows: a chat line must not take your own words with it.
-  part('rv-card', q ? [q] : [asksInTerminal(s), page, walk, f, rows(code), state.again, live.at(-1), b?.chapters.map((c) => [c.title, c.check]), b?.complete,
+  part('rv-card', q ? [q] : [asksInTerminal(s), page, walk, f, rows(code), me.on, state.again, live.at(-1), b?.chapters.map((c) => [c.title, c.check]), b?.complete,
     b?.findings?.length ?? null, b?.verdict, b?.draft?.rev, b?.approved, b?.posted], () => asked(s, b, me, walk, code));
+  // The row you went to with the arrows, while the box still asks the same.
+  const asks = q ? '' : `${page} ${b?.draft?.rev ?? ''}`;
+  if (state.row.asks !== asks) state.row = { asks, label: '' };
+  if (state.row.label) markRow(boxRows().find((o) => rowName(o) === state.row.label));
   markAnswer();
   const back = me.at > 0 || walk.i > 0;
   fitAll();
@@ -603,6 +624,14 @@ function codeBox(/** @type {string} */ path, /** @type {Node[]} */ lines) {
   return box;
 }
 
+/** The indent every line shares, which says nothing once the lines stand on their own. */
+function shared(/** @type {FileDiff} */ f) {
+  const indents = f.hunks.flatMap((h) => h.rows).filter((r) => r.text.trim()).map((r) => /^\s*/.exec(r.text)?.[0] ?? '');
+  let by = indents[0] ?? '';
+  for (const i of indents) while (!i.startsWith(by)) by = by.slice(0, -1);
+  return by.length;
+}
+
 function fileEl(/** @type {FileDiff} */ f) {
   const lines = el('div', 'rv-lines');
   if (!f.hunks.length) {
@@ -610,13 +639,19 @@ function fileEl(/** @type {FileDiff} */ f) {
     lines.appendChild(el('div', 'rv-quiet', why));
   }
   const lang = langFor(f.path);
+  const cut = shared(f);
   f.hunks.forEach((h, i) => {
     if (i) lines.appendChild(el('div', 'rv-gap'));
-    const toks = lineTokens(h.rows.map((r) => r.text).join('\n'), lang);
+    const toks = lineTokens(h.rows.map((r) => r.text.slice(cut)).join('\n'), lang);
     h.rows.forEach((r, j) => {
       const row = lines.appendChild(el('div', `rf-ln ${r.kind}`));
       row.appendChild(el('span', 'rf-no', String(r.new ?? r.old ?? '')));
-      row.appendChild(paintRanges(el('span', 'rf-src'), r.text, toks[j] ?? []));
+      const text = r.text.slice(cut);
+      const src = row.appendChild(paintRanges(el('span', 'rf-src'), text, toks[j] ?? []));
+      // What a long line wraps to starts a step further in than the line itself. In whole
+      // tabs, so the line's own tabs keep their stops.
+      const indent = (/^\s*/.exec(text)?.[0] ?? '').replaceAll('\t', '    ').length;
+      src.style.setProperty('--hang', `${Math.ceil(indent / 4) * 4 + 4}ch`);
     });
   });
   return codeBox(f.path, [lines]);
@@ -679,8 +714,8 @@ const VERDICTS = /** @type {[Verdict, string, string][]} */ ([
 function finish(/** @type {HTMLElement} */ col, /** @type {Board} */ b, /** @type {ReturnType<typeof codeFor>} */ code) {
   const all = b.findings ?? [];
   const kept = all.filter((f) => !f.dropped).length;
-  col.appendChild(el('h2', 'rv-title', b.posted ? 'Posted' : 'Finish the review'));
-  col.appendChild(el('div', 'rv-quiet', !all.length ? 'The review found nothing.'
+  col.appendChild(el('h2', 'rv-title', b.posted ? 'Posted' : b.findings ? 'Finish the review' : 'The review is still running'));
+  col.appendChild(el('div', 'rv-quiet', !b.findings ? 'What it finds is listed here, and shown in the chapter it is about.' : !all.length ? 'The review found nothing.'
     : `${kept} of ${all.length} finding${all.length === 1 ? '' : 's'} go${kept === 1 ? 'es' : ''} in.`));
   const list = el('div', 'rv-list');
   for (const f of all) {
@@ -815,12 +850,13 @@ function readBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {Ret
   const answers = [];
   if (left) answers.push({ label: 'Next block', tag: `${left} more`, marked: true, press: () => go(1) });
   if (found && walk.up.startsWith('finding:')) answers.push({ label: 'Next', marked: true, press: () => go(1) });
-  else if (found || to !== undefined) {
+  else {
+    const wait = !found && to === undefined;
     answers.push({
       label: 'Looks good',
-      tag: found ? `on to ${found === 1 ? 'the finding' : `the ${found} findings`} here` : `on to: ${to === finishAt(b) ? 'your verdict' : pageName(b, to ?? 0)}`,
+      tag: wait ? (me.on === me.at ? 'goes on once it is written' : 'on to the next chapter, once it is written') : found ? `on to ${found === 1 ? 'the finding' : `the ${found} findings`} here` : `on to: ${to === finishAt(b) ? (b.findings ? 'your verdict' : 'the findings, once they are in') : pageName(b, to ?? 0)}`,
       marked: !left,
-      press: () => go(1, true),
+      press: () => { if (wait) { me.on = me.at; paint(); } else go(1, true); },
     });
   }
   if (c && !b.approved && !b.posted) {
@@ -830,7 +866,7 @@ function readBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {Ret
   if (walk.up === 'look' && n && !me.code.has(me.at) && (c?.show || c?.chart)) {
     answers.push({ label: 'Show the code', tag: `${n} lines`, press: () => { me.code.add(me.at); turnTo(me.at, 'block:0'); } });
   }
-  const waits = found || to !== undefined ? '' : b.complete ? 'the review is still running' : 'the next chapter is being written';
+  const waits = found || to !== undefined ? '' : 'the next chapter is being written';
   return askBox(c?.check || (me.at ? 'Is this step right?' : 'Is this the right approach?'), waits, answers, true);
 }
 
@@ -854,6 +890,7 @@ function findingBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {
 }
 
 function finishBox(/** @type {SessionView} */ s, /** @type {Board} */ b) {
+  if (!b.findings) return [askBox('Your verdict', 'once the review is done', [], true)];
   // Only a walk has a next one to prepare.
   const walking = !!snapshotFor(s.id)?.walk?.running;
   if (b.posted) {
@@ -935,6 +972,16 @@ function marked() {
   return q ? q.options[state.opt]?.label ?? ownBox()?.value.trim() ?? '' : '';
 }
 
+/** The rows of a box that is not the agent's question, and the one Enter presses. */
+const boxRows = () => /** @type {HTMLElement[]} */ ([...$('reviewpane').querySelectorAll('.rv-card .rf-opt')]);
+const rowName = (/** @type {HTMLElement} */ o) => o.querySelector('.ol')?.textContent ?? '';
+
+function markRow(/** @type {HTMLElement | undefined} */ row) {
+  if (!row) return;
+  state.row.label = rowName(row);
+  for (const o of boxRows()) o.classList.toggle('marked', o === row);
+}
+
 function mark(/** @type {number} */ i) {
   state.opt = i;
   markAnswer();
@@ -1001,7 +1048,15 @@ export function key(/** @type {KeyboardEvent} */ e) {
     else close();
     return true;
   }
-  if (box || e.ctrlKey || e.altKey || e.metaKey) return false;
+  const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+  if (e.ctrlKey || e.altKey || e.metaKey) return false;
+  // An empty box has no lines to move through, so there they are still the rows'.
+  if (box && (!by || box.value)) return false;
+  if (e.key === 'PageDown' || e.key === 'PageUp') {
+    const body = /** @type {HTMLElement} */ ($('reviewpane').querySelector('.rv-body'));
+    body.scrollBy(0, (e.key === 'PageDown' ? 1 : -1) * body.clientHeight * 0.8);
+    return true;
+  }
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { go(e.key === 'ArrowLeft' ? -1 : 1); return true; }
   // Held down, one press would answer the next question too.
   if (/^[1-9]$/.test(e.key) && !e.repeat) {
@@ -1009,28 +1064,56 @@ export function key(/** @type {KeyboardEvent} */ e) {
     opt?.click();
     return !!opt;
   }
-  const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
   const q = openQuestion();
   if (!q) {
-    // The marked row is the one way on; a verdict or a post has none, so Enter never gives one.
+    // The marked row is the one way on. A verdict or a post has none until you go to it.
     if (e.key === 'Enter' && !e.repeat && !at.closest?.('button')) {
       const go = /** @type {HTMLElement | null} */ ($('reviewpane').querySelector('.rv-card .rf-opt.marked'));
       go?.click();
       return !!go;
     }
-    if (by) $('reviewpane').querySelector('.rv-body')?.scrollBy(0, by * 60);
-    return !!by;
+    if (!by) return false;
+    const all = boxRows();
+    if (box) $('reviewpane').focus({ preventScroll: true });
+    const from = all.findIndex((o) => o.classList.contains('marked'));
+    if (all.length) markRow(all[from < 0 ? (by > 0 ? 0 : all.length - 1) : (from + by + all.length) % all.length]);
+    else $('reviewpane').querySelector('.rv-body')?.scrollBy(0, by * 60);
+    return true;
   }
   const n = q.options.length + 1;
   if (by) {
     const to = (state.opt + by + n) % n;
     mark(to);
     if (to === n - 1) ownBox()?.focus();
+    else if (box) $('reviewpane').focus({ preventScroll: true });
     return true;
   }
   if (e.key === 'Enter' && !at.closest?.('button')) { void answer(); return true; }
   return false;
 }
+
+/** The file you pressed the name of, at the lines you were reading: the branch's diff of
+ *  it, or the file when the branch leaves it alone. */
+async function openNamed(/** @type {HTMLElement} */ name, /** @type {MouseEvent} */ ev) {
+  const [, path = '', at] = /^(.*?)(?::(\d+).*)?$/.exec(name.textContent?.trim() ?? '') ?? [];
+  const ws = currentSession()?.workspace;
+  if (!path || !ws) return;
+  const code = name.closest('.rf-code');
+  // The first line that changed, or the first there is. A line that went has no number there.
+  const row = code?.querySelector('.rf-ln.add .rf-no') ?? code?.querySelector('.rf-ln:not(.del) .rf-no');
+  const line = Number(at ?? row?.textContent ?? 0);
+  // Where the keyboard comes back to, so Enter is the step's own again and not this name's.
+  $('reviewpane').focus({ preventScroll: true });
+  if (await Diff.openAt(path, line)) return;
+  const found = await FileView.candidates(ws, path);
+  if (found.length) await FileView.open(ws, found, line, undefined, ev);
+  else toast(`${path} is not in this worktree`, true);
+}
+
+$('reviewpane').addEventListener('click', (e) => {
+  const name = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest('.rf-codepath, .rv-at'));
+  if (name) void openNamed(name, e);
+});
 
 // A PR or story the agent names, which `paintMarkdown` draws as a link.
 $('reviewpane').addEventListener('click', (e) => {

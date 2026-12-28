@@ -1575,7 +1575,8 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .reviewpane .opbtn{width:auto;flex:0 0 auto;font-size:var(--t-meta);padding:4px 12px;white-space:nowrap}
 .reviewpane .opbtn:disabled{color:var(--ghost);border-color:var(--line-soft)}
 /* Nothing sideways: a page that is turned slides in, and that is no reason for a bar. */
-.rv-body{flex:1;min-height:0;overflow:hidden auto;padding:20px 28px}
+.rv-body{flex:1;min-height:0;overflow:hidden auto;padding:20px 28px;scrollbar-width:none}
+.rv-body::-webkit-scrollbar{display:none}
 .rv-col{position:relative;margin:0 auto;max-width:var(--refine-col);display:flex;flex-direction:column;gap:14px}
 .rv-say,.rv-more,.rv-talk{display:flex;flex-direction:column;gap:14px}
 .rv-say[hidden],.rv-look[hidden],.rv-more[hidden],.rv-talk[hidden],.rv-wait[hidden]{display:none}
@@ -1593,9 +1594,9 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-quiet{font-size:var(--t-meta);color:var(--faint-solid)}
 .rv-lines{min-width:100%}
 /* Wrapped, because a line you have to scroll for is one you do not read. */
-.reviewpane .rf-ln{white-space:pre-wrap;overflow-wrap:anywhere}
-.reviewpane .rf-src{min-width:0}
-.rv-probe{position:absolute;left:0;right:0;visibility:hidden;pointer-events:none;display:flow-root}
+.reviewpane .rf-ln{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.reviewpane .rf-src{min-width:0;padding-left:var(--hang,0px);text-indent:calc(-1 * var(--hang,0px))}
+.rv-probe{position:absolute;left:0;right:0;visibility:hidden;pointer-events:none;display:flex;flex-direction:column;gap:14px}
 .rv-lines>.rv-quiet{padding:0 12px;font-family:var(--sans)}
 .rv-lines .rf-ln.add{background:var(--add)}
 .rv-lines .rf-ln.del{background:var(--del)}
@@ -1610,6 +1611,10 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-sev{flex:0 0 auto;font-size:var(--t-label);color:var(--faint-solid)}
 .rv-sev.bad{color:var(--bad)}
 .rv-findname{flex:1;min-width:0;font-weight:500;color:var(--text)}
+/* A file's name opens its diff, and only the name does: not the bar it is in. */
+.reviewpane .rf-codepath{flex:0 1 auto;margin-right:auto}
+.reviewpane :is(.rf-codepath,.rv-at){cursor:pointer;width:fit-content;max-width:100%;transition:color .12s}
+.reviewpane :is(.rf-codepath,.rv-at):hover{color:var(--text);text-decoration:underline;text-underline-offset:3px}
 .rv-at{font-family:var(--mono);font-size:var(--t-meta);color:var(--faint-solid);overflow-wrap:anywhere}
 .rv-list{display:flex;flex-direction:column}
 .rv-listrow{display:flex;align-items:baseline;gap:10px;padding:6px 10px;margin:0 -10px;border-radius:var(--r);text-align:left}

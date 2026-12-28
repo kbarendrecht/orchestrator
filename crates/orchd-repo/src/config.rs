@@ -153,6 +153,10 @@ pub struct Config {
     /// alone, so it can differ from what your team writes in.
     #[serde(default)]
     pub walkthrough_language: Option<String>,
+    /// How many walkthroughs "walk through all" keeps open, the one you are reading
+    /// included. One at least.
+    #[serde(default = "default_walkthrough_count")]
+    pub walkthrough_count: u32,
     /// Where the project's dev server runs, `http://localhost:5173`: the page
     /// `orch refine capture` saves when it is given no address.
     ///
@@ -268,6 +272,12 @@ fn default_spare_worktrees() -> u32 {
 /// It is a default that deletes something, which is only acceptable because of what
 /// it deletes: a rebuildable directory, never a conversation, and never one holding
 /// work. Turn it off with `0`.
+/// Two: the one you read and the next, so finishing one never means waiting. Each more
+/// is a whole review paid for before you know you get to it.
+fn default_walkthrough_count() -> u32 {
+    2
+}
+
 fn default_retention_days() -> u32 {
     60
 }
@@ -477,6 +487,9 @@ pub struct Settings {
     /// Defaulted, so a save from a page that predates it still parses.
     #[serde(default)]
     pub walkthrough_language: Option<String>,
+    /// Defaulted, so a save from a page that predates it still parses.
+    #[serde(default = "default_walkthrough_count")]
+    pub walkthrough_count: u32,
 }
 
 /// A story ref the terminals and the markdown viewer turn into a link:
@@ -531,6 +544,7 @@ impl Settings {
             handle_review_prompt: cfg.handle_review_prompt.clone(),
             walkthrough_preview: cfg.walkthrough_preview,
             walkthrough_language: cfg.walkthrough_language.clone(),
+            walkthrough_count: cfg.walkthrough_count,
         }
     }
 
@@ -568,6 +582,8 @@ impl Settings {
     /// its own.
     pub fn queue_differs(&self, next: &Settings) -> bool {
         self.reviews_command != next.reviews_command
+            // Not the rows, but what is prepared from them, and only a poll starts that.
+            || self.walkthrough_count != next.walkthrough_count
             || self.reviews_source != next.reviews_source
             || serde_json::to_value(&self.reviews_rules).ok()
                 != serde_json::to_value(&next.reviews_rules).ok()
@@ -2003,6 +2019,7 @@ mod tests {
             handle_review_prompt: None,
             walkthrough_preview: false,
             walkthrough_language: None,
+            walkthrough_count: 2,
         };
         let out = s
             .merge_into(r#"{"main_checkout":"/tmp/x","port":8080}"#)
@@ -2093,6 +2110,7 @@ mod tests {
             handle_review_prompt: None,
             walkthrough_preview: false,
             walkthrough_language: None,
+            walkthrough_count: 2,
         };
         assert!(
             !base.queue_differs(&base),

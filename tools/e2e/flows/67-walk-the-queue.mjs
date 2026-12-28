@@ -1,4 +1,4 @@
-// Walk through all: three PRs prepared, the next on a finish, a merged one never.
+// Walk through all: as many PRs prepared as the setting says, the next on a finish, a merged one never.
 //
 // Worth a flow because the parts only meet here: the press, the poll it waits for, a
 // worktree per PR at its real head, the typed line, and the forge's answer for a PR
@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { git, until } from '../harness.mjs'
 
-export const name = 'walk through the review queue, three ahead'
+export const name = 'walk through the review queue, a few ahead'
 
 export const options = {
   repo: 'acme/monorepo',
@@ -40,6 +40,9 @@ export async function run(t) {
   }, { context: async () => JSON.stringify((await t.state()).walk) })
 
   await t.api('POST', '/api/reviews/walk', { on: true, requested_only: true })
+  assert.equal((await prepared(2)).todo, 4, 'two when nobody chose')
+  // One more place, and it is filled without a new press.
+  await t.api('POST', '/api/config', { ...await t.api('GET', '/api/config'), walkthrough_count: 3 })
   assert.equal((await prepared(3)).todo, 3)
   assert.deepEqual(await reviews(), [301, 302, 303], 'three, in the order of the queue')
   // The repo's own review goes along as the argument, so nothing in it knows of this.

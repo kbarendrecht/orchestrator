@@ -77,7 +77,9 @@ export async function run(t) {
   await say({ do: 'answer', id: 'tier', text: 'Deep' })
   assert.match(await waiting, /review · tier\n {2}Deep/)
 
+  assert.equal((await mine()).review.ready, false, 'chapters alone are no finished review')
   put('findings', [{ n: 1, chapter: 1, title: 'three is missing' }])
+  assert.equal((await mine()).review.ready, true, 'the review is done, and it is your turn')
   await say({ do: 'finish', verdict: 'COMMENT' })
   assert.match(await wait(), /review-finish\n {2}Verdict: comment\. Keep: 1\. Dropped: none\./)
   put('draft', { comments: [{ path: 'counted.txt', line: 2, body: 'and three?' }] })
@@ -96,6 +98,7 @@ export async function run(t) {
   })
   orch('posted', '--url', 'https://example.com/r')
   assert.throws(() => orch('payload'), /posted already/)
+  assert.equal((await mine()).review.ready, false, 'a posted review asks nothing any more')
 
   await t.api('POST', `/api/session/${session}/review/done`)
   await until('Done to close the session', async () => !(await t.session(session)).alive)

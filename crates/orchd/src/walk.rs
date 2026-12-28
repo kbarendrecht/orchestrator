@@ -7,9 +7,6 @@ use serde::Serialize;
 
 use crate::model::SessionId;
 
-/// How many walkthroughs are open at once, the one you are reading included.
-pub const AHEAD: usize = 3;
-
 #[derive(Debug, Default)]
 pub struct Walk {
     pub todo: Vec<u64>,
@@ -39,9 +36,10 @@ pub struct WalkView {
 }
 
 impl WalkView {
-    pub fn of(walk: Option<&Walk>) -> WalkView {
+    /// `most` is how many are open at once, the one you are reading included.
+    pub fn of(walk: Option<&Walk>, most: usize) -> WalkView {
         walk.map_or_else(WalkView::default, |w| {
-            let next = w.todo.iter().take(w.free());
+            let next = w.todo.iter().take(w.free(most));
             let starting: Vec<u64> = w.starting.iter().chain(next).copied().collect();
             WalkView {
                 running: true,
@@ -61,13 +59,14 @@ impl Walk {
     }
 
     /// How many more may start now.
-    fn free(&self) -> usize {
-        AHEAD.saturating_sub(self.starting.len() + self.ready.len())
+    fn free(&self, most: usize) -> usize {
+        most.max(1)
+            .saturating_sub(self.starting.len() + self.ready.len())
     }
 
     /// The next PR to prepare, when there is room for one.
-    pub fn take(&mut self) -> Option<u64> {
-        if self.todo.is_empty() || self.free() == 0 {
+    pub fn take(&mut self, most: usize) -> Option<u64> {
+        if self.todo.is_empty() || self.free(most) == 0 {
             return None;
         }
         let pr = self.todo.remove(0);
@@ -95,15 +94,24 @@ mod tests {
     #[test]
     fn the_next_one_waits_for_a_free_place() {
         let mut w = walk(&[1, 2, 3, 4]);
-        assert_eq!([w.take(), w.take(), w.take()], [Some(1), Some(2), Some(3)]);
-        assert_eq!(w.take(), None, "a start in flight takes a place");
+        assert_eq!(
+            [w.take(3), w.take(3), w.take(3)],
+            [Some(1), Some(2), Some(3)]
+        );
+        assert_eq!(w.take(3), None, "a start in flight takes a place");
 
         w.starting.clear();
         w.ready = (1..=3).map(|n| (n, uuid::Uuid::new_v4())).collect();
-        assert_eq!(w.take(), None, "and so does a prepared one");
+        assert_eq!(w.take(3), None, "and so does a prepared one");
 
+        assert_eq!(w.take(4), Some(4), "unless more may be open");
+        w.todo = vec![5];
+        w.starting.clear();
         w.ready.remove(0);
-        assert_eq!(w.take(), Some(4));
+        assert_eq!(w.take(2), None, "and fewer means waiting longer");
+        assert_eq!(w.take(3), Some(5));
+
+        assert_eq!(walk(&[1]).take(0), Some(1), "one is always open");
     }
 
     /// The press shows before the first start: the three that go first are named, and a
@@ -111,17 +119,17 @@ mod tests {
     #[test]
     fn the_view_names_what_starts_next_from_the_press_on() {
         let mut w = walk(&[1, 2, 3, 4, 5]);
-        let v = WalkView::of(Some(&w));
+        let v = WalkView::of(Some(&w), 3);
         assert_eq!((v.starting, v.todo), (vec![1, 2, 3], 2));
 
-        w.take();
-        let v = WalkView::of(Some(&w));
+        w.take(3);
+        let v = WalkView::of(Some(&w), 3);
         assert_eq!((v.starting, v.todo), (vec![1, 2, 3], 2));
 
         w.starting.clear();
         w.ready = (1..=3).map(|n| (n, uuid::Uuid::new_v4())).collect();
         w.todo = vec![4, 5];
-        let v = WalkView::of(Some(&w));
+        let v = WalkView::of(Some(&w), 3);
         assert_eq!(
             (v.starting, v.todo, v.ready),
             (vec![], 2, 3),
@@ -134,8 +142,8 @@ mod tests {
     fn a_pr_that_left_the_queue_is_never_started() {
         let mut w = walk(&[1, 2, 3]);
         w.keep(&[2, 9]);
-        assert_eq!(w.take(), Some(2));
-        assert_eq!(w.take(), None, "and one that joined was not asked for");
+        assert_eq!(w.take(3), Some(2));
+        assert_eq!(w.take(3), None, "and one that joined was not asked for");
         assert!(!w.is_over(), "2 is still starting");
     }
 }

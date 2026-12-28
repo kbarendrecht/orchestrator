@@ -314,6 +314,8 @@ pub struct Summary {
     pub version: u32,
     /// Questions with no answer yet.
     pub open: usize,
+    /// The chapters and the findings are in and nothing is posted, so it is yours to read.
+    pub ready: bool,
 }
 
 /// What the agent writes, one of these per `orch review` call.
@@ -476,6 +478,7 @@ impl Board {
         Summary {
             version: self.version,
             open: self.open().count(),
+            ready: self.complete && self.findings.is_some() && self.posted.is_none(),
         }
     }
 

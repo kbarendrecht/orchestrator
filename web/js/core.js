@@ -1893,9 +1893,10 @@ export function refineWaiting(/** @type {import('../snapshot').SessionView} */ s
   return !!(s.queue.waiting && s.refine && !s.refine.finished && s.refine.open > 0);
 }
 
-/** The same for a walkthrough: a question is open on its Review tab. */
+/** The same for a walkthrough: a question is open on its Review tab, or the review is
+ *  done and waits for you to read it. */
 export function reviewWaiting(/** @type {import('../snapshot').SessionView} */ s) {
-  return !!(s.queue.waiting && s.review && s.review.open > 0);
+  return !!(s.queue.waiting && s.review && (s.review.open > 0 || s.review.ready));
 }
 
 /** What a session is doing, in the rail's words.
@@ -1907,7 +1908,7 @@ export function reviewWaiting(/** @type {import('../snapshot').SessionView} */ s
  *  act on earns words. `full` is the sentence, for the tooltip. */
 export function stateLabel(/** @type {import('../snapshot').SessionView} */ s, full = false) {
   if (refineWaiting(s)) return `refine · ${s.refine?.open} open`;
-  if (reviewWaiting(s)) return full ? 'asked a question' : 'question';
+  if (reviewWaiting(s)) return !full ? 'question' : s.review?.open ? 'asked a question' : 'the review is ready for you';
   const handed = wordsPr(s);
   if (handed) {
     const pr = prState(handed);

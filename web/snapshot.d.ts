@@ -745,7 +745,11 @@ export type ReviewSummary = { version: number,
 /**
  * Questions with no answer yet.
  */
-open: number, };
+open: number, 
+/**
+ * The chapters and the findings are in and nothing is posted, so it is yours to read.
+ */
+ready: boolean, };
 
 /**
  * What the review says as a whole.

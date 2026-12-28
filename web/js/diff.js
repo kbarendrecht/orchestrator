@@ -1244,7 +1244,11 @@ async function revertBlock(/** @type {import('./revert.js').Block} */ b, /** @ty
       return null;
     }
   };
-  const reload = async () => { await loadSummary(); await loadFile(path); };
+  const reload = async () => {
+    await loadSummary();
+    // You may have opened another file while the list was read.
+    if (diffState.open && diffState.path === path) await loadFile(path);
+  };
   let live;
   try {
     live = await get(`/api/file?${q}`);
@@ -1700,6 +1704,22 @@ async function openDiff(/** @type {string} */ path) {
   }
 }
 
+/** Open the branch's diff of `path` at `line`. False when the branch does not change
+ *  it, and then nothing is opened. */
+async function openAt(/** @type {string} */ path, /** @type {number} */ line) {
+  // The list may be on what is not pushed or committed, which a PR's own lines are not
+  // in. Only for now: the choice that is kept stays yours.
+  if (diffState.base !== 'upstream') {
+    diffState.base = 'upstream';
+    pushed.key = null;
+  }
+  await loadSummary();
+  if (!diffState.summary?.files.some((f) => f.path === path)) return false;
+  await openDiff(path);
+  if (line && diffState.path === path) goTo(line);
+  return true;
+}
+
 /** The pane up and empty over `ws`, with its changes list loaded: what a diff
  *  and a compare both start from. `pinned` is set here rather than after, because
  *  a snapshot landing while the list loads closes a pane that is not. */
@@ -1867,4 +1887,4 @@ new ResizeObserver(() => {
   mapFrame = requestAnimationFrame(() => { mapFrame = 0; drawMap(); });
 }).observe($('diffbody'));
 
-export { toggleWs, goTo, baseMenu, setView, diffState as state, openDiff as open, closeDiff as close, renderDiff as render, stepChange as step, loadFile, renderFiles, openEditor, compareWith };
+export { toggleWs, goTo, baseMenu, setView, diffState as state, openDiff as open, openAt, closeDiff as close, renderDiff as render, stepChange as step, loadFile, renderFiles, openEditor, compareWith };

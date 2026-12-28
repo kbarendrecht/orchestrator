@@ -1,6 +1,6 @@
 //! Walking through the whole review queue: a few prepared, the next on a finish.
 //!
-//! One press takes the PRs the pane shows. [`crate::walk::AHEAD`] of them are prepared at a time,
+//! One press takes the PRs the pane shows. `walkthrough_count` of them are open at a time,
 //! and one more starts when you finish one, so there is always something to read and
 //! the tokens are spent only on what you get to.
 //!
@@ -147,7 +147,8 @@ pub async fn top_up(app: &Arc<AppState>) {
 }
 
 async fn next(app: &Arc<AppState>) -> Option<u64> {
-    app.inner.write().await.walk.as_mut()?.take()
+    let most = app.settings().walkthrough_count as usize;
+    app.inner.write().await.walk.as_mut()?.take(most)
 }
 
 /// A prepared PR left the queue. When it merged or closed, its place is free and its

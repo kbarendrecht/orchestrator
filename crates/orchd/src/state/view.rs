@@ -949,10 +949,10 @@ impl AppState {
             reviews_age_ms: inner.reviews_poll.age_ms(now),
             reviews_poll: inner.reviews_poll.landed,
             reviews_polling: inner.reviews_poll.running,
-            walk: self
-                .cfg
-                .walkthrough_preview
-                .then(|| crate::walk::WalkView::of(inner.walk.as_ref())),
+            walk: self.cfg.walkthrough_preview.then(|| {
+                let most = self.settings().walkthrough_count as usize;
+                crate::walk::WalkView::of(inner.walk.as_ref(), most)
+            }),
             automation: inner
                 .automation
                 .by_pr
