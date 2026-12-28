@@ -5,7 +5,9 @@
 // the page you are on is kept here.
 //
 // **Everything you decide is asked in one box, above the footer**: the agent's question,
-// what to do with a finding, the verdict, the post. The page above it is only read.
+// what to do with a finding, the verdict, the post. The page above it is only read. It is
+// the page's one main action and settling it goes on to the next page; Next is the main
+// one only when nothing is asked.
 //
 // **Answering and asking are two places.** Pressing an answer in the box gives it. The
 // line under it talks to the agent and leaves the question open, which it says before you
@@ -201,9 +203,6 @@ function paint() {
   }
   part('rv-head', [b?.chapters.map((c) => c.title), b?.complete, b?.rest_files, b?.findings, b?.chat.length, me.at, [...me.seen], me.heard],
     () => (b?.chapters.length ? head(b, me) : []));
-  const around = b?.chapters.length ? nav(b, me.at) : { back: null, fwd: null };
-  part('rv-back', around.back, () => navButton('opbtn ghost', around.back, -1));
-  part('rv-fwd', around.fwd, () => navButton('rv-next', around.fwd, 1));
 
   const scroll = /** @type {HTMLElement} */ (pane.querySelector('.rv-body'));
   // What no chapter names is read once you ask for it, on the last page.
@@ -239,6 +238,12 @@ function paint() {
   part('rv-card', q ? [q] : [asksInTerminal(s), me.at, here, state.on, [...me.kept], state.again, live.at(-1), b?.chapters.length,
     b?.verdict, b?.draft?.rev, b?.approved, b?.posted], () => asked(s, b, me.at));
   markAnswer();
+  const around = b?.chapters.length ? nav(b, me.at) : { back: null, fwd: null };
+  // One main action a page: what is asked, and Next once nothing is.
+  const toSettle = here.find((f) => f.n === state.on);
+  const asks = !!q || asksInTerminal(s) || (!!toSettle && !toSettle.dropped && !me.kept.has(toSettle.n) && !b?.approved && !b?.posted);
+  part('rv-back', around.back, () => navButton('opbtn ghost', around.back, -1));
+  part('rv-fwd', around.fwd && [around.fwd, asks], () => navButton(asks ? 'opbtn ghost' : 'rv-next', around.fwd, 1));
   const input = /** @type {HTMLInputElement} */ (pane.querySelector('.rv-ask input'));
   input.placeholder = q ? 'Ask the agent something, the question above stays open' : 'Ask the agent something about this page';
 }
@@ -713,9 +718,13 @@ async function answer() {
   if (!q || !text || !card || card.hasAttribute('inert')) return;
   // One answer: a second press would answer a question that is no longer open.
   card.setAttribute('inert', '');
-  await say({ do: 'answer', id: q.id, text });
+  const id = state.open;
+  const at = id && place(id).at;
+  const went = await say({ do: 'answer', id: q.id, text });
   card.removeAttribute('inert');
   $('reviewpane').focus({ preventScroll: true });
+  // On to the next page, unless you turned it yourself or this one still asks something.
+  if (went && id && state.open === id && place(id).at === at && !openQuestion() && state.on === null) turn(1);
 }
 
 /** The box that talks. Built once per session, so what you are typing stays. */

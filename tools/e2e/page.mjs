@@ -5374,7 +5374,12 @@ try {
     check((await page.$$(`${pane} .rv-side`)).length === 2 && (await page.$$(`${pane} .rv-choice`)).length === 3,
       'the intent shows the change and its choices')
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-intent.png` })
-    await page.keyboard.press('ArrowRight')
+    // Asked on the first page, the answer is what goes on to the next.
+    check(await page.isVisible(`${pane} .rv-next`), 'with nothing asked, Next is the main action')
+    await write({ do: 'ask', question: { id: 'first', title: 'Shall we?', options: [{ label: 'Yes' }, { label: 'No' }] } })
+    await page.waitForSelector(`${pane} .rv-q`, { timeout: 5000 })
+    check(await page.isHidden(`${pane} .rv-next`) && await page.isVisible(`${pane} .rv-fwd button`), 'a question is the main action, and Next steps back')
+    await page.keyboard.press('1')
     await page.waitForSelector(`${pane} .rf-ln.add`, { timeout: 5000 })
     const lines = () => page.$$eval(`${pane} .rf-ln .rf-src`, (ls) => ls.map((l) => l.textContent).join())
     check(await lines() === 'one,two', `a chapter shows the lines it names, got ${await lines()}`)
@@ -5396,7 +5401,7 @@ try {
     await page.keyboard.press('1')
     await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
     const heard = async () => (await t.api('GET', `/api/session/${walked}/queue`)).items.map((i) => `${i.source}:${i.text}`)
-    check((await heard()).join() === 'review-chat:Deep,review:Inline', `the agent hears which is which, got ${await heard()}`)
+    check((await heard()).join() === 'review:Yes,review-chat:Deep,review:Inline', `the agent hears which is which, got ${await heard()}`)
     await write({ do: 'ask', question: { id: 'more', title: 'And the tests?', options: [{ label: 'Skip' }, { label: 'Read them' }] } })
     await page.click(`${pane} .rv-q .rf-opt >> nth=1`)
     await page.waitForSelector(`${pane} .rv-q`, { state: 'detached', timeout: 5000 })
