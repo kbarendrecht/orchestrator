@@ -453,7 +453,6 @@ A rule:
   {
     "name": "Fix red checks",
     "on": true,
-    "at_most": 1,
     "when": [{ "type": "pr.checks_red" }],
     "if":   [{ "type": "usage.claude", "is": "less", "percent": 80 }],
     "do":   { "agent": "claude", "prompt": "the checks on #{pr} are red; fix them",
@@ -461,12 +460,18 @@ A rule:
   }
 
 "when" is one or more of: pr.opened, pr.checks_red, pr.needs_you, pr.conflict,
-pr.merged, review.requested, clock.at, clock.every, story.added,
-story.assigned, story.state, epic.over. All of one rule listen to the same
+pr.merged, pr.parent_merged, review.requested, clock.at, clock.every,
+clock.month, clock.once, clock.limit, story.added, story.assigned,
+story.state, epic.over. All of one rule listen to the same
 thing: PRs and reviews, the clock, or stories.
 
 "do" runs a prompt, or a skill: "skill": "orchd:fix-pr" with "args". "in" is
-own-worktree, new-worktree or main. `show` on a rule the user made on the page
+own-worktree, new-worktree or main. "model" and "effort" are optional. For a
+rule on PRs, "labels": { "remove": "A", "add": "B" } changes labels instead,
+with no agent; one of the two is enough.
+
+A pr.checks_red gives up after "tries" failed tries in a row, 3 when unset.
+`show` on a rule the user made on the page
 is the quickest way to see a clock or a story trigger, and the conditions.
 "#;
 
@@ -1093,7 +1098,11 @@ fn automations(a: &Parsed, base: &str, me: &str, token: &str) -> Result<String, 
                 body["story"] = json!(k);
             }
             Ok(match post("rule-run", body)? {
-                Some(v) => format!("started {}", str_at(&v, "session")),
+                Some(v) if v.get("session").is_some_and(Value::is_string) => {
+                    format!("started {}", str_at(&v, "session"))
+                }
+                // A rule that changes labels starts no session.
+                Some(_) => format!("ran {id}"),
                 None => format!("not run — the user said no to running {id}"),
             })
         }

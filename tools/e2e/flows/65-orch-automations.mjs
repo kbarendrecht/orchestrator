@@ -46,7 +46,6 @@ export async function run(t) {
   const rule = (prompt) => ({
     name: 'Morning',
     on: true,
-    at_most: 1,
     when: [{ type: 'clock.at', clock: { days: [true, true, true, true, true, false, false], from: '08:00', to: '', hours: 0 } }],
     if: [],
     do: { agent: 'claude', prompt, in: 'main' },

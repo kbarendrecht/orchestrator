@@ -373,7 +373,7 @@ mod tests {
         let id = Uuid::new_v4();
         let rule = |prompt: &str, percent: u32| -> Rule {
             serde_json::from_value(json!({
-                "id": id, "name": "Red", "on": true, "at_most": 1,
+                "id": id, "name": "Red", "on": true,
                 "when": [{ "type": "pr.checks_red", "base": null, "off": false }],
                 "if": [{ "type": "usage.claude", "is": "less", "percent": percent, "off": false }],
                 "do": { "agent": "claude", "skill": null, "args": "", "prompt": prompt, "in": "own-worktree" },

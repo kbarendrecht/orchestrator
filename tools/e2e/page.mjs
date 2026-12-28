@@ -760,7 +760,7 @@ try {
         return r.fulfill({ json, headers: { 'access-control-allow-origin': '*' } })
       })
       const theirs = {
-        id: randomUUID(), name: 'theirs', on: true, at_most: 1, if: [],
+        id: randomUUID(), name: 'theirs', on: true, if: [],
         when: [{ type: 'pr.checks_red', base: null, off: false }],
         do: { agent: 'claude', skill: null, args: '', prompt: 'look', in: 'own-worktree' },
       }
