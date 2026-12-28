@@ -411,7 +411,7 @@ chapters  Every chapter so far, in order; a later call replaces them all.
   {"base": "main",                the PR's baseRefName
    "more": true,                  others follow; leave it out on the last call
    "chapters": [{"title": "...",
-     "text": "markdown",          what it does and what it causes, 400 characters
+     "text": "markdown",          what it does and what it causes, 280 characters
      "check": "...",              the one question to judge here, 140; not on chapter 0
      "places": [{"path": "src/a.rs", "from": 120, "to": 148}]}],
    "rest": "markdown"}            about the files no chapter names

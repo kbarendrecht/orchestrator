@@ -44,7 +44,7 @@ const MAX_CHOICE: usize = 80;
 const MAX_REASON: usize = 160;
 /// A chapter is one thing to judge: its words, the question, and the lines it takes. More
 /// than this is a tour of the diff, which nobody reads.
-const MAX_STEP: usize = 400;
+const MAX_STEP: usize = 280;
 const MAX_CHECK: usize = 140;
 pub const MAX_ROWS: usize = 90;
 
@@ -104,6 +104,9 @@ pub struct Finding {
     /// You took it out. Set by the page, never by the agent.
     #[serde(default)]
     pub dropped: bool,
+    /// You said whether it goes in, so it is not asked as if you had not.
+    #[serde(default)]
+    pub decided: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -575,11 +578,8 @@ impl Board {
                 ));
             }
             // Written again after a talk about it, it stays as you left it.
-            f.dropped = self
-                .findings
-                .iter()
-                .flatten()
-                .any(|old| old.n == f.n && old.dropped);
+            let old = self.findings.iter().flatten().find(|old| old.n == f.n);
+            (f.dropped, f.decided) = old.map_or((false, false), |o| (o.dropped, o.decided));
         }
         self.findings = Some(findings);
         self.undraft();
@@ -727,9 +727,13 @@ impl Board {
                     .flatten()
                     .find(|f| f.n == n)
                     .ok_or_else(|| format!("no finding {n}"))?;
-                f.dropped = dropped;
-                self.undraft();
-                self.verdict = None;
+                let changed = f.dropped != dropped;
+                (f.dropped, f.decided) = (dropped, true);
+                // Saying the same again leaves the comments you read as they are.
+                if changed {
+                    self.undraft();
+                    self.verdict = None;
+                }
                 None
             }
             Say::Finish { verdict } => {
@@ -886,7 +890,7 @@ mod tests {
         assert!(refused.contains("no `check`"), "{refused}");
         (tour.check, tour.text) = ("right?".into(), "w".repeat(MAX_STEP + 1));
         let refused = check_chapters(&[chapter("why"), tour], "").unwrap_err();
-        assert!(refused.contains("401 characters"), "{refused}");
+        assert!(refused.contains("281 characters"), "{refused}");
         let later = check_chapters(&[chapter("why"), good], "").unwrap_err();
         assert!(later.contains("those are chapter 0's"), "{later}");
     }
@@ -900,6 +904,7 @@ mod tests {
             text: String::new(),
             at: String::new(),
             dropped: false,
+            decided: false,
         }
     }
 
@@ -1023,6 +1028,8 @@ mod tests {
             .unwrap();
         let dropped: Vec<bool> = b.findings.iter().flatten().map(|f| f.dropped).collect();
         assert_eq!(dropped, [true, false], "a finding you dropped came back");
+        let decided: Vec<bool> = b.findings.iter().flatten().map(|f| f.decided).collect();
+        assert_eq!(decided, [true, false], "what you decided was asked again");
 
         let _ = b.hear(finish(Verdict::RequestChanges)).unwrap();
         assert!(b.set_draft(draft(" ")).is_err(), "GitHub wants a body here");

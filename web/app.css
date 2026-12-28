@@ -1571,8 +1571,9 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-where{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-meta);color:var(--faint-solid)}
 .reviewpane .opbtn{width:auto;flex:0 0 auto;font-size:var(--t-meta);padding:4px 12px;white-space:nowrap}
 .reviewpane .opbtn:disabled{color:var(--ghost);border-color:var(--line-soft)}
-.rv-body{flex:1;min-height:0;overflow-y:auto;padding:20px 28px}
-.rv-col{margin:0 auto;max-width:var(--refine-col);display:flex;flex-direction:column;gap:14px}
+/* Nothing sideways: a page that is turned slides in, and that is no reason for a bar. */
+.rv-body{flex:1;min-height:0;overflow:hidden auto;padding:20px 28px}
+.rv-col{position:relative;margin:0 auto;max-width:var(--refine-col);display:flex;flex-direction:column;gap:14px}
 .rv-say,.rv-more,.rv-talk{display:flex;flex-direction:column;gap:14px}
 .rv-say[hidden],.rv-look[hidden],.rv-more[hidden],.rv-talk[hidden],.rv-wait[hidden]{display:none}
 .rv-title{margin:0;font-size:var(--t-title);font-weight:600;color:var(--text)}
@@ -1587,7 +1588,11 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-choices{display:flex;flex-direction:column;gap:14px;margin-top:6px}
 .rv-reason{margin-top:2px;line-height:1.5;color:var(--dim)}
 .rv-quiet{font-size:var(--t-meta);color:var(--faint-solid)}
-.rv-lines{width:max-content;min-width:100%}
+.rv-lines{min-width:100%}
+/* Wrapped, because a line you have to scroll for is one you do not read. */
+.reviewpane .rf-ln{white-space:pre-wrap;overflow-wrap:anywhere}
+.reviewpane .rf-src{min-width:0}
+.rv-probe{position:absolute;left:0;right:0;visibility:hidden;pointer-events:none;display:flow-root}
 .rv-lines>.rv-quiet{padding:0 12px;font-family:var(--sans)}
 .rv-lines .rf-ln.add{background:var(--add)}
 .rv-lines .rf-ln.del{background:var(--del)}

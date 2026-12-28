@@ -37,7 +37,7 @@ const TALLEST = 0.45;
 const MARGIN = 32;
 const MOST_ZOOM = 1.6;
 
-/** @typedef {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: Pictured }} Picture */
+/** @typedef {{ key: string, box: HTMLElement, pages: Map<string, { frame: HTMLIFrameElement, screen: Rect, view: Rect }>, focus: string | null, shown: string | null, q: Pictured, room: (() => number) | null }} Picture */
 
 /** The picture on the question that is asked. */
 let now = /** @type {Picture | null} */ (null);
@@ -49,13 +49,14 @@ const pageOf = (/** @type {Pictured} */ q, /** @type {number} */ i) => q.options
 
 /** The picture for a question, or null when it has none. The same element for as
  *  long as the question is the one asked. */
-export function pictureFor(/** @type {SessionView} */ s, /** @type {Pictured} */ q) {
+export function pictureFor(/** @type {SessionView} */ s, /** @type {Pictured} */ q, /** @type {(() => number) | null} */ room = null) {
   const paths = [...new Set(q.options.map((_, i) => pageOf(q, i)).filter((p) => p != null))];
   if (!paths.length) return null;
   const key = JSON.stringify([s.id, q.id, q.round, paths, q.focus]);
   if (now?.key === key && now.box.isConnected) return now.box;
   if (now) forget(now);
   now = draw(s, q, key, paths);
+  now.room = room;
   return now.box;
 }
 
@@ -75,11 +76,13 @@ function forget(/** @type {Picture} */ p) {
 
 function draw(/** @type {SessionView} */ s, /** @type {Pictured} */ q, /** @type {string} */ key, /** @type {string[]} */ paths) {
   const box = el('div', 'rf-pic');
-  const pic = /** @type {Picture} */ ({ key, box, pages: new Map(), focus: q.focus ?? null, shown: null, q });
+  const pic = /** @type {Picture} */ ({ key, box, pages: new Map(), focus: q.focus ?? null, shown: null, q, room: null });
   for (const path of paths) {
     const frame = /** @type {HTMLIFrameElement} */ (el('iframe', 'rf-page'));
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('referrerpolicy', 'no-referrer');
+    // Only looked at, so a page taller than its card is cut and never scrolled.
+    frame.setAttribute('scrolling', 'no');
     frame.tabIndex = -1;
     frame.title = path;
     pic.pages.set(path, { frame, screen: SCREEN, view: SCREEN });
@@ -123,7 +126,7 @@ function fit(/** @type {Picture} */ pic) {
   if (!page || !width || !pane) return;
   const { screen } = page;
   const { y, h } = page.view;
-  const zoom = Math.min(width / page.view.w, (pane.clientHeight * TALLEST) / h, MOST_ZOOM);
+  const zoom = Math.min(width / page.view.w, (pic.room?.() ?? pane.clientHeight * TALLEST) / h, MOST_ZOOM);
   // A part narrower than the card shows more of the page beside it, not an empty edge.
   const w = Math.min(screen.w, width / zoom);
   const x = Math.min(screen.w - w, Math.max(0, page.view.x - (w - page.view.w) / 2));
@@ -136,7 +139,8 @@ function fit(/** @type {Picture} */ pic) {
   style.transform = `translate(${(width - w * zoom) / 2 - x * zoom}px, ${-y * zoom}px) scale(${zoom})`;
 }
 
-const fitAll = () => { for (const p of drawn) fit(p); };
+/** Fit every picture again, when the room for them changed. */
+export const fitAll = () => { for (const p of drawn) fit(p); };
 const resized = new ResizeObserver(fitAll);
 window.addEventListener('resize', fitAll);
 

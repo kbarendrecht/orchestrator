@@ -683,7 +683,11 @@ at: string,
 /**
  * You took it out. Set by the page, never by the agent.
  */
-dropped: boolean, };
+dropped: boolean, 
+/**
+ * You said whether it goes in, so it is not asked as if you had not.
+ */
+decided: boolean, };
 
 export type ReviewLine = { 
 /**

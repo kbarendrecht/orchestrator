@@ -5406,7 +5406,7 @@ try {
     await t.settled(walked)
     const at = (await t.session(walked)).cwd
     fs.writeFileSync(path.join(at, 'walked.txt'), 'one\ntwo\nthree\n')
-    fs.writeFileSync(path.join(at, 'long.txt'), Array.from({ length: 60 }, (_, i) => (i === 19 ? '' : `row ${i + 1}`)).join('\n') + '\n')
+    fs.writeFileSync(path.join(at, 'long.txt'), Array.from({ length: 60 }, (_, i) => (i === 12 ? '' : i === 30 ? `row 31 ${'is long '.repeat(40)}` : `row ${i + 1}`)).join('\n') + '\n')
     fs.writeFileSync(path.join(at, 'loose.txt'), 'nobody names me\n')
     git(at, ['add', 'walked.txt', 'loose.txt', 'long.txt'])
     git(at, ['commit', '-qm', 'walked'])
@@ -5439,6 +5439,14 @@ try {
       <rect class="box" x="472" y="106" width="168" height="50" rx="8"/><text x="556" y="136" text-anchor="middle">feed ophalen</text>
     </svg></body></html>`)
     await write({ do: 'chapters', chapters: chapters.slice(0, 1), more: true })
+    // A board from before texts had a limit.
+    await page.route(`**/api/session/${walked}/review`, async (r) => {
+      const res = await r.fetch()
+      const body = await res.json()
+      const long = body.board?.chapters[2]
+      if (long) long.text += `\n\n${'And a second paragraph nobody asked for. '.repeat(10)}`
+      await r.fulfill({ response: res, json: body })
+    })
     await page.click(`#rail .sess[data-id="${walked}"]`)
     const pane = '#reviewpane'
     await page.waitForSelector(`${pane}:not([hidden]) .rv-title`, { timeout: 5000 })
@@ -5463,7 +5471,8 @@ try {
     await page.waitForSelector(`${pane} .rv-q:not(.calm)`, { timeout: 5000 })
     check(await page.isHidden(`${pane} .rv-own`), 'an answer needs no second button')
     check(!(await page.textContent(`${pane} .rf-pic`))?.includes('no picture'), 'a diagram behind a linked folder is served')
-    check(await page.isVisible(`${pane} .rf-page.on`), 'and shown')
+    await page.waitForSelector(`${pane} .rf-page.on`, { timeout: 5000 })
+    check(true, 'and shown')
     check(await lines() === '', 'beside a diagram the code waits')
     // Said in the box under it, the very words of an answer are still a message.
     await page.fill(`${pane} .rv-ask input`, 'Deep')
@@ -5505,13 +5514,39 @@ try {
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowRight')
     await until('the long chapter', async () => (await lines()).startsWith('row 1,') && (await rows()).startsWith('Next block'), { timeout: 5000 })
-    const first = (await lines()).split(',')
-    check(first.length === 20 && first.at(-1) === '', `a long hunk is cut at its empty line, got ${first.length} rows`)
+    check(!(await page.textContent(`${pane} .rv-say`))?.includes('nobody asked'), 'long text is folded to its first paragraph')
     if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-block.png` })
-    await page.keyboard.press('ArrowRight')
-    check((await lines()).startsWith('row 21,') && !!(await page.textContent(`${pane} .rv-where`))?.includes('code 2 of 3'), 'next goes to the next block')
-    await page.keyboard.press('ArrowRight')
-    check((await lines()).endsWith('row 60') && await rows() === 'Not good', 'and the last one waits for the review')
+    // Every step fits the window it is in, whatever its size, and no row is lost between them.
+    const was = page.viewportSize() ?? { width: 1400, height: 900 }
+    const over = () => page.$eval(`${pane} .rv-body`, (b) => {
+      const wide = [...b.querySelectorAll('.rf-codebody')].some((c) => c.scrollWidth > c.clientWidth)
+      return wide ? 'a line runs out' : b.scrollHeight > b.clientHeight ? `${b.scrollHeight - b.clientHeight}px too tall` : ''
+    })
+    for (const [width, height] of [[1920, 1200], [1500, 950], [1280, 800], [1200, 700]]) {
+      await page.setViewportSize({ width, height })
+      await back()
+      await page.waitForSelector(`${pane} .rf-page.on`, { timeout: 5000 })
+      const bad = /** @type {string[]} */ ([])
+      const look = async (/** @type {string} */ what) => { await page.waitForTimeout(120); const o = await over(); if (o) bad.push(`${what}: ${o}`) }
+      await page.waitForTimeout(120)
+      // It has talk under it, so what has to fit is the diagram itself.
+      const cut = await page.$eval(`${pane} .rv-look`, (l) => l.getBoundingClientRect().bottom - (l.closest('.rv-body')?.getBoundingClientRect().bottom ?? 0))
+      if (cut > 0) bad.push(`diagram: ${cut}px too tall`)
+      if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-diagram-${width}.png` })
+      await page.keyboard.press('ArrowRight')
+      const seen = []
+      for (let n = 1; n < 20; n++) {
+        await look(`block ${n}`)
+        seen.push(...(await lines()).split(','))
+        if (!(await rows()).startsWith('Next block')) break
+        await page.keyboard.press('ArrowRight')
+      }
+      if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-${width}.png` })
+      check(!bad.length, `every step fits ${width}x${height}, got ${bad.join('; ') || 'no overflow'}`)
+      check(seen.length === 60 && seen[59] === 'row 60', `and the blocks hold every row once, got ${seen.length}`)
+    }
+    await page.setViewportSize(was)
+    check(await page.frames().find((f) => f.url().endsWith('/flow.html'))?.evaluate(() => getComputedStyle(document.documentElement).overflow) !== 'visible', 'and a diagram has no bars of its own')
 
     // An answer draws too, beside the chapter and without touching what is there.
     await back()
@@ -5544,6 +5579,12 @@ try {
     // The first is kept with its number, which hands the numbers to the second.
     await page.focus(pane)
     await page.keyboard.press('1')
+    await page.waitForSelector(`${pane} .rv-find >> text=A matter of taste`, { timeout: 5000 })
+    // What you said about one is there when you come back to it.
+    await page.keyboard.press('ArrowLeft')
+    await until('the decided finding', async () => (await page.textContent(`${pane} .rv-qname`)) === 'You decided this one', { timeout: 5000 })
+    check(await page.textContent(`${pane} .rv-card .rf-opt.marked .ol`) === 'Keep' && !!(await page.textContent(`${pane} .rv-find`))?.includes('you kept it'), 'a finding you answered says so')
+    await page.keyboard.press('Enter')
     await page.waitForSelector(`${pane} .rv-find >> text=A matter of taste`, { timeout: 5000 })
     await page.keyboard.press('2')
     await until('the next chapter', async () => await title() === '2It is long', { timeout: 5000 })

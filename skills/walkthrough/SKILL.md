@@ -65,8 +65,9 @@ what it is.
 A chapter has:
 
 - `title`: what it does, as a sentence.
-- `text`: two or three sentences, 400 characters at most. What changes, and what it causes
-  elsewhere. Leave out what they can ask you about.
+- `text`: one or two sentences, 280 characters at most: only what they need to answer the
+  check. What the diagram or the code already shows, how it works inside and what the PR
+  measured stay out; they can ask.
 - `check`: the one question to judge here, which they answer with looks good or not good.
   Make it about this code and answerable from what is on screen: "Is an hour long enough
   before another run's folders are deleted?", never "Is this correct?". Do not answer it.

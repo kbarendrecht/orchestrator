@@ -22,7 +22,8 @@
     const own = Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(';');
     sheet.textContent = `
       :root{${own}}
-      body[data-orch-figure]{margin:0;box-sizing:border-box;width:640px;padding:14px;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans)}
+      html{background:var(--bg);overflow:hidden!important}
+      body[data-orch-figure]{margin:0!important;box-sizing:border-box!important;width:640px!important;padding:14px!important;overflow:hidden!important;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans)}
       [data-orch-figure] svg{display:block;width:100%;height:auto}
       [data-orch-figure] svg text{font:14px var(--sans);fill:var(--text)}
       [data-orch-figure] svg .dim{fill:var(--dim)}
@@ -45,7 +46,7 @@
       marker.appendChild(head);
       svg.prepend(marker);
     }
-    post({ type: 'size', height: document.body.scrollHeight });
+    post({ type: 'size', height: Math.ceil(document.body.getBoundingClientRect().height) });
   }
 
   window.addEventListener('message', (e) => {
