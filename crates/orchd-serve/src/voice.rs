@@ -577,9 +577,10 @@ pub fn land(t: &Transcript, started_ms: u64, recordings: &Path) -> Result<Landin
     }
     let system = channel(Source::System);
     // A refused audio-capture permission records zeros rather than failing, so
-    // this is the only place it can be noticed at all.
+    // this is the only place it can be noticed at all. The app leaves the channel
+    // out when nothing was playing, so zeros here had something to hear.
     let note = system.filter(|c| c.silent).map(|_| {
-        "system audio was silent for the whole recording; macOS may have refused it \
+        "something was playing, but system audio recorded only silence; macOS may have refused it \
          (System Settings › Privacy & Security › Screen & System Audio Recording)"
             .to_string()
     });
@@ -736,8 +737,8 @@ pub struct Channel {
     pub source: Source,
     pub segments: Vec<Segment>,
     /// Every sample was zero. **Not the same as quiet**: a refused audio-capture
-    /// permission records digital silence rather than failing, so this is the one
-    /// sign that the system channel never heard anything.
+    /// permission records digital silence rather than failing. The app drops a
+    /// zero system channel when nothing was playing, so one that is here is suspect.
     pub silent: bool,
 }
 

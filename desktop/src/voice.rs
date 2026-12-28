@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -24,6 +24,9 @@ use rubato::{Fft, FixedSync, Indexing, Resampler};
 
 /// What the speech model reads.
 const RATE: u32 = 16_000;
+
+/// How often a recording asks whether anything is playing.
+const PLAYING_EVERY: Duration = Duration::from_secs(1);
 
 /// The one recording, if any.
 struct Active {
@@ -118,7 +121,13 @@ fn record(dir: PathBuf, stop: mpsc::Receiver<()>, ready: mpsc::Sender<Result<()>
         }
         Ok(())
     };
+    let mut played = false;
+    let mut asked: Option<Instant> = None;
     loop {
+        if tap.is_some() && !played && asked.is_none_or(|t| t.elapsed() >= PLAYING_EVERY) {
+            played = tap::others_playing();
+            asked = Some(Instant::now());
+        }
         drain(&mic_rx, &mut mic)?;
         if let Some(sys) = sys.as_mut() {
             drain(&sys_rx, sys)?;
@@ -133,7 +142,15 @@ fn record(dir: PathBuf, stop: mpsc::Receiver<()>, ready: mpsc::Sender<Result<()>
     mic.finish()?;
     if let Some(mut sys) = sys {
         drain(&sys_rx, &mut sys)?;
+        let heard = sys.heard;
         sys.finish()?;
+        // Zeros while nothing played are what a working tap records, so there is
+        // no system channel to report on. Zeros while something played may be a
+        // refused permission, and that file stays for the landing to say so.
+        if !heard && !played {
+            let path = dir.join("system.wav");
+            std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+        }
     }
     Ok(())
 }
@@ -202,6 +219,8 @@ struct WavSink {
     resampler: Option<Fft<f32>>,
     pending: Vec<f32>,
     out: Vec<f32>,
+    /// Whether any sample was not zero.
+    heard: bool,
 }
 
 impl WavSink {
@@ -228,10 +247,12 @@ impl WavSink {
             resampler,
             pending: Vec::new(),
             out,
+            heard: false,
         })
     }
 
     fn push(&mut self, samples: &[f32]) -> Result<()> {
+        self.heard |= samples.iter().any(|s| *s != 0.0);
         let Some(resampler) = self.resampler.as_mut() else {
             return write(&mut self.wav, samples);
         };
@@ -291,8 +312,8 @@ fn write(
 ///
 /// A global mono tap of every process, in a private aggregate device of its own
 /// so nothing the person sees in Sound settings changes. **A refused permission
-/// is not an error here**: macOS hands the tap zeros, which `orch transcribe`
-/// reports as a silent channel and the landing says out loud.
+/// is not an error here**: macOS hands the tap zeros, the same as when nothing
+/// plays. [`tap::others_playing`] is what tells the two apart.
 ///
 /// The workspace denies `unsafe_code`; this module opts in for one line, reading
 /// the samples Core Audio hands the IO proc as a raw pointer and a byte count.
@@ -310,6 +331,21 @@ mod tap {
     fn supported() -> bool {
         let v = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
         (v.majorVersion, v.minorVersion) >= (14, 2)
+    }
+
+    /// Does another process have audio output running?
+    ///
+    /// Not this one: the tap's own aggregate device runs on the output device. A
+    /// process may hold its output open while it plays nothing, so `true` is not
+    /// proof of sound. A failed read is `false`, because a warning needs evidence.
+    pub fn others_playing() -> bool {
+        let me = i64::from(std::process::id());
+        ca::System::processes().is_ok_and(|all| {
+            all.iter().any(|p| {
+                p.is_running_output().unwrap_or(false)
+                    && p.pid().is_ok_and(|pid| i64::from(pid) != me)
+            })
+        })
     }
 
     /// Enough buffers for the output device's own input streams ahead of the tap's
