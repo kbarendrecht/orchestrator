@@ -29,6 +29,12 @@ session asks with `ORCH_ASK_TOKEN`, good for its own session's routes. It is not
 app token — which matters because a review run reads other people's review
 comments.
 
+An agent may propose an automation (`orch automations`), and that is the one write
+here that outlives the session: a rule starts agents later with nobody watching. So
+every add, change, run and delete is a question in the app first, showing the rule
+itself, and a yes covers exactly the rule it showed. A comment that talks an agent
+into wanting a rule still has to get past you.
+
 There is a `PreToolUse` guard on the agent's git (`orch guard push`) with three
 rules: no lease-less force push (`--force` or a `+<ref>`), no push that writes the
 base branch or removes branches (`--delete`, `:<ref>`, `--mirror`, `--all`,

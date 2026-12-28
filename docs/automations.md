@@ -19,8 +19,9 @@ This file holds what was decided and what was proven. What is open is in
 | Routes | `crates/orchd/src/trigger_api.rs` |
 | Claude and Codex usage | `crates/orchd-repo/src/usage.rs` |
 | The status line that delivers the Claude usage | `orch status-line`, in `crates/orchd-serve/src/bin/orch.rs` |
+| What an agent can do | `orch automations`, and `agent_save`, `agent_delete` and `agent_run` in `trigger_api.rs` |
 | The page | `web/js/automations.js`, `#autopage` in `web/index.html`, "automations" in `web/app.css` |
-| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, and a section in `tools/e2e/page.mjs` |
+| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, `tools/e2e/flows/65-orch-automations.mjs`, and a section in `tools/e2e/page.mjs` |
 
 ## Decided by the user
 
@@ -36,6 +37,16 @@ This file holds what was decided and what was proven. What is open is in
   With one project open there is no heading for it.
 - A rule belongs to one project and is saved by that project's daemon. The project of the
   selected session does not matter to the page.
+
+## Agents, decided by the user on 2026-12-28
+
+- An agent lists and reads the rules with `orch automations`, and adds, changes, runs or
+  deletes one only after a yes in its ask box. The page itself asks nobody.
+- The question shows the rule as JSON, and a change as a diff. A yes covers that rule
+  exactly: the same id with another prompt is a new question.
+- The daemon checks a rule before it asks, so a rule the page would refuse is never put
+  to you.
+- An agent reaches the rules of its own project only: the daemon it runs in.
 
 ## Decided while building, confirmed by the user on 2026-12-26
 

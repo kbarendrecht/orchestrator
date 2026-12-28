@@ -156,7 +156,7 @@ pub fn origin_ok(
 /// A list rather than a growing chain of `ends_with`, because it has been
 /// outgrown once already — see the note in [`guard`].
 fn is_ask_route(path: &str) -> bool {
-    const ASK_ROUTES: [&str; 15] = [
+    const ASK_ROUTES: [&str; 18] = [
         "/ask",
         "/wait",
         // The worktree grant, asked by the agent and read by the push guard —
@@ -191,6 +191,11 @@ fn is_ask_route(path: &str) -> bool {
         "/refine-finish",
         // `orch done`. Hyphenated like the refinement's, so no SPA route matches it.
         "/pass-done",
+        // `orch automations`. Each asks the person before it writes or runs; the
+        // page's own routes are under `/api/automations`, on the app token.
+        "/rule-save",
+        "/rule-delete",
+        "/rule-run",
     ];
     path.starts_with("/api/session/") && ASK_ROUTES.iter().any(|s| path.ends_with(s))
 }
@@ -967,7 +972,7 @@ pub const DECLINE: &str = "decline";
 /// it calls the same route again and lands here with the yes to spend. This is how
 /// `orch kill`, `rename` and `teardown` reach what the caller did not spawn: the
 /// ask token's own authority stops at its spawns, and past that the person decides.
-fn approve(
+pub(crate) fn approve(
     caller: &mut Session,
     act: Approval,
     question: String,
@@ -1033,7 +1038,7 @@ fn approve(
 }
 
 /// What a route answers when it put an [`approve`] question instead of acting.
-fn asked(ask: Uuid) -> serde_json::Value {
+pub(crate) fn asked(ask: Uuid) -> serde_json::Value {
     json!({ "asked": true, "ask": ask })
 }
 
@@ -6088,13 +6093,21 @@ mod tests {
     #[test]
     fn a_session_route_is_an_ask_route_exactly_when_its_handler_checks_the_token() {
         const ROUTER: &str = include_str!("../../orchd-serve/src/lib.rs");
-        const HERE: &str = include_str!("api.rs");
-        // The body of `fn name` in this file, up to the next item at column 0.
-        let body = |name: &str| -> Option<&str> {
+        // The modules whose handlers sit on a session route, by the prefix the
+        // router names them with.
+        const HERE: [(&str, &str); 2] = [
+            ("api::", include_str!("api.rs")),
+            ("trigger_api::", include_str!("trigger_api.rs")),
+        ];
+        // The body of `fn name` in its file, up to the next item at column 0.
+        let body = |handler: &str| -> Option<&str> {
+            let (src, name) = HERE
+                .iter()
+                .find_map(|(m, src)| Some((*src, handler.strip_prefix(m)?)))?;
             let at = ["pub async fn ", "pub(crate) async fn ", "async fn "]
                 .iter()
-                .find_map(|lead| HERE.find(&format!("\n{lead}{name}(")))?;
-            let rest = &HERE[at + 1..];
+                .find_map(|lead| src.find(&format!("\n{lead}{name}(")))?;
+            let rest = &src[at + 1..];
             let end = rest[1..].find("\n}\n").map_or(rest.len(), |e| e + 1 + 3);
             Some(&rest[..end])
         };
@@ -6124,10 +6137,7 @@ mod tests {
                 .collect();
             for handler in handlers {
                 seen += 1;
-                let checks = handler
-                    .strip_prefix("api::")
-                    .and_then(body)
-                    .is_some_and(|b| b.contains("ask_token_ok("));
+                let checks = body(handler).is_some_and(|b| b.contains("ask_token_ok("));
                 assert_eq!(
                     is_ask_route(&concrete),
                     checks,
@@ -6172,6 +6182,10 @@ mod tests {
             "/api/session/<id>/refine-finish",
             // `orch done`, on the caller's own pass and nothing else.
             "/api/session/<id>/pass-done",
+            // `orch automations`, each a question to the person first.
+            "/api/session/<id>/rule-save",
+            "/api/session/<id>/rule-delete",
+            "/api/session/<id>/rule-run",
         ] {
             assert!(is_ask_route(p), "{p} must not need the app token");
         }
@@ -6193,6 +6207,9 @@ mod tests {
             // The rail's teardown. Same verb as `orch teardown`, which is only safe
             // because this one is outside the `/api/session/` prefix.
             "/api/workspace/pr-1/teardown",
+            // The page's own save and Run now, which ask nobody.
+            "/api/automations",
+            "/api/automations/rule/<id>/run",
         ] {
             assert!(!is_ask_route(p), "{p} is not the agent's to call");
         }

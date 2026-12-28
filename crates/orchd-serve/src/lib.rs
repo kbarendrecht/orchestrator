@@ -779,6 +779,12 @@ fn daemon_router(app: Arc<AppState>) -> Router {
             "/api/session/:id/pass-done",
             post(api::finish_prompted_pass),
         )
+        .route("/api/session/:id/rule-save", post(trigger_api::agent_save))
+        .route(
+            "/api/session/:id/rule-delete",
+            post(trigger_api::agent_delete),
+        )
+        .route("/api/session/:id/rule-run", post(trigger_api::agent_run))
         .route(
             "/api/session/:id/out-of-main",
             post(relocate::move_out_of_main),

@@ -635,6 +635,13 @@ pub enum Approval {
     Teardown(WorkspaceId),
     /// `orch new --project`: a session in another checkout, by its name there.
     Spawn(String, crate::elsewhere::Forwarded),
+    /// `orch automations add | edit`: the rule as it will be saved, as JSON, so a yes
+    /// to one rule is not a yes to the same id with another prompt. A string rather
+    /// than the rule itself because `trigger` already reads this module.
+    RuleSave(String),
+    RuleDelete(Uuid),
+    /// `orch automations run`, and what the run is for.
+    RuleRun(Uuid, String),
 }
 
 /// An outstanding [`Approval`] question, and whether the person said yes.

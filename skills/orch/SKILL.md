@@ -1,6 +1,6 @@
 ---
 name: orch
-description: How to reach the orchestrator you are running inside: start or end another session, list the sessions and where they run, or start one of the workspace's declared processes. Use when you want a second session to work in parallel, or need to know what else is running before touching a branch or a worktree.
+description: How to reach the orchestrator you are running inside: start or end another session, list the sessions and where they run, start one of the workspace's declared processes, or propose an automation. Use when you want a second session to work in parallel, or need to know what else is running before touching a branch or a worktree.
 ---
 
 # You are running inside orchd
@@ -25,6 +25,7 @@ Then none of this applies, and you must not simulate it.
 | `orch done` | The PR pass you were asked for is finished, so the app offers its button again |
 | `orch run` | Start one of the processes this workspace declares |
 | `orch tell` | Message a session that changes files you changed or are about to, to settle the overlap |
+| `orch automations` | The project's automations, and adding, changing, running or deleting one after the user says yes |
 
 **`orch <command> --help` is the reference, and it is the only one.** Read it
 before you use a command. What each flag means lives there, beside the code that

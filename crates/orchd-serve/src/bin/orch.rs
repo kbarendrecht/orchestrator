@@ -7,8 +7,8 @@
 //! It needs no configuration. A session's environment already says where the
 //! daemon is (`ORCH_URL`), who the session is (`ORCH_SESSION_ID`) and what it is
 //! allowed to do (`ORCH_ASK_TOKEN`). That token opens asking, spawning, starting a
-//! declared process, undoing or naming your own spawns and tearing down a clean worktree,
-//! and nothing else: this is not a remote control for the daemon, it is what an
+//! declared process, undoing or naming your own spawns, tearing down a clean worktree
+//! and proposing an automation the person must approve, and nothing else: this is not a remote control for the daemon, it is what an
 //! agent legitimately needs.
 //!
 //! It replaces a page of `curl | jq` in `commands/resolve-run.md`, where the
@@ -83,6 +83,15 @@ orch — talk to the orchestrator you are running inside
 
   orch run <name>
       Start one of the processes this workspace declares.
+
+  orch automations ls
+  orch automations show <id>
+  orch automations add --file <rule.json>
+  orch automations edit <id> --file <rule.json>
+  orch automations rm <id>
+  orch automations run <id> [--pr <number> | --story <key>]
+      The project's automations: rules that start an agent on a PR, a review,
+      a story or the clock. Every add, edit, rm and run asks the user first.
 
   orch outside <path>
       Ask to run git in that folder. Remembered for it, for this session.
@@ -415,6 +424,52 @@ anything else, so this cannot run arbitrary things. Refused when it is already
 up, which is the answer you wanted anyway.
 ";
 
+const HELP_AUTOMATIONS: &str = r#"orch automations ls
+orch automations show <id>
+orch automations add --file <rule.json>
+orch automations edit <id> --file <rule.json>
+orch automations rm <id>
+orch automations run <id> [--pr <number> | --story <key>]
+
+The rules on the app's Automations page. A rule starts an agent later, with
+nobody watching, so every add, edit, rm and run is a question to the user in
+the app first. Each blocks until they answer, and a no changes nothing.
+
+  ls     One line per rule: `id  on|off  name`.
+  show   One rule as JSON, the shape add and edit take. To change a rule, save
+         this to a file, change the file, and pass it to edit.
+  add    A new rule from the file. Without an "id" it gets a new one, which is
+         printed. The daemon checks it the way the page does, before asking.
+  edit   Replace the rule with this id by the file. The user sees what changes.
+  rm     Delete the rule and its past runs.
+  run    Start it now, like Run now on the page: its conditions and its limit
+         are skipped. A rule on PRs or reviews needs --pr, one on stories
+         --story; a rule on the clock or on an epic needs neither.
+
+  --file <path>   The rule as JSON. `-` reads it from stdin.
+
+A rule:
+
+  {
+    "name": "Fix red checks",
+    "on": true,
+    "at_most": 1,
+    "when": [{ "type": "pr.checks_red" }],
+    "if":   [{ "type": "usage.claude", "is": "less", "percent": 80 }],
+    "do":   { "agent": "claude", "prompt": "the checks on #{pr} are red; fix them",
+              "in": "own-worktree" }
+  }
+
+"when" is one or more of: pr.opened, pr.checks_red, pr.needs_you, pr.conflict,
+pr.merged, review.requested, clock.at, clock.every, story.added,
+story.assigned, story.state, epic.over. All of one rule listen to the same
+thing: PRs and reviews, the clock, or stories.
+
+"do" runs a prompt, or a skill: "skill": "orchd:fix-pr" with "args". "in" is
+own-worktree, new-worktree or main. `show` on a rule the user made on the page
+is the quickest way to see a clock or a story trigger, and the conditions.
+"#;
+
 const HELP_OUTSIDE: &str = "\
 orch outside <path>
 
@@ -499,6 +554,7 @@ fn help_for(cmd: &str) -> Option<&'static str> {
         "tell" => HELP_TELL,
         "run" => HELP_RUN,
         "outside" => HELP_OUTSIDE,
+        "automations" => HELP_AUTOMATIONS,
         "guard" => HELP_GUARD,
         "hook" => HELP_HOOK,
         "status-line" => HELP_STATUS_LINE,
@@ -570,6 +626,11 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
         ],
         "run" => &[],
         "outside" => &[],
+        "automations" => &[
+            ("--file", Arity::Value),
+            ("--pr", Arity::Value),
+            ("--story", Arity::Value),
+        ],
         "guard" => &[
             ("--base", Arity::Value),
             ("--ask-base", Arity::Flag),
@@ -605,6 +666,7 @@ fn words_wanted(cmd: &str) -> (usize, &'static str) {
         "guard" => (1, "the only guard is `orch guard push`"),
         "hook" => (1, "hook needs the route it posts to"),
         "refine" => (1, "refine needs new, patch, finish or capture"),
+        "automations" => (1, "automations needs ls, show, add, edit, rm or run"),
         _ => (0, ""),
     }
 }
@@ -697,6 +759,16 @@ fn parse(cmd: &str, args: &[String]) -> Result<Parsed, String> {
     let wanted = match cmd {
         "pr" => 1,
         "refine" if out.words[0] == "capture" => 2,
+        // Every verb but `ls` and `add` names a rule.
+        "automations" => match out.words[0].as_str() {
+            "ls" | "add" => 1,
+            verb => {
+                if out.words.len() < 2 {
+                    return Err(format!("automations {verb} needs the id of a rule"));
+                }
+                2
+            }
+        },
         _ => wanted,
     };
     if out.words.len() > wanted {
@@ -923,6 +995,110 @@ fn approved_post(
         return Ok(None);
     }
     Ok(Some(reply(&http("POST", url, token, body)?)?))
+}
+
+/// What `--file` names, as JSON, or stdin for `-`.
+///
+/// A file rather than an argument: a round of questions or a rule is JSON with
+/// quotes in it, which no shell quotes reliably.
+fn json_file(a: &Parsed) -> Result<Value, Failure> {
+    let path = a.value("--file").ok_or("this needs --file <path>")?;
+    let raw = if path == "-" {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
+            .map_err(|e| format!("reading stdin: {e}"))?;
+        s
+    } else {
+        std::fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?
+    };
+    serde_json::from_str(&raw).map_err(|e| format!("{path} is not JSON: {e}").into())
+}
+
+/// `orch automations`.
+fn automations(a: &Parsed, base: &str, me: &str, token: &str) -> Result<String, Failure> {
+    let rules = || -> Result<Vec<Value>, Failure> {
+        let snap = reply(&http("GET", &format!("{base}/api/state"), token, None)?)?;
+        Ok(snap
+            .pointer("/automations/rules/rules")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    };
+    let id = a.words.get(1).map(String::as_str).unwrap_or("");
+    let post = |route: &str, body: Value| {
+        approved_post(
+            base,
+            me,
+            token,
+            &format!("{base}/api/session/{me}/{route}"),
+            Some(&body.to_string()),
+        )
+    };
+    match a.words[0].as_str() {
+        "ls" => {
+            let lines: Vec<String> = rules()?
+                .iter()
+                .map(|r| {
+                    let on = r.get("on").and_then(Value::as_bool) == Some(true);
+                    format!(
+                        "{}  {}  {}",
+                        str_at(r, "id"),
+                        if on { "on" } else { "off" },
+                        str_at(r, "name")
+                    )
+                })
+                .collect();
+            Ok(if lines.is_empty() {
+                "no automations".to_string()
+            } else {
+                lines.join("\n")
+            })
+        }
+        "show" => {
+            let rule = rules()?
+                .into_iter()
+                .find(|r| r.get("id").and_then(Value::as_str) == Some(id))
+                .ok_or_else(|| {
+                    format!("there is no rule {id} — `orch automations ls` lists them")
+                })?;
+            serde_json::to_string_pretty(&rule).map_err(|e| e.to_string().into())
+        }
+        verb @ ("add" | "edit") => {
+            let mut rule = json_file(a)?;
+            let fields = rule.as_object_mut().ok_or("a rule is a JSON object")?;
+            let replace = verb == "edit";
+            if replace {
+                fields.insert("id".into(), json!(id));
+            } else if !fields.contains_key("id") {
+                fields.insert("id".into(), json!(uuid::Uuid::new_v4()));
+            }
+            let id = str_at(&rule, "id");
+            let body = json!({ "rule": rule, "replace": replace });
+            Ok(match post("rule-save", body)? {
+                Some(_) if replace => format!("changed {id}"),
+                Some(_) => format!("added {id}"),
+                None => format!("nothing saved — the user said no to {verb}ing the rule"),
+            })
+        }
+        "rm" => Ok(match post("rule-delete", json!({ "rule": id }))? {
+            Some(_) => format!("deleted {id}"),
+            None => format!("kept {id} — the user said no to deleting it"),
+        }),
+        "run" => {
+            let mut body = json!({ "rule": id });
+            if let Some(n) = a.value("--pr") {
+                body["number"] = json!(pr_number(n)?);
+            }
+            if let Some(k) = a.value("--story") {
+                body["story"] = json!(k);
+            }
+            Ok(match post("rule-run", body)? {
+                Some(v) => format!("started {}", str_at(&v, "session")),
+                None => format!("not run — the user said no to running {id}"),
+            })
+        }
+        other => Err(format!("automations {other}: use ls, show, add, edit, rm or run").into()),
+    }
 }
 
 /// `orch refine capture`: the page as it renders, saved and checked.
@@ -1838,25 +2014,12 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
             })
         }
         "refine" if a.words[0] == "capture" => refine_capture(a, &base, &token),
+        "automations" => automations(a, &base, &me, &token),
         "refine" => {
-            // Read from a file rather than an argument: a round of questions is a few
-            // kilobytes of JSON with quotes in it, which no shell quotes reliably.
-            let read = |a: &Parsed| -> Result<Value, Failure> {
-                let path = a.value("--file").ok_or("this needs --file <path>")?;
-                let raw = if path == "-" {
-                    let mut s = String::new();
-                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
-                        .map_err(|e| format!("reading stdin: {e}"))?;
-                    s
-                } else {
-                    std::fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?
-                };
-                serde_json::from_str(&raw).map_err(|e| format!("{path} is not JSON: {e}").into())
-            };
             let (route, body) = match a.words[0].as_str() {
                 "new" => {
                     let title = a.value("--title").ok_or("refine new needs --title")?;
-                    let questions = match read(a)? {
+                    let questions = match json_file(a)? {
                         Value::Array(q) => Value::Array(q),
                         mut v => v
                             .get_mut("questions")
@@ -1868,7 +2031,7 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
                         json!({ "title": title, "questions": questions, "replace": a.has("--replace") }),
                     )
                 }
-                "patch" => ("refine-patch", read(a)?),
+                "patch" => ("refine-patch", json_file(a)?),
                 "finish" => ("refine-finish", json!({ "plan": a.value("--plan") })),
                 other => {
                     return Err(format!("refine {other}: use new, patch, finish or capture").into());
@@ -1967,6 +2130,27 @@ fn run(cmd: &str, a: &Parsed) -> Result<String, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The example in `orch automations --help` is what an agent copies, so it must
+    /// be a rule the daemon takes.
+    #[test]
+    fn the_rule_in_the_automations_help_is_one_the_daemon_takes() {
+        let at = HELP_AUTOMATIONS
+            .find("\n  {\n")
+            .expect("the help shows a rule");
+        let end = HELP_AUTOMATIONS[at..]
+            .find("\n  }\n")
+            .expect("the rule ends")
+            + at
+            + 4;
+        let mut rule: Value = serde_json::from_str(&HELP_AUTOMATIONS[at..end]).unwrap();
+        rule["id"] = json!(uuid::Uuid::new_v4());
+        let rules = orchd::trigger::Rules {
+            revision: 0,
+            rules: vec![serde_json::from_value(rule).unwrap()],
+        };
+        rules.check().unwrap();
+    }
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| w.to_string()).collect()
