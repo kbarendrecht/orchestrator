@@ -716,6 +716,71 @@ try {
     check((await page.textContent('#autolist'))?.includes('Next: ') === true, 'a clock rule that did not run says when it will')
     await page.keyboard.press('Escape')
     check(await hidden('#autopage'), 'Esc in the table closes the page')
+
+    /* **A rule in another project is on the page, and stays that project's.** The page
+       followed the selected session, so a rule elsewhere looked deleted. The second
+       project is in the page only, and its daemon is answered here. */
+    {
+      const other = 'http://127.0.0.1:59999'
+      /** @type {{ url: string, body: any }[]} */
+      const sent = []
+      await page.route(`${other}/**`, (r) => {
+        const url = r.request().url().slice(other.length)
+        if (r.request().method() === 'POST') sent.push({ url, body: r.request().postDataJSON() })
+        const json = url === '/api/automations/choices' ? { bases: ['theirs'], skills: [], stories: false, claude: null, codex: null } : {}
+        return r.fulfill({ json, headers: { 'access-control-allow-origin': '*' } })
+      })
+      const theirs = {
+        id: randomUUID(), name: 'theirs', on: true, at_most: 1, if: [],
+        when: [{ type: 'pr.checks_red', base: null, off: false }],
+        do: { agent: 'claude', skill: null, args: '', prompt: 'look', in: 'own-worktree' },
+      }
+      const before = JSON.stringify((await t.state()).automations.rules)
+      const show = (/** @type {any[]} */ rules) => page.evaluate(async (rules) => {
+        const core = await import('/js/core.js')
+        const auto = await import('/js/automations.js')
+        const [real] = core.CHECKOUTS
+        if (!core.CHECKOUTS.some((c) => c.name === 'other')) {
+          core.setCheckouts([real, { ...real, path: '/nowhere/other', name: 'other', port: 59999 }])
+        }
+        const mine = /** @type {any} */ (core.snapshotOf(real.path))
+        const c = /** @type {any} */ (core.CHECKOUTS.find((x) => x.name === 'other'))
+        core.receive(c, { ...mine, sessions: [], workspaces: [], automations: { ...mine.automations, runs: [], rules: { revision: 7, rules } } })
+        auto.render()
+      }, rules)
+      const section = page.locator('.autoproject[data-project="/nowhere/other"]')
+      await show([])
+      await page.click('#autobtn')
+      check((await section.textContent())?.includes('No rules yet') === true && await page.locator('.autoproject').count() === 2,
+        'a project without rules has its place, beside the one that has them')
+      await show([theirs])
+      check(await section.locator('.autorow .autoname').textContent() === 'theirs', 'a rule of a project you are not in is on the page')
+      await section.locator('.autosw').click()
+      await until('the switch to be sent', async () => sent.length === 1 || null)
+      check(sent[0].url === '/api/automations' && sent[0].body.revision === 7 && sent[0].body.rules.length === 1 && sent[0].body.rules[0].on === false,
+        `its switch is saved in its own project, got ${JSON.stringify(sent[0])}`)
+      await section.locator('.autopick').click()
+      const path = (await page.$$eval('#autopath .autocrumb', (l) => l.map((e) => e.textContent))).join(' > ')
+      check(path === 'Automations > other', `the editor says whose rule it is, got ${path}`)
+      await page.click('#autocard-when-0 .autocardb')
+      check((await page.textContent('#autof-base'))?.includes('theirs') === true, 'and offers the branches of that project')
+      await page.fill('#autotitle', 'theirs too')
+      await page.click('#autosave')
+      await until('the rule to be sent', async () => sent.length === 2 || null)
+      check(sent[1].body.rules[0].name === 'theirs too', 'and saves it there')
+      await page.fill('#autotitle', 'half typed')
+      await page.evaluate(async () => {
+        const core = await import('/js/core.js')
+        core.setCheckouts(core.CHECKOUTS.filter((c) => c.name !== 'other'));
+        (await import('/js/automations.js')).render()
+      })
+      check(!(await hidden('#autolist')) && await page.locator('.autoproject').count() === 0
+        && await page.locator('.autorow', { hasText: 'mine' }).count() === 1,
+      'closing its project drops the draft, and one project is the plain table')
+      check(JSON.stringify((await t.state()).automations.rules) === before, 'and the rules of the first project did not change')
+      await page.unroute(`${other}/**`)
+      await page.keyboard.press('Escape')
+    }
     await t.api('POST', `/api/session/${session}/rename`, { name: '' })
   }
 

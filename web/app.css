@@ -1861,6 +1861,12 @@ body.autoopen #fileshead{display:none}
 /* The table. */
 .autolist{flex:1;min-height:0;overflow-y:auto;padding-bottom:30px;container-type:inline-size}
 .autogroup{margin:0;padding:18px 24px 6px;font-size:var(--t-meta);font-weight:500;color:var(--faint-solid)}
+/* More than one project open: each has its own part of the table. */
+.autoproject+.autoproject{margin-top:22px}
+.autoprojecthead{display:flex;align-items:center;gap:12px;padding:16px 24px 8px;border-bottom:1px solid var(--line)}
+.autoprojecthead h2{flex:1;min-width:0;margin:0;font-size:var(--t-title);font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.autoproject>.autohint{margin:0;padding:14px 24px}
+.autoabout{margin:0;padding:16px 24px 0}
 .autorow{
   display:grid;grid-template-columns:32px minmax(0,1fr) minmax(0,270px) 32px 28px;gap:16px;align-items:center;
   min-height:58px;padding:0 24px;border-bottom:1px solid var(--line-soft);cursor:pointer;

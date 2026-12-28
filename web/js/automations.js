@@ -2,13 +2,17 @@
 // changes, a story arrives, or at a time. A table of the rules, an editor for one, and that rule's last runs.
 //
 // **A page beside the rail, not a tab in Settings.** The rail stays up because the
-// sessions the rules start are in it. The rules are the active checkout's.
+// sessions the rules start are in it.
+//
+// **Every open project is on it, each with its own rules.** It followed the selected
+// session's project once, and a rule in another project looked deleted. A rule still
+// belongs to one project, so whatever touches one is told which: `at`, a path.
 //
 // The page never decides whether a rule may start or be saved: `trigger.rs` does, and
 // its refusal is the toast. What is repeated here is only what keeps you from picking
 // something that would be refused.
 
-import { $, activeCheckout, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptyState, getOn, icon, onSelection, openMenu, reason, returnFocus, selected, setPendingSelect, snapshotOf, toast, unchanged } from './core.js';
+import { $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptyState, getOn, icon, onSelection, openMenu, reason, returnFocus, selected, setPendingSelect, snapshotOf, toast, unchanged } from './core.js';
 
 /** @typedef {import('../snapshot').Rule} Rule */
 /** @typedef {import('../snapshot').RuleRun} Run */
@@ -208,7 +212,7 @@ const NOTE = { when: 'one of these happens', if: 'all of these are true (optiona
 const NOUN = { when: 'trigger', if: 'condition', do: 'action' };
 
 const state = {
-  /** The checkout the page shows. */
+  /** The project of the rule in the editor. */
   at: '',
   /** The rule in the editor, a copy; `null` is the table. @type {Rule | null} */
   draft: null,
@@ -218,8 +222,8 @@ const state = {
   card: null,
   /** The add dialog. @type {{ part: Part, q: string, group: string } | null} */
   adding: null,
-  /** @type {Choices | null} */
-  choices: null,
+  /** By project. @type {Map<string, Choices>} */
+  choices: new Map(),
   /** The epics and states of the tracker, asked for when a card needs them, or why they
    *  could not be read. @type {Board | string | null} */
   board: null,
@@ -231,10 +235,21 @@ const state = {
 const drawnList = { sig: null, name: 'automations' };
 const drawnRuns = { sig: null, name: 'automation runs' };
 
-const view = () => snapshotOf(activeCheckout()?.path)?.automations ?? null;
-const rulesNow = () => view()?.rules ?? { revision: 0, rules: [] };
-const saved = (/** @type {string | undefined} */ id) => rulesNow().rules.find((r) => r.id === id);
-const runsOf = (/** @type {string} */ id) => (view()?.runs ?? []).filter((r) => r.rule === id);
+const view = (/** @type {string} */ at) => snapshotOf(at)?.automations ?? null;
+/** The open projects, in the rail's order, once their daemon has said what it has. */
+const projects = () => CHECKOUTS.filter((c) => view(c.path));
+/** Where to send it, looked up at the press: a daemon that restarted has another port. */
+function daemonOf(/** @type {string} */ at) {
+  const c = CHECKOUTS.find((x) => x.path === at);
+  if (!c) throw new Error('that project is not open any more');
+  return c;
+}
+const rulesOf = (/** @type {string} */ at) => view(at)?.rules ?? { revision: 0, rules: [] };
+const savedIn = (/** @type {string} */ at, /** @type {string | undefined} */ id) => rulesOf(at).rules.find((r) => r.id === id);
+/** The rule in the editor, as its project has it. */
+const saved = (/** @type {string | undefined} */ id) => savedIn(state.at, id);
+const choicesNow = () => state.choices.get(state.at);
+const runsOf = (/** @type {string} */ at, /** @type {string} */ id) => (view(at)?.runs ?? []).filter((r) => r.rule === id);
 
 /** A rule as text to compare, with its keys in one order: the daemon writes them in
  *  another than the page does, so a rule you just saved read as somebody else's edit
@@ -317,7 +332,7 @@ function button(label, run) {
   return b;
 }
 
-function toggle(/** @type {Rule} */ r) {
+function toggle(/** @type {string} */ at, /** @type {Rule} */ r) {
   const b = el('button', 'autosw');
   b.type = 'button';
   b.setAttribute('role', 'switch');
@@ -325,8 +340,8 @@ function toggle(/** @type {Rule} */ r) {
   b.setAttribute('aria-label', `${r.name} on`);
   b.onclick = (e) => {
     e.stopPropagation();
-    const on = !saved(r.id)?.on;
-    void save(rulesNow().rules.map((x) => (x.id === r.id ? { ...x, on } : x))).then((ok) => {
+    const on = !savedIn(at, r.id)?.on;
+    void save(at, rulesOf(at).rules.map((x) => (x.id === r.id ? { ...x, on } : x))).then((ok) => {
       // Only the switch: an unsaved edit in the same rule stays unsaved.
       if (!ok || state.draft?.id !== r.id) return;
       const was = JSON.parse(state.was);
@@ -342,7 +357,7 @@ function toggle(/** @type {Rule} */ r) {
 export const isOpen = () => !$('autopage').hidden;
 
 export function open() {
-  if (!view()) return;
+  if (!projects().length) return;
   borrowFocus('automations');
   closeLegend();
   // The window's own buttons are drawn over this page's header, which leaves room.
@@ -350,7 +365,7 @@ export function open() {
   $('autopage').hidden = false;
   document.body.classList.add('autoopen');
   $('autobtn').setAttribute('aria-expanded', 'true');
-  void loadChoices();
+  for (const c of projects()) void loadChoices(c.path);
   drawnList.sig = null;
   render();
   $('autopage').focus({ preventScroll: true });
@@ -372,31 +387,31 @@ export function escape() {
   else close();
 }
 
-async function loadChoices() {
-  const at = activeCheckout();
+async function loadChoices(/** @type {string} */ at) {
+  const inEditor = () => !!state.draft && state.at === at;
   try {
-    const got = /** @type {Choices} */ (await getOn(at, '/api/automations/choices'));
-    if (activeCheckout()?.path !== at.path) return;
-    state.choices = got;
+    state.choices.set(at, /** @type {Choices} */ (await getOn(daemonOf(at), '/api/automations/choices')));
+    if (!inEditor()) return;
     // The settings on screen show the usage and the branches, unless you are in them.
     if (state.card && !$('autoside').contains(document.activeElement)) drawSide();
     if (state.adding) drawFound();
   } catch (e) {
-    toast(reason(e), true);
+    // Opening a rule there asks again, and that is when it matters.
+    if (inEditor()) toast(reason(e), true);
   }
 }
 
 /** Ask the tracker what there is to watch. A failure stays on the card, with a way to
  *  try again, because without it the rule cannot be finished. */
 async function loadBoard() {
-  const at = activeCheckout();
+  const { at } = state;
   let got;
   try {
-    got = /** @type {Board} */ (await getOn(at, '/api/automations/board'));
+    got = /** @type {Board} */ (await getOn(daemonOf(at), '/api/automations/board'));
   } catch (e) {
     got = reason(e);
   }
-  if (activeCheckout()?.path !== at.path) return;
+  if (state.at !== at) return;
   state.board = got;
   if (state.card) drawSide();
 }
@@ -408,11 +423,14 @@ function toList() {
   render();
 }
 
-function edit(/** @type {Rule} */ r) {
+function edit(/** @type {string} */ at, /** @type {Rule} */ r) {
+  if (state.at !== at) state.board = null;
+  state.at = at;
   state.draft = structuredClone(r);
   state.was = same(state.draft);
   state.card = null;
   drawEditor();
+  if (!choicesNow()) void loadChoices(at);
 }
 
 /** Go somewhere that drops the draft, asking first when there is something in it. */
@@ -426,9 +444,9 @@ async function leave(/** @type {() => void} */ then) {
 }
 
 /** Show the session a rule started, and remember the way back to the rule. */
-function openSession(/** @type {Run} */ run) {
+function openSession(/** @type {string} */ at, /** @type {Run} */ run) {
   if (!run.session) return;
-  state.from = { session: run.session, at: activeCheckout().path, rule: run.rule };
+  state.from = { session: run.session, at, rule: run.rule };
   close();
   setPendingSelect(run.session);
   drawBack();
@@ -437,7 +455,7 @@ function openSession(/** @type {Run} */ run) {
 /** The button in the session's bar that goes back to the rule. */
 function drawBack() {
   const f = state.from;
-  const rule = f && snapshotOf(f.at)?.automations.rules.rules.find((r) => r.id === f.rule);
+  const rule = f && savedIn(f.at, f.rule);
   const b = $('ctxback');
   b.hidden = !rule || selected !== f?.session;
   if (b.hidden || !rule) return;
@@ -450,39 +468,34 @@ function goBack() {
   const f = state.from;
   if (!f) return;
   open();
-  const rule = saved(f.rule);
+  const rule = savedIn(f.at, f.rule);
   // Still in the editor, with what you typed: that is the page you left.
-  if (rule && state.draft?.id !== f.rule) void leave(() => edit(rule));
+  if (rule && state.draft?.id !== f.rule) void leave(() => edit(f.at, rule));
 }
 
 /* ---------- the page ---------- */
 
 /** Called with every snapshot. */
 export function render() {
-  $('autobtn').hidden = !view();
+  const open = projects();
+  $('autobtn').hidden = !open.length;
   drawBack();
-  if (!isOpen()) return;
-  const at = activeCheckout()?.path ?? '';
-  if (!view()) return close();
-  if (state.at !== at) {
-    // Another checkout's rules are another list, so a draft does not follow. Said,
-    // because words you typed are gone with it.
-    if (state.at && dirty()) toast('the unsaved rule was dropped: you switched project', true);
-    state.at = at;
+  if (state.draft && !open.some((c) => c.path === state.at)) {
+    // Said, because words you typed are gone with it.
+    if (dirty()) toast('the unsaved rule was dropped: its project was closed', true);
     state.draft = null;
     state.card = null;
     state.adding = null;
-    state.choices = null;
-    state.board = null;
     drawnList.sig = null;
     $('autoadding').hidden = true;
-    void loadChoices();
   }
+  if (!isOpen()) return;
+  if (!open.length) return close();
   const d = state.draft;
   if (d) {
     const now = saved(d.id);
     // The rule on screen follows the daemon, unless you are writing in it.
-    if (now && !dirty() && same(now) !== state.was) edit(now);
+    if (now && !dirty() && same(now) !== state.was) edit(state.at, now);
     else drawSide(true);
     // The answer to the first save can come before the snapshot that has the rule, and the
     // bar was drawn without Run now and the switch. Not under your caret in the name.
@@ -493,11 +506,13 @@ export function render() {
   drawList();
 }
 
+/** The project in the path. */
+const crumb = (/** @type {string} */ at) => el('span', 'autocrumb', CHECKOUTS.find((c) => c.path === at)?.name ?? '');
+
 /** @param {HTMLElement[]} path @param {HTMLElement[]} acts */
 function drawTop(path, acts) {
   $('autopath').replaceChildren(
-    el('span', 'autocrumb', activeCheckout()?.name ?? ''),
-    ...path.flatMap((p) => [el('span', 'autosep', '\u203A'), p]),
+    ...path.flatMap((p, i) => (i ? [el('span', 'autosep', '\u203A'), p] : [p])),
   );
   $('autoacts').replaceChildren(...acts, iconButton('x', 'Close automations', close));
 }
@@ -515,40 +530,65 @@ function when(/** @type {number} */ ms) {
 
 const actionLine = (/** @type {Rule} */ r) => (r.do.skill ? `Run ${r.do.skill.replace(/^orchd:/, '')}` : r.do.prompt);
 
+const ABOUT = 'A rule starts an agent when a pull request or a review changes, a story arrives, or at a time.';
+
 function drawList() {
-  const now = rulesNow();
-  const runs = view()?.runs ?? [];
-  const trouble = view()?.trouble ?? null;
+  const open = projects();
+  const all = open.map((c) => ({ at: c.path, name: c.name, rules: rulesOf(c.path).rules, runs: view(c.path)?.runs, trouble: view(c.path)?.trouble }));
   // The day is in it, because "Yesterday" is in the table.
-  if (unchanged(drawnList, [now, runs, trouble, state.at, new Date().toDateString()])) return;
+  if (unchanged(drawnList, [all, new Date().toDateString()])) return;
   $('autolist').hidden = false;
   $('autoedit').hidden = true;
-  drawTop([el('span', 'autohere', 'Automations')], now.rules.length ? [button('New rule', newRule)] : []);
-  if (!now.rules.length) {
-    $('autolist').replaceChildren(emptyState({
+  const title = el('span', 'autohere', 'Automations');
+  const [only] = all;
+  if (only && all.length === 1) {
+    const add = () => newRule(only.at);
+    drawTop([crumb(only.at), title], only.rules.length ? [button('New rule', add)] : []);
+    $('autolist').replaceChildren(...(only.rules.length ? ruleGroups(only.at, 'h2') : [emptyState({
       glyph: [GLYPH.bolt ?? ''],
       title: 'No rules yet',
-      text: 'A rule starts an agent when a pull request or a review changes, a story arrives, or at a time.',
-      action: { label: 'New rule', run: newRule },
-    }));
+      text: ABOUT,
+      action: { label: 'New rule', run: add },
+    })]));
     return;
   }
+  drawTop([title], []);
+  $('autolist').replaceChildren(
+    ...(all.some((p) => p.rules.length) ? [] : [el('p', 'autohint autoabout', ABOUT)]),
+    ...all.map((p) => {
+      const box = el('section', 'autoproject');
+      box.dataset.project = p.at;
+      box.setAttribute('aria-label', p.name);
+      const add = button('New rule', () => newRule(p.at));
+      add.setAttribute('aria-label', `New rule in ${p.name}`);
+      const head = el('div', 'autoprojecthead');
+      head.append(el('h2', null, p.name), add);
+      box.append(head, ...(p.rules.length ? ruleGroups(p.at, 'h3') : [el('p', 'autohint', 'No rules yet')]));
+      return box;
+    }),
+  );
+}
+
+/** One project's rules, by what they listen to.
+ *  @param {string} at @param {'h2' | 'h3'} heading */
+function ruleGroups(at, heading) {
+  const trouble = view(at)?.trouble;
   const groups = new Map(/** @type {[string, Rule[]][]} */ ([['Pull requests', []], ['Reviews', []], ['Stories', []], ['Clock', []]]));
-  for (const r of now.rules) {
+  for (const r of rulesOf(at).rules) {
     const kind = kindOf(r);
     groups.get(kind ? TRIGGERS[kind].group : 'Pull requests')?.push(r);
   }
-  const out = [];
+  const out = /** @type {HTMLElement[]} */ ([]);
   for (const [name, rules] of groups) {
     if (!rules.length) continue;
-    out.push(el('h2', 'autogroup', name));
+    out.push(el(heading, 'autogroup', name));
     if (name === 'Stories' && trouble) out.push(el('p', 'autotrouble', `The stories cannot be read: ${trouble}`));
-    out.push(...rules.map(ruleRow));
+    out.push(...rules.map((r) => ruleRow(at, r)));
   }
-  $('autolist').replaceChildren(...out);
+  return out;
 }
 
-function ruleRow(/** @type {Rule} */ r) {
+function ruleRow(/** @type {string} */ at, /** @type {Rule} */ r) {
   const row = el('div', 'autorow' + (r.on ? '' : ' off'));
   row.dataset.rule = r.id;
   const kind = kindOf(r);
@@ -560,18 +600,18 @@ function ruleRow(/** @type {Rule} */ r) {
     el('span', 'autoname', r.name),
     el('span', 'autosay', `${first && kind ? TRIGGERS[kind].say(first) : ''}${more} → ${actionLine(r)}`),
   );
-  text.onclick = () => edit(r);
+  text.onclick = () => edit(at, r);
   // The whole row is the target; the button in it is what the keyboard reaches.
-  row.onclick = (e) => { if (e.target === row) edit(r); };
-  row.append(tile(kind ? TRIGGERS[kind].glyph : 'bolt'), text, lastRun(r), toggle(r), iconButton('dots', `More for ${r.name}`, (e) => ruleMenu(e, r, false)));
+  row.onclick = (e) => { if (e.target === row) edit(at, r); };
+  row.append(tile(kind ? TRIGGERS[kind].glyph : 'bolt'), text, lastRun(at, r), toggle(at, r), iconButton('dots', `More for ${r.name}`, (e) => ruleMenu(e, at, r, false)));
   return row;
 }
 
 /** What a run is about, or nothing for the clock. */
 const aboutOf = (/** @type {Run} */ run) => run.about ?? (run.number === null ? '' : `#${run.number}`);
 
-function lastRun(/** @type {Rule} */ r) {
-  const run = runsOf(r.id)[0];
+function lastRun(/** @type {string} */ at, /** @type {Rule} */ r) {
+  const run = runsOf(at, r.id)[0];
   if (!run) {
     const [next] = r.on ? nextStarts(r, 1) : [];
     return el('span', 'autolast none', next ? `Next: ${dayOf(next)} ${hhmm(next)}` : 'Did not run yet');
@@ -579,7 +619,7 @@ function lastRun(/** @type {Rule} */ r) {
   const b = el(run.session ? 'button' : 'span', 'autolast');
   if (run.session) {
     b.title = 'Open the session';
-    b.onclick = (e) => { e.stopPropagation(); openSession(run); };
+    b.onclick = (e) => { e.stopPropagation(); openSession(at, run); };
   }
   const text = el('span', 'autoran');
   const of = aboutOf(run);
@@ -591,35 +631,35 @@ function lastRun(/** @type {Rule} */ r) {
 }
 
 /** The same verbs on the row and in the editor's bar, which has two of them already. */
-function ruleMenu(/** @type {MouseEvent} */ e, /** @type {Rule} */ r, /** @type {boolean} */ inEditor) {
+function ruleMenu(/** @type {MouseEvent} */ e, /** @type {string} */ at, /** @type {Rule} */ r, /** @type {boolean} */ inEditor) {
   openMenu(e, [
     ...(inEditor ? [] : /** @type {import('./core.js').MenuItem[]} */ ([
-      ['Edit', null, () => edit(r)],
-      runRowOf(e, r),
+      ['Edit', null, () => edit(at, r)],
+      runRowOf(e, at, r),
     ])),
-    ['Duplicate', null, () => void leave(() => void duplicate(r))],
-    ['Delete', 'danger', () => void remove(r)],
+    ['Duplicate', null, () => void leave(() => void duplicate(at, r))],
+    ['Delete', 'danger', () => void remove(at, r)],
   ]);
 }
 
 /** The menu row that runs a rule. A rule about stories asks the tracker first, so its
  *  choice opens after the press. @returns {import('./core.js').MenuItem} */
-function runRowOf(/** @type {MouseEvent} */ e, /** @type {Rule} */ r) {
+function runRowOf(/** @type {MouseEvent} */ e, /** @type {string} */ at, /** @type {Rule} */ r) {
   const of = source(r);
-  if (of === 'story') return ['Run now', null, () => void pickStory(e, r)];
-  return ['Run now', null, of === 'pr' ? targets(r) : () => void runNow(r, {}, '')];
+  if (of === 'story') return ['Run now', null, () => void pickStory(e, at, r)];
+  return ['Run now', null, of === 'pr' ? targets(at, r) : () => void runNow(at, r, {}, '')];
 }
 
-async function pickStory(/** @type {MouseEvent} */ e, /** @type {Rule} */ r) {
+async function pickStory(/** @type {MouseEvent} */ e, /** @type {string} */ at, /** @type {Rule} */ r) {
   // Copied before the wait: the event has no `currentTarget` after it, and the menu
   // marks and measures that one.
-  const at = /** @type {MouseEvent} */ (/** @type {unknown} */ ({
+  const press = /** @type {MouseEvent} */ (/** @type {unknown} */ ({
     clientX: e.clientX, clientY: e.clientY, currentTarget: e.currentTarget ?? e.target, preventDefault() {},
   }));
   try {
-    const found = /** @type {import('../repo').Listed[]} */ (await getOn(activeCheckout(), `/api/automations/rule/${r.id}/stories`));
+    const found = /** @type {import('../repo').Listed[]} */ (await getOn(daemonOf(at), `/api/automations/rule/${r.id}/stories`));
     if (!found.length) return void toast('there is no story to run it for', true);
-    openMenu(at, found.slice(0, 30).map((s) => [`${s.id}  ${s.name}`, null, () => void runNow(r, { story: s.id }, s.id)]));
+    openMenu(press, found.slice(0, 30).map((s) => [`${s.id}  ${s.name}`, null, () => void runNow(at, r, { story: s.id }, s.id)]));
   } catch (err) {
     toast(reason(err), true);
   }
@@ -628,8 +668,8 @@ async function pickStory(/** @type {MouseEvent} */ e, /** @type {Rule} */ r) {
 /** What a rule about pull requests can be run for now, as menu rows. A rule that listens to reviews is
  *  offered the reviews that ask for you.
  *  @returns {import('./core.js').MenuItem[] | null} */
-function targets(/** @type {Rule} */ r) {
-  const s = snapshotOf(activeCheckout()?.path);
+function targets(/** @type {string} */ at, /** @type {Rule} */ r) {
+  const s = snapshotOf(at);
   const groups = new Set(r.when.map((t) => TRIGGERS[t.type].group));
   const found = /** @type {{ number: number, title: string }[]} */ ([]);
   if (groups.has('Pull requests')) found.push(...(s?.prs ?? []));
@@ -637,26 +677,25 @@ function targets(/** @type {Rule} */ r) {
     found.push(...[...s.reviews.actionable, ...s.reviews.blocked].filter((x) => x.requested !== false));
   }
   if (!found.length) return null;
-  return found.slice(0, 30).map((p) => [`#${p.number}  ${p.title}`, null, () => void runNow(r, { number: p.number }, `#${p.number}`)]);
+  return found.slice(0, 30).map((p) => [`#${p.number}  ${p.title}`, null, () => void runNow(at, r, { number: p.number }, `#${p.number}`)]);
 }
 
-/** @param {Rule} r @param {{ number?: number, story?: string, run?: string }} pick @param {string} what */
-async function runNow(r, pick, what) {
-  const at = activeCheckout();
+/** @param {string} at @param {Rule} r @param {{ number?: number, story?: string, run?: string }} pick @param {string} what */
+async function runNow(at, r, pick, what) {
   try {
     toast(`${r.name} starts${what ? ` for ${what}` : ''}`);
-    await callOn(at, `/api/automations/rule/${r.id}/run`, pick);
+    await callOn(daemonOf(at), `/api/automations/rule/${r.id}/run`, pick);
   } catch (e) {
     toast(reason(e), true);
   }
 }
 
-/** Write the whole list. Answers whether it was saved. */
-async function save(/** @type {Rule[]} */ rules) {
+/** Write a project's whole list. Answers whether it was saved. */
+async function save(/** @type {string} */ at, /** @type {Rule[]} */ rules) {
   if (state.saving) return false;
   state.saving = true;
   try {
-    await callOn(activeCheckout(), '/api/automations', { revision: rulesNow().revision, rules });
+    await callOn(daemonOf(at), '/api/automations', { revision: rulesOf(at).revision, rules });
     return true;
   } catch (e) {
     toast(reason(e), true);
@@ -667,12 +706,12 @@ async function save(/** @type {Rule[]} */ rules) {
 }
 
 async function saveDraft() {
-  const d = state.draft;
+  const { draft: d, at } = state;
   if (!d) return false;
-  const all = rulesNow().rules;
+  const all = rulesOf(at).rules;
   // The switch is not part of the edit: it has its own save.
   const next = { ...structuredClone(d), on: saved(d.id)?.on ?? d.on };
-  const ok = await save(saved(d.id) ? all.map((r) => (r.id === d.id ? next : r)) : [...all, next]);
+  const ok = await save(at, saved(d.id) ? all.map((r) => (r.id === d.id ? next : r)) : [...all, next]);
   if (!ok) return false;
   // What you typed while it was on its way is still a change.
   state.was = same(next);
@@ -681,32 +720,32 @@ async function saveDraft() {
   return true;
 }
 
-async function duplicate(/** @type {Rule} */ r) {
+async function duplicate(/** @type {string} */ at, /** @type {Rule} */ r) {
   const copy = { ...structuredClone(r), id: crypto.randomUUID(), name: `${r.name} copy`, on: false };
-  const all = rulesNow().rules;
+  const all = rulesOf(at).rules;
   const i = all.findIndex((x) => x.id === r.id) + 1;
-  if (await save([...all.slice(0, i), copy, ...all.slice(i)])) {
+  if (await save(at, [...all.slice(0, i), copy, ...all.slice(i)])) {
     toast('Rule copied, switched off');
-    edit(copy);
+    edit(at, copy);
   }
 }
 
-async function remove(/** @type {Rule} */ r) {
-  const before = rulesNow().rules;
-  if (!(await save(before.filter((x) => x.id !== r.id)))) return;
+async function remove(/** @type {string} */ at, /** @type {Rule} */ r) {
+  const before = rulesOf(at).rules;
+  if (!(await save(at, before.filter((x) => x.id !== r.id)))) return;
   if (state.draft?.id === r.id) toList();
   toast(`${r.name} deleted`, false, {
     label: 'Undo',
     run: async () => {
-      const now = rulesNow().rules;
-      if (!now.some((x) => x.id === r.id)) await save([...now, r]);
+      const now = rulesOf(at).rules;
+      if (!now.some((x) => x.id === r.id)) await save(at, [...now, r]);
     },
   });
 }
 
-function newRule() {
+function newRule(/** @type {string} */ at) {
   void leave(() => {
-    edit({
+    edit(at, {
       id: crypto.randomUUID(), name: 'New rule', on: true, when: [], if: [], at_most: 1,
       do: { agent: 'claude', skill: null, args: '', prompt: '', in: 'own-worktree' },
     });
@@ -753,17 +792,18 @@ function drawActs() {
     run.onclick = (e) => {
       if (dirty()) return void toast('save the rule first', true);
       const now = saved(d.id) ?? known;
-      if (source(now) === 'story') return void pickStory(e, now);
-      if (source(now) !== 'pr') return void runNow(now, {}, '');
-      const rows = targets(now);
+      if (source(now) === 'story') return void pickStory(e, state.at, now);
+      if (source(now) !== 'pr') return void runNow(state.at, now, {}, '');
+      const rows = targets(state.at, now);
       if (rows) openMenu(e, rows);
       else toast('there is nothing open to run it for', true);
     };
     const sw = el('span');
     sw.id = 'autoswitch';
-    acts.push(run, sw, iconButton('dots', 'More', (e) => ruleMenu(e, saved(d.id) ?? known, true)));
+    acts.push(run, sw, iconButton('dots', 'More', (e) => ruleMenu(e, state.at, saved(d.id) ?? known, true)));
   }
-  drawTop([list, name], acts);
+  // Said between the two once there are more projects, because the list is all of them.
+  drawTop(projects().length > 1 ? [list, crumb(state.at), name] : [crumb(state.at), list, name], acts);
   $('autopath').prepend(back);
   drawSwitch();
   moved();
@@ -773,7 +813,7 @@ function drawSwitch() {
   const at = document.getElementById('autoswitch');
   const r = saved(state.draft?.id);
   if (!at || !r || at.querySelector(`[aria-checked="${r.on}"]`)) return;
-  at.replaceChildren(toggle(r));
+  at.replaceChildren(toggle(state.at, r));
 }
 
 /** Say that the draft moved. Never rebuilds, so the box you type in keeps its caret. */
@@ -930,7 +970,7 @@ function drawSide(live = false) {
   }
   const known = !!saved(d.id);
   side.hidden = !known;
-  const runs = runsOf(d.id);
+  const runs = runsOf(state.at, d.id);
   if (live && unchanged(drawnRuns, [d.id, runs, new Date().toDateString()])) return;
   const list = el('div', 'autoruns');
   list.append(...runs.map(runRow));
@@ -943,7 +983,7 @@ function drawSide(live = false) {
 function runRow(/** @type {Run} */ run) {
   const of = aboutOf(run);
   const b = el(run.session ? 'button' : 'div', 'autorun');
-  if (run.session) b.onclick = () => openSession(run);
+  if (run.session) b.onclick = () => openSession(state.at, run);
   b.append(
     el('span', `autodot ${run.state}`), el('span', 'autoname', of || run.text),
     el('span', 'autoat', when(run.at_ms)),
@@ -952,7 +992,7 @@ function runRow(/** @type {Run} */ run) {
   if (run.again) {
     const go = button('Run now', () => {
       const rule = saved(run.rule);
-      if (rule) void runNow(rule, { run: run.id }, of);
+      if (rule) void runNow(state.at, rule, { run: run.id }, of);
     });
     go.classList.add('autoagain');
     b.append(go);
@@ -1031,7 +1071,7 @@ function drawSettings(d, at, side) {
         form.append(...pickField(it, f.pick, f.label, again));
         continue;
       }
-      const bases = [...new Set([...(state.choices?.bases ?? []), ...(it.base ? [it.base] : [])])];
+      const bases = [...new Set([...(choicesNow()?.bases ?? []), ...(it.base ? [it.base] : [])])];
       const field = f === BASE
         ? { ...f, options: /** @type {[any, string][]} */ ([[null, 'any branch'], ...bases.map((b) => [b, b])]) }
         : f;
@@ -1097,9 +1137,9 @@ function dayFields(/** @type {Schedule} */ c, /** @type {() => void} */ again) {
 
 function usageNow(/** @type {'claude' | 'codex'} */ agent) {
   const name = agent === 'claude' ? 'Claude' : 'Codex';
-  const u = state.choices?.[agent];
+  const u = choicesNow()?.[agent];
   if (!u) {
-    return [el('p', 'autohint', state.choices
+    return [el('p', 'autohint', choicesNow()
       ? `${name} did not say its usage here yet, so this is not true. It does after the next answer in a session here, on a subscription.`
       : '')];
   }
@@ -1170,7 +1210,7 @@ function offers(/** @type {Part} */ part) {
   const of = (/** @type {[string, Def][]} */ defs) => defs.map(([key, x]) => ({ key, group: x.group, glyph: x.glyph, name: x.name, about: x.about }));
   if (part === 'when') {
     const all = /** @type {[Kind, Def][]} */ (Object.entries(TRIGGERS));
-    return of(all.filter(([kind, x]) => (d.when.length ? sourceOf(kind) === source(d) : x.group !== 'Stories' || state.choices?.stories !== false)));
+    return of(all.filter(([kind, x]) => (d.when.length ? sourceOf(kind) === source(d) : x.group !== 'Stories' || choicesNow()?.stories !== false)));
   }
   // Only what fits: a condition about a review means nothing for your own PR.
   if (part === 'if') return of(Object.entries(TESTS).filter(([key]) => fits(d, key)));
@@ -1178,7 +1218,7 @@ function offers(/** @type {Part} */ part) {
   return /** @type {Offer[]} */ ([
     ...Object.entries(BUILT_IN).filter(([, b]) => source(d) === 'pr' && (open || !b.mine))
       .map(([key, b]) => ({ key, group: 'Built in', glyph: 'run', name: key.replace(/^orchd:/, ''), about: b.about })),
-    ...(state.choices?.skills ?? []).map((s) => ({ key: s.name, group: s.owner === 'project' ? 'This project' : 'Yours', glyph: 'run', name: s.name, about: s.about })),
+    ...(choicesNow()?.skills ?? []).map((s) => ({ key: s.name, group: s.owner === 'project' ? 'This project' : 'Yours', glyph: 'run', name: s.name, about: s.about })),
     { key: '', group: 'No skill', glyph: 'pen', name: 'Type a prompt', about: 'Start a session with your own words' },
   ]);
 }
@@ -1248,7 +1288,7 @@ function drawFound() {
     return b;
   }));
   if (!hits.length) $('autofound').append(el('p', 'autohint', 'Nothing matches.'));
-  if (a.part === 'when' && state.choices?.stories === false) {
+  if (a.part === 'when' && choicesNow()?.stories === false) {
     $('autofound').append(el('p', 'autohint', 'A rule can also listen to stories, when the config of this project names a Shortcut tracker.'));
   }
 }
@@ -1289,7 +1329,7 @@ function here() {
   if (Date.now() - toldHere < HERE_EVERY) return;
   toldHere = Date.now();
   for (const c of CHECKOUTS) {
-    const rules = snapshotOf(c.path)?.automations.rules.rules ?? [];
+    const rules = rulesOf(c.path).rules;
     if (!rules.some((r) => r.if.some((x) => x.type === 'me.away'))) continue;
     // Not worth a word when it fails: the next one is half a minute away.
     callOn(c, '/api/automations/here', {}).catch(() => {});

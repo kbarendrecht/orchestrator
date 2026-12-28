@@ -30,6 +30,13 @@ This file holds what was decided and what was proven. What is open is in
 - A condition that is not true means that the rule does not start, always.
 - A way back from the editor to the table, and from a run's session to its rule.
 
+## Projects, approved by the user on 2026-12-28
+
+- The page has every open project on it, each with its own rules and its own "New rule".
+  With one project open there is no heading for it.
+- A rule belongs to one project and is saved by that project's daemon. The project of the
+  selected session does not matter to the page.
+
 ## Decided while building, confirmed by the user on 2026-12-26
 
 - There is no config flag. The page is always there, and does nothing without a rule.
