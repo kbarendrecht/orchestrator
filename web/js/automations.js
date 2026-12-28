@@ -12,6 +12,7 @@
 // its refusal is the toast. What is repeated here is only what keeps you from picking
 // something that would be refused.
 
+import { badgeKey, checkoutBadge } from './badges.js';
 import { $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptyState, getOn, icon, onSelection, openMenu, reason, returnFocus, selected, setPendingSelect, snapshotOf, toast, unchanged } from './core.js';
 
 /** @typedef {import('../snapshot').Rule} Rule */
@@ -609,7 +610,7 @@ const ABOUT = 'A rule starts an agent when a pull request or a review changes, a
 
 function drawList() {
   const open = projects();
-  const all = open.map((c) => ({ at: c.path, name: c.name, rules: rulesOf(c.path).rules, runs: view(c.path)?.runs, trouble: view(c.path)?.trouble }));
+  const all = open.map((c) => ({ at: c.path, name: c.name, badge: badgeKey(c), rules: rulesOf(c.path).rules, runs: view(c.path)?.runs, trouble: view(c.path)?.trouble }));
   // The day is in it, because "Yesterday" is in the table.
   if (unchanged(drawnList, [all, new Date().toDateString()])) return;
   $('autolist').hidden = false;
@@ -630,14 +631,15 @@ function drawList() {
   drawTop([title], []);
   $('autolist').replaceChildren(
     ...(all.some((p) => p.rules.length) ? [] : [el('p', 'autohint autoabout', ABOUT)]),
-    ...all.map((p) => {
+    ...open.map((c, i) => {
+      const p = /** @type {typeof all[number]} */ (all[i]);
       const box = el('section', 'autoproject');
       box.dataset.project = p.at;
       box.setAttribute('aria-label', p.name);
       const add = button('New rule', () => newRule(p.at));
       add.setAttribute('aria-label', `New rule in ${p.name}`);
       const head = el('div', 'autoprojecthead');
-      head.append(el('h2', null, p.name), add);
+      head.append(checkoutBadge(c), el('h2', null, p.name), add);
       box.append(head, ...(p.rules.length ? ruleGroups(p.at, 'h3') : [el('p', 'autohint', 'No rules yet')]));
       return box;
     }),

@@ -1874,13 +1874,16 @@ body.autoopen #fileshead{display:none}
 .autoname{display:block;color:var(--text);font-size:var(--t-body);font-weight:500;overflow-wrap:anywhere}
 .autosub,.autohint,.autosay{color:var(--ghost);font-size:var(--t-meta);line-height:1.45}
 .autoat{flex:none;color:var(--ghost);font-size:var(--t-meta);white-space:nowrap}
-/* The table. */
-.autolist{flex:1;min-height:0;overflow-y:auto;padding-bottom:30px;container-type:inline-size}
+/* The table. A column in the middle: at the full width of the page a rule's name and
+   its last run sit too far apart to read as one row. Padding and not a max-width, so
+   the scrollbar stays at the edge of the page. */
+.autolist{flex:1;min-height:0;overflow-y:auto;padding:0 max(0px,calc((100% - 920px) / 2)) 30px;container-type:inline-size}
 .autogroup{margin:0;padding:18px 24px 6px;font-size:var(--t-meta);font-weight:500;color:var(--faint-solid)}
 /* More than one project open: each has its own part of the table. */
 .autoproject+.autoproject{margin-top:22px}
 .autoprojecthead{display:flex;align-items:center;gap:12px;padding:16px 24px 8px;border-bottom:1px solid var(--line)}
 .autoprojecthead h2{flex:1;min-width:0;margin:0;font-size:var(--t-title);font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.autoprojecthead .co-badge{margin-right:-4px}
 .autoproject>.autohint{margin:0;padding:14px 24px}
 .autoabout{margin:0;padding:16px 24px 0}
 .autorow{

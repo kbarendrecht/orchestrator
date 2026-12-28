@@ -782,6 +782,7 @@ try {
       await page.click('#autobtn')
       check((await section.textContent())?.includes('No rules yet') === true && await page.locator('.autoproject').count() === 2,
         'a project without rules has its place, beside the one that has them')
+      check(await page.locator('.autoprojecthead .co-badge').count() === 2, 'and each project wears its badge')
       await show([theirs])
       check(await section.locator('.autorow .autoname').textContent() === 'theirs', 'a rule of a project you are not in is on the page')
       await section.locator('.autosw').click()
