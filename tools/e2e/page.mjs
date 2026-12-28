@@ -1426,6 +1426,9 @@ try {
      width the name was clipped for; it is in the row's card now, which its state
      word opens. `.sess-id` is still the archive's, which is why this asks about a
      *live* row. */
+  /* A row that ended folds away first, and until it is gone it is still the first
+     `.sess` here: it takes no pointer, so hovering it opens nothing. */
+  await page.waitForFunction(() => !document.querySelector('#rail .sess.leaving'), null, { timeout: 5000 })
   const liveRow = page.locator('#rail .sess[data-id]').first()
   check(await liveRow.locator('.sess-id').count() === 0,
     'a live row draws no creation age')
