@@ -2,7 +2,7 @@
 
 // The SPA is a module now, so what it reaches for is written down. `core.js` holds
 // the primitives every part needs; `queue.js` is the first seam extracted whole.
-import { $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, copyRow, EASE_OUT, leave, stillMotion, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
+import { justCreated, markAt, slideMark, $, AGENT_LABEL, tipOn, callFor, checkoutOf, getOn, el, icon, toast, reason, safeHref, copyText, copyRow, EASE_OUT, leave, stillMotion, call, callHost, get, activeCheckout, CHECKOUTS, setCheckouts, HOST, snapshotOf, repoSummary, everySession, enterCheckout, snap, receive, keyActivate, onNoFocusBack, selected, setSelected, walkSessions, onSelection, prForWorkspace, terms, CHROME, isWaiting, isArchived, isStopped, byNewest, currentSession, activeWorkspaceId, currentWorkspaceId, closeMenu, menuOpen, openMenu, callOn, newSession, newWorktree, newShell, mainWorkspace, workspaceById, prState, prsOf, handedToPr, drawerCollapsed, setDrawerCollapsed, pendingSelect, setPendingSelect, onDrawerChange, onCreatingChange, creating, creatingIn, startingShown, appMod, IS_MAC, MOD_LABEL, closeLegend, toggleLegend, tabOver, typingElsewhere, mark, note, reportBoot, dialogOpen, dismissDialog, promptBox, bytesOn, unchanged, tick } from './js/core.js';
 import { onBadgesChange } from './js/badges.js';
 import { APP_ZOOM, appZoom, onAppZoom, onScaleChange, saveAppZoom, setAppZoom } from './js/zoom.js';
 import { onThemeChange } from './js/theme.js';
@@ -99,9 +99,19 @@ onCreatingChange(() => {
  *  selection, so the report would otherwise be about whichever checkout you
  *  wandered into. */
 function renderStarting() {
+  const cover = $('termstarting');
+  if (!startingShown()) {
+    if (cover.hidden) return;
+    cover.hidden = true;
+    /* It fades over the session it was about, with what it said still on it. A
+       session you picked instead is there at once, as every switch is. */
+    const s = currentSession();
+    if (!s || justCreated(s.id)) leave(cover, { opacity: 0 }, 220);
+    return;
+  }
   const what = creating();
   $('startwhat').textContent = what ? `${what}\u2026` : 'Starting\u2026';
-  $('termstarting').hidden = !startingShown();
+  cover.hidden = false;
   const out = $('startout');
   const where = creatingIn();
   const run = what && where ? snapshotOf(where)?.create_run : null;
@@ -1653,10 +1663,13 @@ $('keyhelpx').onclick = () => closeLegend();
 {
   const tabs = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#keyhelp [data-help].settings-tab')]);
   const show = (/** @type {string} */ which) => {
+    const strip = /** @type {HTMLElement} */ ($('keyhelp').querySelector('.settings-tabs'));
+    const was = markAt(strip, '.settings-tab[aria-selected="true"]');
     for (const t of tabs) {
       const on = t.dataset.help === which;
       t.setAttribute('aria-selected', String(on));
       t.setAttribute('tabindex', on ? '0' : '-1');
+      if (on) slideMark(strip, was, t);
     }
     for (const sec of /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#keyhelp .help-sec')])) {
       sec.hidden = sec.dataset.help !== which;

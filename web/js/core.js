@@ -840,12 +840,12 @@ const SHEET_AWAY = { opacity: 0, transform: 'translateY(-6px) scale(.98)' };
  *  **Call it before the keyboard goes back.** `focus()` lays the page out, and a
  *  sheet laid out as hidden has lost its scroll. The blur is for a sheet with
  *  nowhere to hand the keyboard: still painted, it would go on taking keys.
- *  @param {HTMLElement} node @param {Keyframe} [to] @param {number} [ms] */
-export function leave(node, to = SHEET_AWAY, ms = 110) {
+ *  @param {HTMLElement} node @param {Keyframe} [to] @param {number} [ms] @param {Keyframe} [from] */
+export function leave(node, to = SHEET_AWAY, ms = 110, from = {}) {
   if (stillMotion()) return;
   node.classList.add('goes');
   if (node.contains(document.activeElement)) /** @type {HTMLElement} */ (document.activeElement).blur();
-  const run = node.animate([{}, to], { duration: ms, easing: 'ease-in', fill: 'forwards' });
+  const run = node.animate([from, to], { duration: ms, easing: 'ease-in', fill: 'forwards' });
   const shown = () => (node.classList.contains('overlay') ? node.classList.contains('on') : !node.hidden);
   const back = new MutationObserver(() => { if (shown()) run.cancel(); });
   back.observe(node, { attributes: true, attributeFilter: ['hidden', 'class'] });
@@ -854,6 +854,37 @@ export function leave(node, to = SHEET_AWAY, ms = 110) {
     node.classList.remove('goes');
     run.cancel();
   });
+}
+
+/** Show or hide a block that others stand under, by its own height.
+ *
+ *  `hidden` is right from the first frame, as in `leave`. A block that is not on
+ *  the screen, in a tab nobody opened, just changes.
+ *  @param {HTMLElement} node @param {boolean} on @param {number} [ms] */
+export function unfold(node, on, ms = 170) {
+  if (node.hidden === !on) return;
+  // Pressed again half way: from the state it has, not the height it is passing.
+  for (const a of node.getAnimations()) a.cancel();
+  if (on) {
+    node.hidden = false;
+    if (node.getClientRects().length) growIn(node, ms);
+    return;
+  }
+  const seen = !stillMotion() && node.getClientRects().length > 0;
+  const { full, none } = seen ? flowEnds(node) : { full: {}, none: {} };
+  if (seen) node.style.setProperty('--goes', getComputedStyle(node).display);
+  node.hidden = true;
+  if (seen) leave(node, { ...none, overflow: 'hidden' }, ms * .75, { ...full, overflow: 'hidden' });
+}
+
+/** Bring in a page that took another's place, from the side it lies on: `by` px,
+ *  positive from the right, and 0 to fade in where it stands.
+ *  @param {HTMLElement} box @param {number} by */
+export function turnIn(box, by) {
+  if (stillMotion()) return;
+  for (const a of box.getAnimations()) if (a.id === 'turn') a.cancel();
+  box.animate([{ opacity: 0, transform: by ? `translateX(${by}px)` : 'none' }, { opacity: 1, transform: 'none' }],
+    { id: 'turn', duration: 220, easing: EASE_OUT });
 }
 
 /** The highlight of a segmented control or a list's cursor, slid from where it was
@@ -2509,6 +2540,8 @@ let startingWatched = false;
  *  and the new session takes over when it is up, unless you went to another
  *  session in between, which says you are busy somewhere else. */
 let startingFollow = false;
+/** Whether session `id` is the one the last create made. */
+export const justCreated = (/** @type {string} */ id) => !creatingKnown.has(id);
 export const startingShown = () => startingWatched && creatingWhat !== null;
 export function watchStarting(/** @type {boolean} */ on) {
   startingWatched = on;

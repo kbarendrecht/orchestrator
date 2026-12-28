@@ -8,7 +8,7 @@
  * A model download counts as under way, or the button would stay away until a
  * reload after an update that fetches a new one. */
 
-import { $, CHECKOUTS, activeCheckout, callHost, copyText, currentSession, getHost, reason, toast } from './core.js';
+import { EASE_OUT, leave, stillMotion, $, CHECKOUTS, activeCheckout, callHost, copyText, currentSession, getHost, reason, toast } from './core.js';
 import * as Term from './term.js';
 
 /** The host's last answer to `GET /api/host/voice`.
@@ -16,6 +16,8 @@ import * as Term from './term.js';
 let state = null;
 /** The next poll, while a recording or a transcription is under way. */
 let poll = 0;
+/** The session the button was last drawn for. @type {string | null} */
+let drawnFor = null;
 /** The pill's clock, while recording. */
 let clock = 0;
 
@@ -72,6 +74,12 @@ function length(/** @type {number} */ seconds) {
 export function render() {
   const box = $('ctxvoice');
   const s = currentSession();
+  /* Motion is for a press in this session. A switch to another one shows that one's
+     button as it is. */
+  const same = !!s && drawnFor === s.id && !stillMotion();
+  drawnFor = s?.id ?? null;
+  const wide = box.getBoundingClientRect().width;
+  const wasRec = !$('ctxrec').hidden;
   const rec = state?.recording;
   box.hidden = !usable() || !s;
   const mine = !!s && !!rec && rec.session === s.id && rec.checkout === activeCheckout().path;
@@ -79,6 +87,12 @@ export function render() {
   $('ctxrec').hidden = !(isRecording && mine);
   const mic = /** @type {HTMLButtonElement} */ ($('ctxmic'));
   mic.hidden = isRecording && mine;
+  if (same && wide && wasRec !== mic.hidden && !box.hidden) {
+    for (const a of box.getAnimations()) a.cancel();
+    const to = box.getBoundingClientRect().width;
+    box.animate([{ width: `${wide}px`, overflow: 'hidden' }, { width: `${to}px`, overflow: 'hidden' }], { duration: 220, easing: EASE_OUT });
+    (mic.hidden ? $('ctxrec') : mic).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+  }
   /* One recording for the app: another session's mic says whose it is rather
      than starting a second one. */
   const elsewhere = !!rec && (rec.state === 'recording' || rec.state === 'transcribing') && !mine;
@@ -93,7 +107,13 @@ export function render() {
     clock = window.setInterval(tick, 1000);
   }
   const busy = $('voicebusy');
+  const wasBusy = !busy.hidden;
   busy.hidden = !(rec?.state === 'transcribing' && mine);
+  if (same && wasBusy && busy.hidden) leave(busy, { opacity: 0 });
+  if (same && !wasBusy && !busy.hidden) {
+    busy.animate([{ opacity: 0, transform: 'translate(-50%, 14px)' }, { opacity: 1, transform: 'translate(-50%, 0)' }],
+      { duration: 220, easing: EASE_OUT });
+  }
   if (!busy.hidden) $('voicebusywhat').textContent = `Transcribing ${length(rec.seconds)}`;
   const now = JSON.stringify(recording());
   if (now !== announced) {

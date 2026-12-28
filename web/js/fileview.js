@@ -12,7 +12,7 @@
 // is drawn is a fix in both places rather than a copy that drifts.
 
 import {
-  $, activeCheckout, activeWorkspaceId, borrowFocus, get, getOn, openMenu, reason, returnFocus, toast,
+  unfold, $, activeCheckout, activeWorkspaceId, borrowFocus, get, getOn, openMenu, reason, returnFocus, toast,
 } from './core.js';
 import * as Editor from './editor.js';
 import { folders, hoverText, level, matching } from './pathlink.js';
@@ -638,8 +638,8 @@ export function seek() {
   if (!state.open) return;
   if (viewer().isMedia() && !Editor.isOpen()) return toast('nothing to search in this file', true);
   bar.on = true;
-  $('fvseek').hidden = false;
   seekChrome();
+  unfold($('fvseek'), true);
   const box = /** @type {HTMLInputElement} */ ($('fvseekq'));
   box.focus();
   box.select();
@@ -663,7 +663,7 @@ export function closeSeek() {
   bar.on = false;
   bar.hits = [];
   bar.at = -1;
-  $('fvseek').hidden = true;
+  unfold($('fvseek'), false);
   if (!Editor.isOpen()) viewer().setHits([]);
   else {
     Editor.mark([], -1);

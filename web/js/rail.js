@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
+import { leave, EASE_OUT, $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, enterCheckout, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -3934,24 +3934,35 @@ function openOverlapCard(/** @type {string} */ key) {
   const mark = document.querySelector(`#rail .sess[data-id="${sid}"]`);
   if (!mark) return;
   clearTimeout(ovCloseT);
+  // Zeroed too: a timer that looks armed is never armed again, and the card stayed.
+  ovCloseT = 0;
   ovFor = key;
   ovSig = '';
   if (!fillOverlapCard(key)) { closeOverlapCard(); return; }
   const card = overlapCard();
+  const was = card.hidden ? null : card.getBoundingClientRect().top;
+  for (const a of card.getAnimations()) a.cancel();
   card.hidden = false;
   // Beside the row: the rail is the left edge, so it opens over the centre pane.
   const at = mark.getBoundingClientRect();
   card.style.left = `${at.right + 8}px`;
   card.style.top = `${at.top - 10}px`;
   clampOverlapCard();
+  if (stillMotion()) return;
+  // One card that goes from row to row, or a new one out of the row's mark.
+  const top = card.getBoundingClientRect().top;
+  card.style.transformOrigin = `0 ${at.top + at.height / 2 - top}px`;
+  card.animate([was === null ? { opacity: 0, transform: 'scale(.96)' } : { transform: `translateY(${was - top}px)` },
+    { opacity: 1, transform: 'none' }], { duration: 150, easing: EASE_OUT });
 }
 
-/** Keep the card inside the window, after it opens and after it grows. */
+/** Keep the card inside the window, after it opens and after it grows. From its
+ *  own style and not its box: a snapshot can grow it while it is still moving. */
 function clampOverlapCard() {
   const card = overlapCard();
-  const box = card.getBoundingClientRect();
-  card.style.left = `${Math.max(6, Math.min(box.left, window.innerWidth - box.width - 6))}px`;
-  card.style.top = `${Math.max(6, Math.min(box.top, window.innerHeight - box.height - 6))}px`;
+  const at = (/** @type {string} */ v, /** @type {number} */ room) => `${Math.max(6, Math.min(parseFloat(v), room - 6))}px`;
+  card.style.left = at(card.style.left, window.innerWidth - card.offsetWidth);
+  card.style.top = at(card.style.top, window.innerHeight - card.offsetHeight);
 }
 
 function closeOverlapCard() {
@@ -3960,7 +3971,10 @@ function closeOverlapCard() {
   ovOpenT = 0;
   ovCloseT = 0;
   ovFor = null;
-  if (ovCard) ovCard.hidden = true;
+  if (ovCard && !ovCard.hidden) {
+    ovCard.hidden = true;
+    leave(ovCard, { opacity: 0 }, 90);
+  }
   spotlight(null);
 }
 

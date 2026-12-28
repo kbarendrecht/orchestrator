@@ -5230,6 +5230,21 @@ try {
     'and pressing the session in it goes there')
   check(await page.$eval('.ovcard', (c) => c.hidden), 'and the card closes')
   check(await page.$eval('#rail', (r) => !r.classList.contains('ov-spot')), 'and the spotlight with it')
+  /* One jump from a row's mark to the next, and one off it: the card's closing timer
+     was cleared on the way and still counted as set, so the card never left. */
+  {
+    const marks = page.locator('#rail .sess [data-fact]')
+    const card = (up) => page.waitForFunction((up) => !!document.querySelector('.ovcard:not([hidden])') === up, up, { timeout: 3000 })
+      .then(() => true, () => false)
+    await marks.nth(0).hover()
+    await card(true)
+    const first = await page.textContent('.ovcard .ovc-title b')
+    await marks.nth(1).hover()
+    await page.waitForFunction((was) => document.querySelector('.ovcard .ovc-title b')?.textContent !== was, first, { timeout: 3000 }).catch(() => {})
+    const size = page.viewportSize() ?? { width: 800, height: 600 }
+    await page.mouse.move(size.width - 5, size.height / 2)
+    check(await card(false), 'a card that went from one row to the next closes when you leave it')
+  }
   for (const at of [tree, leftTree]) fs.rmSync(path.join(at, 'both-made.txt'))
   for (const ws of [pageWs, leftWs]) await t.api('POST', `/api/workspace/${ws}/reconcile`)
 

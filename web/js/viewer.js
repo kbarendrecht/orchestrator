@@ -14,7 +14,7 @@
 // document is as tall as the band and scrolling stops after 320 lines, which
 // reads as a truncated file rather than a broken viewer.
 
-import { activeCheckout, appMod, call, copyRow, copyText, el, FORGE_LABEL, get, landOn, openMenu, reason, safeHref, snap, toast } from './core.js';
+import { moveLines, stillMotion, activeCheckout, appMod, call, copyRow, copyText, el, FORGE_LABEL, get, landOn, openMenu, reason, safeHref, snap, toast } from './core.js';
 import { STATE_MAX, byteRange, charRanges, hlTokens, langFor, lineTokens, paintRanges } from './source.js';
 import { parse } from './markdown.js';
 import { refsIn } from './pathlink.js';
@@ -701,16 +701,35 @@ export function create(on) {
     if (on.crumbs) on.crumbs.hidden = true;
   };
 
+  /** The most lines a fold moves; a longer one just opens or shuts. */
+  const FOLD_MOVES = 60;
+
   /** Open or close the fold whose marker is on line `n`, keeping that line
    *  where it is on screen: nothing above it moves, so the scroll does not. */
   function toggle(/** @type {number} */ n) {
-    if (!foldAt.has(n) || !view.spot) return;
-    if (closed.has(n)) closed.delete(n);
+    const fold = foldAt.get(n);
+    if (!fold || !view.spot) return;
+    const opens = closed.has(n);
+    const inside = () => /** @type {HTMLElement[]} */ ([...on.mount.querySelectorAll('.fnrows > .fnrow:not(.going)')])
+      .filter((r) => { const at = Number(r.querySelector('i')?.dataset.n); return at > n && at <= fold.last; });
+    const going = opens ? [] : inside();
+    if (opens) closed.delete(n);
     else closed.add(n);
     refold();
     const keep = on.mount.scrollTop;
     band(Math.min(view.from, Math.max(0, rowCount() - 1)), view.spot);
+    /* **The lines that shut are the old rows, put back until they are flat.** The
+       band is drawn shut already, so a scroll or a second press meanwhile draws it
+       again and finds nothing half done. */
+    const short = fold.last - fold.line <= FOLD_MOVES && !stillMotion();
+    const head = on.mount.querySelector(`.fnrows > .fnrow > i[data-n="${n}"]`)?.parentElement;
+    if (short && head && going.length) {
+      for (const r of going) { r.classList.add('going'); r.inert = true; }
+      head.after(...going);
+      void moveLines(going, false).then(() => { for (const r of going) r.remove(); });
+    }
     on.mount.scrollTop = keep;
+    if (short && opens) void moveLines(inside(), true);
   }
 
   /** Close every fold, or open every one. */

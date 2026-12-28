@@ -20,7 +20,7 @@
 // Bare keys while it is up: ←→ a step back or on, a digit or Enter for a row of the box,
 // ↑↓ scroll, or mark an answer while the agent asks something. Esc goes to the agent.
 
-import { $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, stillMotion, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
+import { turnIn, $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, stillMotion, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
 import { langFor, lineTokens, paintRanges } from './source.js';
 import { chartEl } from './chart.js';
 import { figureIn, fitAll, pictureFor, showAnswer } from './picture.js';
@@ -49,11 +49,12 @@ const state = {
   again: false,
 };
 
-/** @typedef {{ at: number, step: string, code: Set<number>, seen: Set<number>, more: Set<number>, heard: number }} Place */
+/** @typedef {{ at: number, step: string, code: Set<number>, seen: Set<number>, more: Set<number>, heard: number, struck: Map<number, { dropped: boolean, at: number }> }} Place */
 
 /** Where you are in each review: the page and the step on it, the pages whose code you
  *  asked for, the ones you have seen, the ones you unfolded the text of, and how many
- *  lines of the talk. Page memory only; a reload starts at the first chapter. */
+ *  lines of the talk. `struck` is what you dropped or kept again and did not see happen
+ *  yet. Page memory only; a reload starts at the first chapter. */
 const places = /** @type {Map<string, Place>} */ (new Map());
 
 /** The fewest lines of code a step shows, however small the window. */
@@ -74,7 +75,7 @@ const endpoint = (/** @type {string} */ id) => checkoutOf(id) ?? activeCheckout(
 
 function place(/** @type {string} */ id) {
   let p = places.get(id);
-  if (!p) places.set(id, p = { at: 0, step: '', code: new Set(), seen: new Set(), more: new Set(), heard: 0 });
+  if (!p) places.set(id, p = { at: 0, step: '', code: new Set(), seen: new Set(), more: new Set(), heard: 0, struck: new Map() });
   return p;
 }
 
@@ -327,7 +328,7 @@ function part(/** @type {string} */ name, /** @type {unknown} */ shows, /** @typ
   const nodes = build();
   box.hidden = !nodes.length;
   box.replaceChildren(...nodes);
-  if (turning && nodes.length && ['rv-say', 'rv-look', 'rv-more'].includes(name)) turnIn(box);
+  if (turning && nodes.length && ['rv-say', 'rv-look', 'rv-more'].includes(name)) turnPart(box);
   return true;
 }
 
@@ -335,12 +336,9 @@ function part(/** @type {string} */ name, /** @type {unknown} */ shows, /** @typ
  *  changed: the title stays put from one step of a chapter to the next. Code and
  *  pictures fade in where they stand, because a wall of code that moves is hard to
  *  start reading. */
-function turnIn(/** @type {HTMLElement} */ box) {
-  if (stillMotion()) return;
-  for (const a of box.getAnimations()) if (a.id === 'turn') a.cancel();
+function turnPart(/** @type {HTMLElement} */ box) {
   const stands = box.classList.contains('rv-look') || box.querySelector('.ln, iframe');
-  box.animate([{ opacity: 0, transform: stands ? 'none' : `translateX(${turning * 24}px)` }, { opacity: 1, transform: 'none' }],
-    { id: 'turn', duration: 220, easing: EASE_OUT });
+  turnIn(box, stands ? 0 : turning * 24);
 }
 
 function paint() {
@@ -393,7 +391,7 @@ function paint() {
     if (!b?.chapters.length) return [b ? waitingForOne(s) : el('div', 'rf-empty', 'Reading the review…')];
     const col = el('div');
     if (me.at === finishAt(b)) finish(col, b, code);
-    else if (f) { col.appendChild(findingEl(f)); codeEls(col, around(beside, f, [...words(c, me.at, brief), findingEl(f)])); }
+    else if (f) { col.appendChild(findingEl(f)); codeEls(col, around(beside, f, [...words(c, me.at, brief), findingEl(f, true)])); }
     else if (block !== null) codeEls(col, c ? blocks(code, c, me)[block] ?? null : null);
     else if (!c?.show && !c?.chart) codeEls(col, code);
     return [...col.childNodes];
@@ -624,13 +622,46 @@ function fileEl(/** @type {FileDiff} */ f) {
   return codeBox(f.path, [lines]);
 }
 
+/** How long the line through a dropped finding takes, in ms. */
+const STRIKE_MS = 260;
+
+/** A finding's name, with the line through it when it is dropped.
+ *
+ *  **The line is drawn the first time you see it, not when you press Drop**: the
+ *  press goes on to the next step at once, so the finding has left the screen by
+ *  then. `at` is when it was first drawn, so a board that lands meanwhile and
+ *  builds the page again goes on from there. `measured` is the copy `around` builds
+ *  to see how tall it is, and nobody sees that one. */
+function nameOf(/** @type {Finding} */ f, measured = false) {
+  const box = el('span', 'rv-findname');
+  const name = box.appendChild(el('span', null, `${f.n}. ${f.title}`));
+  const struck = place(state.open ?? '').struck;
+  const due = struck.get(f.n);
+  // The board has not heard of the press yet, so this is still the old state.
+  if (measured || !due || due.dropped !== f.dropped) return box;
+  if (!due.at) due.at = performance.now();
+  // After the page has turned: a line drawn while its own row slides in is not seen.
+  const past = performance.now() - due.at - 160;
+  if (past >= STRIKE_MS || stillMotion()) { struck.delete(f.n); return box; }
+  const line = (/** @type {boolean} */ on) => ({ backgroundSize: `${on ? 100 : 0}% 1px` });
+  name.classList.add('striking');
+  const run = name.animate([line(!f.dropped), line(f.dropped)], { duration: STRIKE_MS, delay: 160, easing: EASE_OUT, fill: 'both' });
+  run.currentTime = past + 160;
+  run.finished.catch(() => {}).finally(() => {
+    name.classList.remove('striking');
+    run.cancel();
+    if (struck.get(f.n) === due) struck.delete(f.n);
+  });
+  return box;
+}
+
 /** A finding as you read it. What you do with it is asked in the box at the bottom. */
-function findingEl(/** @type {Finding} */ f) {
+function findingEl(/** @type {Finding} */ f, measured = false) {
   const box = el('div', 'rv-find');
   box.classList.toggle('dropped', f.dropped);
   const top = box.appendChild(el('div', 'rv-findhead'));
   top.appendChild(el('span', f.critical ? 'rv-sev bad' : 'rv-sev', f.critical ? 'Critical' : 'Advisory'));
-  top.appendChild(el('span', 'rv-findname', `${f.n}. ${f.title}`));
+  top.appendChild(nameOf(f, measured));
   if (f.at) box.appendChild(el('div', 'rv-at', f.at));
   if (f.text) box.appendChild(prose(f.text));
   if (f.decided) top.appendChild(el('span', 'rv-quiet', f.dropped ? 'you dropped it' : 'you kept it'));
@@ -656,7 +687,7 @@ function finish(/** @type {HTMLElement} */ col, /** @type {Board} */ b, /** @typ
     const row = list.appendChild(el('button', f.dropped ? 'rv-listrow dropped' : 'rv-listrow'));
     row.type = 'button';
     row.appendChild(el('span', f.critical ? 'rv-sev bad' : 'rv-sev', f.critical ? 'Critical' : 'Advisory'));
-    row.appendChild(el('span', 'rv-findname', `${f.n}. ${f.title}`));
+    row.appendChild(nameOf(f));
     row.appendChild(el('span', 'rv-quiet', f.dropped ? 'dropped' : ''));
     row.onclick = () => turnTo(f.chapter ?? restAt(b), `finding:${f.n}`);
   }
@@ -807,6 +838,9 @@ function findingBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {
   const here = findingsOn(b, me.at);
   // Settled is on to the next: the finding after it, or the page.
   const settle = (/** @type {boolean} */ dropped) => {
+    // Pressed back before you saw the first one: then nothing changed.
+    if (f.dropped === dropped) me.struck.delete(f.n);
+    else me.struck.set(f.n, { dropped, at: 0 });
     void say({ do: 'drop', n: f.n, dropped });
     go(1);
   };

@@ -6,7 +6,7 @@
 // knows about strings and nothing about changesets. Three other modules wanted
 // it and none of them wanted a diff.
 
-import { $, arrive, landOn, markAt, moveLines, stillMotion, waited, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, rollCount, slideMark, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
+import { turnIn, $, arrive, landOn, markAt, moveLines, stillMotion, waited, FORGE_LABEL, emptyState, loadingState, GLYPH, activeWorkspaceId, borrowFocus, call, confirmBox, currentSession, currentWorkspaceId, el, get, icon, iconLabel, openMenu, pending, prForWorkspace, returnFocus, rollCount, slideMark, snap, reason, toast, paintSig, reconcile, unchanged, workspaceById } from './core.js';
 import * as Editor from './editor.js';
 import * as Find from './find.js';
 import * as FileView from './fileview.js';
@@ -1347,7 +1347,10 @@ async function stepChange(/** @type {number} */ delta) {
     idx = (idx + delta + files.length) % files.length;
     diffState.pendingCursor = delta > 0 ? 'first' : 'last';
     await loadFile(files[idx].path);
-    if ((diffState.anchors || []).length) return;
+    if (!(diffState.anchors || []).length) continue;
+    // Only the path in the header said that this is another file.
+    turnIn($('diffbody'), Math.sign(delta) * 24);
+    return;
   }
 }
 

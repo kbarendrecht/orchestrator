@@ -13,7 +13,7 @@
 // something that would be refused.
 
 import { badgeKey, checkoutBadge } from './badges.js';
-import { $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptyState, getOn, icon, onSelection, openMenu, reason, returnFocus, selected, setPendingSelect, snapshotOf, toast, unchanged } from './core.js';
+import { leave as fade, turnIn, $, borrowFocus, callOn, CHECKOUTS, chooseBox, closeLegend, el, emptyState, getOn, icon, onSelection, openMenu, reason, returnFocus, selected, setPendingSelect, snapshotOf, toast, unchanged } from './core.js';
 
 /** @typedef {import('../snapshot').Rule} Rule */
 /** @typedef {import('../snapshot').RuleRun} Run */
@@ -447,7 +447,11 @@ export function open() {
 
 /** An unsaved rule stays in the editor for when you come back. */
 export function close() {
+  /* The page has the keyboard itself, and hiding what has it settles the styles there
+     and then: gone for that moment, it would play its opening again as it fades. */
+  $('autopage').blur();
   $('autopage').hidden = true;
+  fade($('autopage'));
   document.body.classList.remove('autoopen');
   $('autobtn').setAttribute('aria-expanded', 'false');
   returnFocus('automations', $('autopage'));
@@ -495,6 +499,7 @@ function toList() {
   state.card = null;
   drawnList.sig = null;
   render();
+  turnIn($('autolist'), -24);
 }
 
 function edit(/** @type {string} */ at, /** @type {Rule} */ r) {
@@ -837,8 +842,11 @@ const hasAction = (/** @type {Rule} */ r) => !!r.do.labels || !!r.do.skill || !!
 function drawEditor() {
   const d = state.draft;
   if (!d) return;
+  // Out of the table only: a rule opened with the page comes in with the page.
+  const turned = !$('autolist').hidden && !$('autopage').getAnimations().some((a) => a.playState === 'running');
   $('autolist').hidden = true;
   $('autoedit').hidden = false;
+  if (turned) turnIn($('autoedit'), 24);
   drawActs();
   drawCards();
   drawSide();
@@ -1370,7 +1378,8 @@ function openAdd(/** @type {Part} */ part) {
 function closeAdd() {
   state.adding = null;
   $('autoadding').hidden = true;
-  $('autoadding').replaceChildren();
+  // What is in it stays for the fade; the next one that opens replaces it.
+  fade($('autoadding'), { opacity: 0 });
   $('autopage').focus({ preventScroll: true });
 }
 

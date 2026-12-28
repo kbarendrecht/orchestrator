@@ -147,7 +147,8 @@
 [hidden]{display:none!important}
 /* Hidden already and still painted, while `leave` in core.js fades it out. */
 .goes{pointer-events:none}
-.goes[hidden]{display:flex!important}
+/* `--goes` for one that is not a flex box; `unfold` in core.js sets it itself. */
+.goes[hidden]{display:var(--goes,flex)!important}
 .settings.goes[hidden]{display:grid!important}
 html,body{height:100%}
 /* **The anti-flash rule in `index.html` paints `html` too, and this is where the
@@ -549,6 +550,7 @@ button.ctx-btn:hover{color:var(--text)}
    from there the Stacked or Conflicts view. Fill and shadow, no border, like the
    rail it comes out of; fixed, because it lives on the body and not in the rail. */
 .ovcard{
+  --goes:block;
   position:fixed;z-index:90;width:300px;max-width:calc(100vw - 12px);padding:6px 0;
   max-height:calc(100vh - 12px);overflow-y:auto;
   background:var(--raised);border-radius:var(--r-lg);
@@ -1267,6 +1269,7 @@ body.agentsplit-open .oq{bottom:var(--oq-clear)}
    It is not a scrim: nothing under it is disabled, and clicking a session in the
    rail takes it down. */
 .termstarting{
+  --goes:block;
   position:absolute;inset:0;z-index:4;
   opacity:.96;
 }
@@ -1600,6 +1603,9 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-find,.rv-comment{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:12px 14px}
 .rv-find.dropped{opacity:.6}
 .dropped .rv-findname{text-decoration:line-through}
+/* The same line while it is drawn: a background grows, a decoration cannot. */
+.rv-findname:has(>.striking){text-decoration:none!important}
+.striking{background:linear-gradient(currentColor,currentColor) 0 55% / 0 1px no-repeat}
 .rv-findhead{display:flex;align-items:baseline;gap:10px}
 .rv-sev{flex:0 0 auto;font-size:var(--t-label);color:var(--faint-solid)}
 .rv-sev.bad{color:var(--bad)}
@@ -1852,7 +1858,7 @@ body:not(.ready) #termempty .empty-k{display:none}
 @media(prefers-reduced-motion:reduce){
   .conn-dot,.connbar .d{animation:none;opacity:.7}
   .rvrefresh.spin svg,.rvspin,.qspin{animation:none}
-  .oq,#settings,#keyhelp,.overlay.find,.oppanel,.dlgcard{animation:none}
+  .oq,#settings,#keyhelp,.overlay.find,.oppanel,.dlgcard,.autopage,.autodlg{animation:none}
 }
 /* Visually hidden, still read aloud — the live region that announces "needs you". */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
@@ -2071,6 +2077,8 @@ button.autorun:hover{background:var(--raised)}
 }
 /* The add dialog. */
 .autoadding{position:absolute;inset:0;z-index:2;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.66)}
+.autoadding{--goes:grid}
+.autopage,.autodlg{animation:sheetpop .2s cubic-bezier(.2,.8,.2,1) both}
 .autodlg{
   display:grid;grid-template:auto auto minmax(0,1fr) / 170px minmax(0,1fr);
   width:min(700px,100%);height:min(540px,100%);overflow:hidden;
@@ -2687,7 +2695,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 /* The copy of a segmented control's highlight that slides to the new choice. It
    sits under the labels, which `isolation` lets it do without the labels being
    positioned; the chosen button shows no fill of its own until it lands. */
-.fnmode,.cpal-tabs,.cpal-list,.fnhits,#settings .settings-tabs,#ovmode{position:relative;isolation:isolate}
+.fnmode,.cpal-tabs,.cpal-list,.fnhits,:is(#settings,#keyhelp) .settings-tabs,#ovmode{position:relative;isolation:isolate}
 .slidemark{position:absolute;z-index:-1;pointer-events:none}
 .fnmode>.slid,.settings-tab.slid,#ovmode>.slid,.cpal-tab.slid,.cpal-row.slid,.fnhit.slid{background:none !important;box-shadow:none !important}
 .cpal-row.slid{border-left-color:transparent}
@@ -2814,7 +2822,7 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
 
 /* The diff and its change map. `position:relative` on the diff makes it the
    rows' offsetParent, which is what the map's ticks are measured against. */
-.diffwrap{flex:1;display:flex;min-height:0}
+.diffwrap{flex:1;display:flex;min-height:0;overflow:hidden}
 .diffmap{flex:0 0 12px;position:relative;background:var(--surface);border-left:1px solid var(--line-soft)}
 .diffmap .tick{position:absolute;left:3px;right:3px;padding:0;border:0;border-radius:1px;cursor:pointer;background:var(--faint-solid)}
 .diffmap .tick.add{background:var(--ok)}

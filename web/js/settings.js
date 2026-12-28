@@ -1,7 +1,7 @@
 // The settings panel. The zoom control it offers lives in core, because the
 // terminals read the scale too.
 
-import { AGENT_LABEL, railCompact, setRailCompact, CHECKOUTS, activeCheckout, callOn, getOn, leave, markAt, slideMark, snapshotOf, ctl, $, borrowFocus, callHost, getHost, caret, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, snap } from './core.js';
+import { unfold, AGENT_LABEL, railCompact, setRailCompact, CHECKOUTS, activeCheckout, callOn, getOn, leave, markAt, slideMark, snapshotOf, ctl, $, borrowFocus, callHost, getHost, caret, closeLegend, el, MOD_LABEL, promptBox, onSelection, reason, returnFocus, snap } from './core.js';
 import { badgesAlways, badgesShown, setBadgesAlways, BAND_NAMES, checkoutBadge, ownerAvatar } from './badges.js';
 import { WHEEL, ZOOM, loadAppZoom, setAppZoom, setUiPx, uiPx, UI_PX_MAX, UI_PX_MIN, loadWheel, saveWheel, saveZoom, setWheel, setZoom, wheelSpeed } from './zoom.js';
 import { currentPreset, detectedFonts, FONTS, fontStack, onThemeChange, PRESETS, resetTheme, SEE_THROUGH, setTheme, SIZE_MAX, SIZE_MIN, theme, validFontName } from './theme.js';
@@ -648,6 +648,13 @@ function renderProcs() {
   });
 }
 
+/** Show or hide a row that a choice asks for, under that choice. Not while the
+ *  sheet itself is still opening: that is the pane being filled in, and no choice. */
+function reveal(/** @type {HTMLElement} */ row, /** @type {boolean} */ on) {
+  if ($('settings').getAnimations().some((a) => a.playState === 'running')) row.hidden = !on;
+  else unfold(row, on);
+}
+
 /** Show the fields the selected source actually uses, and no others.
  *
  *  **Hidden rather than removed**, which is what lets a draft survive a look at
@@ -657,8 +664,8 @@ function showReviewSource() {
   const source = ctl('setrvsource').value;
   // `default` is `custom` with nothing set, so both show the same fields: the
   // difference is whether they are applied, not whether they exist.
-  $('setrvcustom').hidden = source === 'command';
-  $('setrvcmdrow').hidden = source !== 'command';
+  reveal($('setrvcustom'), source !== 'command');
+  reveal($('setrvcmdrow'), source === 'command');
 }
 
 /** The ids the rules are typed into, so an edit can say which mode it implies. */
@@ -896,7 +903,7 @@ function showTheme() {
      which reads as `custom` here and gets its wells. */
   const custom = ctl('thpreset').value === 'custom';
   for (const role of COLOUR_ROLES) {
-    $(`th${role}row`).hidden = !custom;
+    reveal($(`th${role}row`), custom);
     // The well takes `#rrggbb` and nothing else, and the theme is normalised to
     // exactly that on the way in, so neither control needs to defend itself here.
     ctl(`th${role}well`).value = theme[role];
@@ -906,7 +913,7 @@ function showTheme() {
   /* The slider goes with the wells. Opacity is one of the four things a theme is,
      and every preset carries its own — so leaving it reachable under a preset
      would let you drag the board away from the theme the dropdown still names. */
-  $('thopacityrow').hidden = !custom;
+  reveal($('thopacityrow'), custom);
   const pct = Math.round(theme.opacity * 100);
   ctl('thopacity').value = String(pct);
   $('thopacityval').textContent = `${pct}%`;
@@ -1105,7 +1112,7 @@ function showFont(/** @type {import('./theme.js').Role} */ role) {
   sel.value = [...sel.options].some((o) => o.value === key) ? key : (custom ? 'other' : key);
   // The *row* hides, never the input: hiding both leaves a control that is
   // display:none inside a visible row the moment the row is shown again.
-  $(`th${role}customrow`).hidden = sel.value !== 'other';
+  reveal($(`th${role}customrow`), sel.value === 'other');
   // From the theme, so a refused name is replaced by what is actually applied.
   ctl(`th${role}custom`).value = custom ? key.slice('custom:'.length) : '';
   // The preview wears the stack it is previewing, which is the only honest way to
@@ -1218,7 +1225,7 @@ function setupSettings() {
       // "Other…" is a request to type a name, not a font: keep the face until one
       // arrives, and open the box.
       if (v === 'other') {
-        $(`th${role}customrow`).hidden = false;
+        reveal($(`th${role}customrow`), true);
         ctl(`th${role}custom`).focus();
         return;
       }
