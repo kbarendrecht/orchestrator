@@ -71,6 +71,14 @@ pub const REVIEW: &str = include_str!("../../../skills/review/SKILL.md");
 /// Questions in rounds on the Refine tab, answered through the session's queue.
 pub const REFINE: &str = include_str!("../../../skills/refine/SKILL.md");
 
+/// A PR explained in chapters, and then whichever review the checkout uses.
+///
+/// It names no rule and no repo: the review to run is an argument, so a repo's own
+/// review skill needs no change to be used from it. Gated, see [`GATED`].
+pub const WALKTHROUGH: &str = include_str!("../../../skills/walkthrough/SKILL.md");
+/// The directory [`WALKTHROUGH`] is written to, which is the name it is typed by.
+pub const WALKTHROUGH_NAME: &str = "walkthrough";
+
 /// The four values a fix run finds in its environment.
 ///
 /// Named here because **the two halves must agree**: `spawn::spawn_fix_pr_session`
@@ -102,6 +110,10 @@ pub const VENDORED: &[(&str, &str)] = &[
     ("refine", REFINE),
     ("review", REVIEW),
 ];
+
+/// Skills written only while the checkout has `walkthrough_preview` on, and removed
+/// while it does not: every session reads the description of each one it finds.
+pub const GATED: &[(&str, &str)] = &[(WALKTHROUGH_NAME, WALKTHROUGH)];
 
 /// The file behind a slash command an agent printed, `/research` or
 /// `/orchd:review`, when the session it was printed in could run it.
@@ -330,7 +342,12 @@ pub fn codex_instructions() -> Option<String> {
          followed by arguments, or a task matches one of the descriptions below, read \
          that skill's file and follow it, taking the arguments as its input.\n",
     );
-    for (name, body) in VENDORED {
+    // A gated skill only when [`write_plugin`] put it there: naming a file that is
+    // not on disk would send Codex to read nothing.
+    let gated = GATED
+        .iter()
+        .filter(|(name, _)| dir.join(name).join("SKILL.md").is_file());
+    for (name, body) in VENDORED.iter().chain(gated) {
         let description = body
             .split("---")
             .nth(1)
@@ -350,26 +367,34 @@ pub fn codex_instructions() -> Option<String> {
 /// Every start and always overwriting, because this is the daemon's file the way
 /// `hooks.json` is: the shipped copy is the only correct one, and an edit to it
 /// would be a skill describing a daemon that is no longer running.
-pub fn write_plugin() -> Result<PathBuf> {
+pub fn write_plugin(walkthrough: bool) -> Result<PathBuf> {
     let dir = plugin_dir()?;
-    write_plugin_at(&dir)?;
+    write_plugin_at(&dir, walkthrough)?;
     Ok(dir)
 }
 
 /// The half that takes a directory, so a test can exercise the layout without
 /// setting `ORCHD_CONFIG_DIR` — one process-wide variable would race the tests
 /// beside it (the same reasoning as `firstrun`'s `tmp`).
-fn write_plugin_at(dir: &Path) -> Result<()> {
+fn write_plugin_at(dir: &Path, walkthrough: bool) -> Result<()> {
     let meta = dir.join(".claude-plugin");
     std::fs::create_dir_all(&meta).with_context(|| format!("creating {}", meta.display()))?;
     std::fs::write(meta.join("plugin.json"), MANIFEST)
         .with_context(|| format!("writing {}", meta.join("plugin.json").display()))?;
 
-    for (name, body) in VENDORED {
+    let gated = GATED.iter().filter(|_| walkthrough);
+    for (name, body) in VENDORED.iter().chain(gated) {
         let at = dir.join("skills").join(name);
         std::fs::create_dir_all(&at).with_context(|| format!("creating {}", at.display()))?;
         std::fs::write(at.join("SKILL.md"), body)
             .with_context(|| format!("writing {}", at.join("SKILL.md").display()))?;
+    }
+    if !walkthrough {
+        // Turned off after a start that wrote them: the directory outlives the
+        // process, and Claude Code loads whatever it finds there.
+        for (name, _) in GATED {
+            remove_written(&dir.join("skills"), name);
+        }
     }
     prune(&dir.join("skills"));
     Ok(())
@@ -412,7 +437,7 @@ mod tests {
     /// missing either loads as nothing, silently.
     #[test]
     fn every_vendored_skill_has_frontmatter() {
-        for (name, body) in VENDORED {
+        for (name, body) in VENDORED.iter().chain(GATED) {
             let head = body.split("---").nth(1).expect("frontmatter block");
             assert!(
                 head.contains(&format!("name: {name}")),
@@ -439,7 +464,7 @@ mod tests {
         std::fs::write(leftover.join("SKILL.md"), "---\nname: story\n---\n").unwrap();
         std::fs::write(leftover.join("notes.txt"), "not the daemon's").unwrap();
 
-        write_plugin_at(&dir).unwrap();
+        write_plugin_at(&dir, false).unwrap();
 
         assert!(!old.exists(), "a dropped skill must not stay callable");
         assert!(
@@ -705,8 +730,30 @@ mod tests {
     fn writing_lays_out_what_claude_code_looks_for() {
         let dir = std::env::temp_dir().join(format!("orchd-skills-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        write_plugin_at(&dir).expect("write the plugin");
+        write_plugin_at(&dir, false).expect("write the plugin");
         assert!(dir.join(".claude-plugin/plugin.json").is_file());
+        assert!(dir.join("skills/orch/SKILL.md").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The walkthrough exists only where a review starts one: written with the flag on,
+    /// gone when it is turned off, and nothing beside it goes with it.
+    #[test]
+    fn a_gated_skill_follows_the_flag_both_ways() {
+        let dir = std::env::temp_dir().join(format!("orchd-gated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let at = dir.join("skills").join(WALKTHROUGH_NAME);
+
+        write_plugin_at(&dir, true).unwrap();
+        assert!(at.join("SKILL.md").is_file(), "the flag on wrote no skill");
+        std::fs::write(at.join("notes.txt"), "mine").unwrap();
+
+        write_plugin_at(&dir, false).unwrap();
+        assert!(!at.join("SKILL.md").exists(), "still callable with it off");
+        assert!(
+            at.join("notes.txt").exists(),
+            "a file that is not ours went"
+        );
         assert!(dir.join("skills/orch/SKILL.md").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }

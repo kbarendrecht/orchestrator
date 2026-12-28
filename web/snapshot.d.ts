@@ -1012,6 +1012,11 @@ reviews_age_ms: number,
  */
 reviews_poll: number, reviews_polling: boolean, 
 /**
+ * The queue's walk, or `None` in a checkout without `walkthrough_preview`, which
+ * is what the page draws no button on.
+ */
+walk: WalkView | null, 
+/**
  * Ordered, for the same reason `WorkspaceView::branches` is sorted: the page
  * decides whether to repaint by comparing snapshot text, and a `HashMap`
  * rehash reorders these keys without changing a word of what they say.
@@ -1195,6 +1200,11 @@ agent: Agent | null,
  * just installed. `None` everywhere else, which is the ordinary restart.
  */
 restart_into: string | null, };
+
+/**
+ * The walk as the button draws it.
+ */
+export type WalkView = { running: boolean, todo: number, starting: number, ready: number, trouble: string | null, };
 
 export type WorkspaceKind = { "kind": "main" } | { "kind": "worktree", name: string, };
 

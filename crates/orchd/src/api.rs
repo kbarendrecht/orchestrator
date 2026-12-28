@@ -637,6 +637,7 @@ pub async fn finish_prompted_pass(
         .with_session(id, |s| s.prompted_pass.take())
         .await
         .ok_or_else(|| crate::state::no_such_session(id))?;
+    crate::walk_run::finished(&app, id).await;
     app.notify().await;
     Ok(Json(
         json!({ "session": id, "ended": ended.map(|p| p.command) }),

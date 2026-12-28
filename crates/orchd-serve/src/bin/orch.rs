@@ -214,7 +214,9 @@ orch done
 Say the PR pass this session was asked for (`/orchd:handle-review`) is finished.
 While it runs, the PR's row in the app shows it as being handled rather than
 offering the button again; this hands the button back. Run it when the pass
-ends, posted or not. Nothing else changes, and a session with no pass is a no-op.
+ends, posted or not. For a walkthrough (`/orchd:walkthrough`) it says the human is
+finished with this PR, and the app prepares the next one. A session with no pass is
+a no-op.
 ";
 
 const HELP_TEARDOWN: &str = "\

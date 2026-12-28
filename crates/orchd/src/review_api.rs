@@ -57,6 +57,31 @@ pub async fn pr_review(
     Ok(Json(json!({ "session": session })))
 }
 
+/// The queue's "walk through all": on takes what the pane shows, off starts no more.
+#[derive(Deserialize)]
+pub struct WalkQueue {
+    pub on: bool,
+    /// The pane is narrowed to the PRs that asked for you.
+    #[serde(default)]
+    pub requested_only: bool,
+}
+
+pub async fn walk_queue(
+    State(app): State<Arc<AppState>>,
+    Json(body): Json<WalkQueue>,
+) -> ApiResult<serde_json::Value> {
+    if !app.cfg.walkthrough_preview {
+        return Err(anyhow::anyhow!("walkthrough_preview is off in this project's config").into());
+    }
+    let todo = if body.on {
+        crate::walk_run::start(&app, body.requested_only).await?
+    } else {
+        crate::walk_run::stop(&app).await;
+        0
+    };
+    Ok(Json(json!({ "todo": todo })))
+}
+
 /// Where an `open` request wants the session.
 #[derive(Deserialize)]
 pub struct OpenPr {

@@ -152,6 +152,8 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   worktree.rs     cutting a tree through the repo's own hook; teardown preflight,
                   archive, revive, removal
   spare.rs        the pool of one: a worktree cut before anybody asks for one
+  walk.rs         the review queue walked through: which PRs are prepared and in line
+  walk_run.rs     starts them: three ahead, the next on a finish, from a fresh queue
   triage.rs       the handle-review spawn, and the gates a worktree must pass
   trigger.rs      automations: the rules, what changed between two polls or passed on
                   the clock, whether the conditions hold, and the last runs

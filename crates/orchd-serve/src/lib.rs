@@ -376,7 +376,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     // Non-fatal on purpose: a session without the `orch` skill still works, and
     // Claude Code ignores a `--plugin-dir` that is not there — so the flag every
     // spawn pushes costs nothing when this failed.
-    match skills::write_plugin() {
+    match skills::write_plugin(cfg.walkthrough_preview) {
         Ok(at) => tracing::info!("session skills at {}", at.display()),
         Err(e) => tracing::warn!("could not write the session skills: {e:#}"),
     }
@@ -890,6 +890,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/automations/here", post(trigger_api::here))
         .route("/api/automations/rule/:id/run", post(trigger_api::run))
         .route("/api/reviews/refresh", post(api::refresh_reviews))
+        .route("/api/reviews/walk", post(review_api::walk_queue))
         .route("/api/prs/refresh", post(api::refresh_prs))
         .route("/api/prs/search", get(api::search_prs))
         // The agent's own version: check it now, and install it in the drawer.
@@ -1289,6 +1290,7 @@ fn settle_run(
         if exit.pass.command == model::Pass::FIX_PR {
             fix_pr::settle(&app, exit.pass.pr, exit.session).await;
         }
+        orchd::walk_run::finished(&app, exit.session).await;
     })
 }
 
@@ -1845,6 +1847,7 @@ fn start_review_poller(app: Arc<AppState>) {
             .unwrap_or_else(|e| reviews::ReviewState::Degraded {
                 reason: format!("review poll task failed: {e}"),
             });
+            let read = matches!(state, reviews::ReviewState::Ok(_));
             if let reviews::ReviewState::Degraded { reason } = &state {
                 tracing::warn!("review queue degraded: {reason}");
             }
@@ -1864,6 +1867,12 @@ fn start_review_poller(app: Arc<AppState>) {
                 inner.reviews_poll.fetched = Some(std::time::SystemTime::now());
             }
             app.notify().await;
+            // Only from a queue just read, so a PR that merged since is not started.
+            // Its own task: a start takes seconds per PR and must not hold the poll.
+            if read {
+                let app = app.clone();
+                tokio::spawn(async move { orchd::walk_run::top_up(&app).await });
+            }
 
             next_tick(interval, &app.review_refresh).await;
         }

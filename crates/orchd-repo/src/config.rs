@@ -141,6 +141,13 @@ pub struct Config {
     /// not a thing to flick mid-session.
     #[serde(default)]
     pub allow_several_in_main: bool,
+    /// Start a review as a walkthrough: the PR in chapters first, then the review this
+    /// checkout uses. Also puts "walk through all" on the review queue ([`crate::skills::WALKTHROUGH`]).
+    ///
+    /// Off, because it is built in steps on `main` and has no tab yet. Config file
+    /// only, and not in `Settings`, so a save from the settings page merges around it.
+    #[serde(default)]
+    pub walkthrough_preview: bool,
     /// Where the project's dev server runs, `http://localhost:5173`: the page
     /// `orch refine capture` saves when it is given no address.
     ///

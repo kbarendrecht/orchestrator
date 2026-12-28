@@ -487,6 +487,8 @@ pub struct Inner {
     pub reviews: crate::reviews::ReviewState,
     /// The review queue's poll, the same three facts as `pr_poll`.
     pub reviews_poll: Poll,
+    /// The review queue being walked through, while it is ([`crate::walk`]).
+    pub walk: Option<crate::walk::Walk>,
     /// Files rewritten through the diff editor, and which sessions have been
     /// told. Conflict detection on save protects you from the agent; this is
     /// the other direction, which is the one that loses work silently.
@@ -1193,6 +1195,7 @@ impl AppState {
                 token_source: None,
                 reviews: Default::default(),
                 reviews_poll: Poll::default(),
+                walk: None,
                 human_edits: HashMap::new(),
                 automation: Default::default(),
                 create_run: None,

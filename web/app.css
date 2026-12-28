@@ -2978,7 +2978,8 @@ button.settings-co[aria-selected="true"]{color:var(--text);background:var(--rais
    padding — 24px between two icons that belong together, which read as two
    unrelated controls. Cancelling just this gap leaves each press target the 24px
    box it had. */
-.openall + .rvrefresh{margin-left:-8px}   /* = `.rvhead`'s gap, above */
+.openall + .rvrefresh,.openall + .openall{margin-left:-8px}   /* = `.rvhead`'s gap, above */
+.openall[aria-pressed="true"]{color:var(--text)}
 /* **The glyph turns, not the button.** The span carries the padding, the hover
    ground and the focus ring, so spinning it swept a rectangle round the icon. And
    a refresh that is already running has nothing to offer a hover. */

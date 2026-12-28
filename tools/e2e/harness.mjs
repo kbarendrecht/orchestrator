@@ -218,6 +218,8 @@ export async function sandbox({
   noRemote = false,
   // A Shortcut tracker, answered by the `curl` shim from `setStories`.
   tracker = false,
+  // Keys for the daemon's config.json that no other flow sets.
+  config = {},
   // **The level a flow needs, asked for by the flow that needs it.** `warn` is
   // right for the suite — a flow asserts on the API and a chatty daemon is noise
   // in a failure — but `renderer.mjs` reads its answer *out of the log*, and at
@@ -327,6 +329,7 @@ export async function sandbox({
     // that never starts. Nothing here tests env_source, and a suite that depends on
     // the developer's own mise state is not isolated.
     env_source: 'none',
+    ...config,
   }, null, 2))
 
   const env = {

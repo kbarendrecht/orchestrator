@@ -562,11 +562,24 @@ pub async fn spawn_review_for(
 ) -> Result<SessionId> {
     let name = ensure_review_tree(app, pr).await?;
     let settings = app.settings();
+    let agent = crate::spawn::run_agent(app, by).await?;
+    /* The walkthrough is a review with chapters in front, so it stays the review pass.
+    The review to run goes in the arguments rather than the environment, which a
+    resume rebuilds without it. A rule names its own skill and keeps it. */
+    let walk = app.cfg.walkthrough_preview && by.is_none();
+    let (skill, args) = if walk {
+        let review = settings
+            .review_line(pr)
+            .unwrap_or_else(|| agent.skill_line(Pass::REVIEW, &pr.to_string()));
+        (crate::skills::WALKTHROUGH_NAME, format!("{pr} {review}"))
+    } else {
+        (Pass::REVIEW, pr.to_string())
+    };
     let spec = crate::spawn::RunSpec {
         command: Pass::REVIEW.to_string(),
-        skill: Pass::REVIEW.to_string(),
-        args: pr.to_string(),
-        agent: crate::spawn::run_agent(app, by).await?,
+        skill: skill.to_string(),
+        args,
+        agent,
         launch: by.map(|a| a.launch()).unwrap_or_default(),
         extra_env: vec![
             (crate::skills::VAR_PR.to_string(), pr.to_string()),
@@ -585,7 +598,7 @@ pub async fn spawn_review_for(
         ],
         prompt: by
             .map(|a| a.line(a.agent, Some(pr), None))
-            .or_else(|| settings.review_line(pr)),
+            .or_else(|| settings.review_line(pr).filter(|_| !walk)),
     };
     crate::spawn::spawn_run(app, &name, pr, uuid::Uuid::new_v4(), spec).await
 }
