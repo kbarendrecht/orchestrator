@@ -3720,6 +3720,7 @@ select.opfield,input.opfield{appearance:none}
   background:repeating-conic-gradient(var(--line) 0% 25%, transparent 0% 50%) 0 0 / 16px 16px;
 }
 .fvaudio{width:100%;max-width:560px}
+.fvvideo{max-width:100%;max-height:calc(100vh - 160px)}
 .fnsrc.editing .editarea{flex:1}
 .fnfoot{
   flex:0 0 auto;padding:5px 16px;border-top:1px solid var(--line);

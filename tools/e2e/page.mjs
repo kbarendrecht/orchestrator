@@ -61,6 +61,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { chromium } from 'playwright-core'
+import { CLIP } from './clip.mjs'
 import { git, sandbox, until } from './harness.mjs'
 
 /* A Mac is a Mac without the flag too: the daemon tells the page so, and a run
@@ -4769,6 +4770,43 @@ try {
   const hushed = await page.waitForFunction(() => !document.querySelector('#fvoverlay.on')
     && document.querySelector('audio.fvaudio')?.paused !== false, null, { timeout: 5000 }).then(() => true, () => false)
   check(hushed, 'and closing the pane stops it')
+
+  /* --- a video file plays, and one that cannot says so --------------------------- */
+
+  const openInPane = async (name, bytes) => {
+    const at = path.join(t.worktreePath('page'), name)
+    fs.writeFileSync(at, bytes)
+    await t.api('POST', '/api/host/open', { url: `orchestrator://open?file=${encodeURIComponent(at)}` })
+  }
+  await openInPane('clip.mp4', CLIP)
+  const filmed = await page.waitForFunction(() => document.getElementById('fvwhere')?.textContent === '0:03'
+    && document.querySelector('#fvsrc video.fvvideo'), null, { timeout: 5000 }).then(() => true, () => false)
+  check(filmed, 'a video file opens in a player, and the header says its length')
+  check(await page.$eval('#fvedit', (b) => /** @type {HTMLElement} */ (b).hidden), 'and it offers no edit')
+  const rolled = await page.evaluate(async () => {
+    const v = /** @type {HTMLVideoElement | null} */ (document.querySelector('#fvsrc video.fvvideo'))
+    if (!v) return 'no player'
+    v.muted = true
+    v.currentTime = 1
+    await v.play()
+    await new Promise((r) => setTimeout(r, 400))
+    return !v.paused && v.videoWidth === 16 && v.currentTime > 1 && v.currentTime < 3
+  }).catch((e) => String(e))
+  check(rolled === true, `and it plays from where you seek, got ${rolled}`)
+  await page.keyboard.press('Escape')
+  const stopped = await page.waitForFunction(() => !document.querySelector('#fvoverlay.on')
+    && document.querySelector('video.fvvideo')?.paused === true, null, { timeout: 5000 }).then(() => true, () => false)
+  check(stopped, 'and closing the pane stops it')
+
+  const refusal = (words) => page.waitForFunction((w) => document.querySelector('#fvsrc .fnsay')?.textContent?.includes(w),
+    words, { timeout: 5000 }).then(() => true, () => false)
+  await openInPane('broken.mkv', Buffer.from('not a video'))
+  check(await refusal('broken.mkv could not be played'), 'a video the webview cannot play says so')
+  await page.keyboard.press('Escape')
+  await openInPane('blob.zip', Buffer.alloc(3 * 1024 * 1024))
+  check(await refusal('blob.zip is a binary file (3 MB)'), 'a binary file says it is one, not that it is past a limit')
+  check(await page.$eval('#fvwhere', (w) => w.textContent) === '', 'and the header says nothing left from the last file')
+  await page.keyboard.press('Escape')
 
   /* --- a link in a rendered page opens above it --------------------------------- */
 

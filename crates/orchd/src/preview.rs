@@ -29,8 +29,10 @@ use crate::state::AppState;
 /// Largest file the route serves. A page's assets, not a video archive.
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Largest audio file the pane plays: ten minutes of CD-quality wav.
-const AUDIO_MAX: u64 = 100 * 1024 * 1024;
+/// Largest audio or video file the pane plays: ten minutes of CD-quality wav.
+/// **WebKit asks for a whole video in one range**, and [`media_answer`] holds the
+/// range it answers in memory, so a higher limit needs a streamed answer first.
+const PLAYED_MAX: u64 = 100 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct OpenBody {
@@ -303,30 +305,35 @@ pub struct MediaQuery {
     pub path: String,
 }
 
-/// The type of a file the pane shows through an element of its own, an `<img>` or
-/// an `<audio>`, or `None` for one it reads as text.
+/// Whether the pane plays a file of this type, rather than showing it whole.
+fn is_played(kind: &str) -> bool {
+    kind.starts_with("audio/") || kind.starts_with("video/")
+}
+
+/// The type of a file the pane shows through an element of its own, an `<img>`, an
+/// `<audio>` or a `<video>`, or `None` for one it reads as text.
 pub(crate) fn media_type(rel: &str) -> Option<&'static str> {
     let kind = content_type(rel);
-    (kind.starts_with("image/") || kind.starts_with("audio/")).then_some(kind)
+    (kind.starts_with("image/") || is_played(kind)).then_some(kind)
 }
 
 /// The largest file at `at` a pane is handed.
 fn largest(at: &Path) -> u64 {
-    if content_type(&at.to_string_lossy()).starts_with("audio/") {
-        AUDIO_MAX
+    if is_played(content_type(&at.to_string_lossy())) {
+        PLAYED_MAX
     } else {
         MAX_BYTES
     }
 }
 
-/// One image or audio file, for the file pane's `<img>` or `<audio>`.
+/// One image, audio or video file, for the file pane's own element.
 ///
 /// **Here rather than in `/api/file`**, which answers JSON with text in it and
-/// refuses a binary file on purpose. Neither element can send the app token, and
-/// neither needs one: this is a GET, which the guard serves without one, the same
+/// refuses a binary file on purpose. None of those elements can send the app token,
+/// and none needs one: this is a GET, which the guard serves without one, the same
 /// as the text the pane already reads.
 ///
-/// **Those two only, and sandboxed.** The page is trusted, so this has none of
+/// **Those three only, and sandboxed.** The page is trusted, so this has none of
 /// [`servable`]'s rules; what it must not be is a way to serve a workspace's HTML
 /// from this daemon's origin. An SVG opened in a tab of its own runs its scripts,
 /// so every answer carries a CSP that forbids them, and any other type is a 404.
@@ -343,7 +350,7 @@ pub async fn media(
         return StatusCode::NOT_FOUND.into_response();
     };
     // The bound the file pane reads text under, so an image a shared folder
-    // links in opens like the notes beside it. Neither element runs anything.
+    // links in opens like the notes beside it. No such element runs anything.
     let shared = app.cfg.main_checkout.clone();
     let found = crate::proc::run_blocking("finding a media file", move || {
         let (at, _) = crate::edit::resolve_to_read(&root, &q.path, &shared).ok()?;
@@ -399,7 +406,7 @@ fn range_of(header: Option<&str>, total: u64) -> Asked {
     }
 }
 
-/// The answer for a resolved image or audio file, or a 404 without one. Shared by
+/// The answer for a resolved media file, or a 404 without one. Shared by
 /// every media route, so they cannot drift apart on what makes serving them safe.
 ///
 /// **It answers byte ranges**, which Apple asks of a server that feeds a media
@@ -489,7 +496,7 @@ pub struct ScratchpadQuery {
     pub path: String,
 }
 
-/// One image or audio file out of a session's Claude Code scratchpad, for the file pane.
+/// One image, audio or video file out of a session's Claude Code scratchpad, for the file pane.
 ///
 /// **Outside every workspace, so the workspace bound cannot answer for it.** An
 /// agent writes its screenshots to `<tmp>/claude-<uid>/<slug>/<session>/scratchpad`,
@@ -599,7 +606,7 @@ pub async fn outside_text(method: Method, Query(q): Query<OutsideQuery>) -> Resp
     response
 }
 
-/// An image or audio file no workspace holds, under [`outside_file`]'s bound and
+/// An image, audio or video file no workspace holds, under [`outside_file`]'s bound and
 /// answered as [`media`] is.
 pub async fn outside_media(
     method: Method,
@@ -766,7 +773,11 @@ fn content_type(rel: &str) -> &'static str {
         "ttf" => "font/ttf",
         "otf" => "font/otf",
         "wasm" => "application/wasm",
-        "mp4" => "video/mp4",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "ogv" => "video/ogg",
         "webm" => "video/webm",
         "mp3" => "audio/mpeg",
         "ogg" | "oga" | "opus" => "audio/ogg",
@@ -1035,6 +1046,27 @@ mod tests {
         assert_eq!(ask(Method::HEAD, None).await, (200, None, Vec::new()));
         assert_eq!(media_type("page.html"), None, "never a workspace's HTML");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What each kind of file is served as, and how large it may be: a video plays
+    /// under the audio limit, not the picture one.
+    #[test]
+    fn a_video_is_media_under_the_limit_for_what_is_played() {
+        for (name, kind) in [
+            ("a.mp4", "video/mp4"),
+            ("a.MP4", "video/mp4"),
+            ("a.m4v", "video/mp4"),
+            ("a.mov", "video/quicktime"),
+            ("a.webm", "video/webm"),
+            ("a.mkv", "video/x-matroska"),
+            ("a.avi", "video/x-msvideo"),
+            ("a.ogv", "video/ogg"),
+        ] {
+            assert_eq!(media_type(name), Some(kind), "{name}");
+            assert_eq!(largest(Path::new(name)), PLAYED_MAX, "{name}");
+        }
+        assert_eq!(largest(Path::new("a.png")), MAX_BYTES);
+        assert_eq!(media_type("a.zip"), None);
     }
 
     /// A file no workspace holds opens when it is a regular file, by an absolute

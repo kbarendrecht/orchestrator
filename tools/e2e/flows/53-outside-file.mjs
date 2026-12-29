@@ -9,6 +9,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { CLIP } from '../clip.mjs'
+
 export const name = 'a file outside every workspace is shown read-only, and only that file'
 
 export async function run(t) {
@@ -37,6 +39,15 @@ export async function run(t) {
     assert.equal(page.headers.get('content-security-policy'), 'sandbox allow-scripts')
     const beside = await fetch(`http://127.0.0.1:${t.port}/preview/${token}/secret.txt`)
     assert.equal(beside.status, 404, 'a file beside it is not')
+
+    // A video is media here too, and a seek reads only its part.
+    const film = path.join(plans, 'clip.mp4')
+    fs.writeFileSync(film, CLIP)
+    const part = await fetch(`http://127.0.0.1:${t.port}/api/outside/media?`
+      + new URLSearchParams({ path: film }), { headers: { range: 'bytes=4-7' } })
+    assert.equal(part.status, 206, 'a video is served, in parts')
+    assert.equal(part.headers.get('content-type'), 'video/mp4')
+    assert.equal(await part.text(), 'ftyp')
   } finally {
     fs.rmSync(plans, { recursive: true, force: true })
   }

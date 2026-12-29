@@ -12,6 +12,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { CLIP } from '../clip.mjs'
+
 export const name = 'an image in a session scratchpad is served, and nothing beside it'
 
 // The smallest valid PNG: one transparent pixel.
@@ -59,6 +61,15 @@ export async function run(t) {
     assert.equal((await text(b, 'scratchpad/handoff.md')).status, 404, "not in another session's")
     assert.equal((await text(a, 'scratchpad/../../../../../../etc/hostname')).status, 404, 'the shorthand cannot climb out')
     assert.equal((await text(a, shot)).status, 404, 'an image is not text')
+
+    // A video is media here too, and a seek reads only its part.
+    const film = path.join(dir, 'clip.mp4')
+    fs.writeFileSync(film, CLIP)
+    const part = await fetch(`http://127.0.0.1:${t.port}/api/scratchpad/media?`
+      + new URLSearchParams({ session: a, path: film }), { headers: { range: 'bytes=4-7' } })
+    assert.equal(part.status, 206, 'a video is served, in parts')
+    assert.equal(part.headers.get('content-type'), 'video/mp4')
+    assert.equal(await part.text(), 'ftyp')
   } finally {
     // The slug folder too: it is this flow's, and an empty one was left per run.
     fs.rmSync(path.join('/tmp', `claude-${process.getuid()}`, slug), { recursive: true, force: true })

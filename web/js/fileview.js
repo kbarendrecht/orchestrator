@@ -174,7 +174,7 @@ export async function openToEdit(/** @type {string} */ ws, /** @type {string} */
 }
 
 /** Where a session's scratchpad file is served, on the daemon at `base`: an
- *  image or audio for the element itself, anything else as text.
+ *  image, audio or video for the element itself, anything else as text.
  *  @param {string} base @param {string} session @param {string} abs */
 export const scratchUrl = (base, session, abs) =>
   `${base}/api/scratchpad/${Viewer.isMedia(abs) ? 'media' : 'file'}`

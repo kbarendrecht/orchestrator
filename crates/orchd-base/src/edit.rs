@@ -6,6 +6,27 @@ use std::path::{Path, PathBuf};
 /// loading it into a browser buffer helps nobody.
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 
+/// How much of a file is searched for a NUL byte, which is what makes it binary.
+/// Git's own rule, over the same 8000 bytes.
+const BINARY_SNIFF: u64 = 8000;
+
+/// A file size the way a person says it: `640 bytes`, `12 KB`, `2.9 MB`.
+fn human_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    let kb = bytes as f64 / KB;
+    if bytes < 1024 {
+        return format!("{bytes} bytes");
+    }
+    // By what it rounds to, or a byte short of a megabyte is "1024 KB".
+    let (n, unit) = if kb.round() < KB {
+        (kb.round(), "KB")
+    } else {
+        (kb / KB, "MB")
+    };
+    let said = format!("{n:.1}");
+    format!("{} {unit}", said.strip_suffix(".0").unwrap_or(&said))
+}
+
 /// Whether a file on disk uses CRLF, and the conversions either side of the page.
 ///
 /// **A textarea cannot hold a `\r`.** HTML's value sanitization replaces every
@@ -318,17 +339,30 @@ pub fn read(workspace_root: &Path, rel: &str, checkout: &Path) -> Result<FileCon
     let md = file
         .metadata()
         .with_context(|| format!("stat {}", path.display()))?;
-    if md.len() > MAX_EDIT_BYTES {
+    // The start of the file first: past the limit it is all that is read, and it
+    // decides whether size is the problem at all.
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(BINARY_SNIFF)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", path.display()))?;
+    if bytes.contains(&0) {
         bail!(
-            "{rel} is {} bytes, past the {MAX_EDIT_BYTES} byte edit limit",
-            md.len()
+            "{rel} is a binary file ({}), so there is no text to show",
+            human_size(md.len())
         );
     }
-    let mut bytes = Vec::with_capacity(md.len() as usize);
+    if md.len() > MAX_EDIT_BYTES {
+        bail!(
+            "{rel} is {}, too big to open here (the limit is {})",
+            human_size(md.len()),
+            human_size(MAX_EDIT_BYTES)
+        );
+    }
     file.read_to_end(&mut bytes)
         .with_context(|| format!("reading {}", path.display()))?;
     let content = String::from_utf8(bytes)
-        .map_err(|_| anyhow::anyhow!("{rel} is not UTF-8, so it is not editable here"))?;
+        .map_err(|_| anyhow::anyhow!("{rel} is not UTF-8 text, so it cannot be shown here"))?;
     Ok(FileContents {
         path: rel.to_string(),
         // The version is the bytes on disk, before the line endings are dropped:
@@ -423,6 +457,50 @@ mod tests {
         let d = crate::testutil::scratch(&format!("edit-{name}"));
         std::fs::create_dir_all(d.join("src")).unwrap();
         d
+    }
+
+    /// A refusal names what is wrong with the file: a zip past the limit is not too
+    /// big to edit, it is not text, and a log past it is only too big.
+    #[test]
+    fn a_file_that_cannot_be_shown_says_why() {
+        let d = scratch("refusals");
+        let says = |name: &str, bytes: &[u8]| {
+            std::fs::write(d.join(name), bytes).unwrap();
+            read(&d, name, &d).unwrap_err().to_string()
+        };
+        let over = MAX_EDIT_BYTES as usize + 1024 * 1024;
+        assert_eq!(
+            says("blob.zip", &vec![0; over]),
+            "blob.zip is a binary file (3 MB), so there is no text to show"
+        );
+        assert_eq!(
+            says("small.bin", b"ab\0cd"),
+            "small.bin is a binary file (5 bytes), so there is no text to show"
+        );
+        assert_eq!(
+            says("server.log", &vec![b'x'; over]),
+            "server.log is 3 MB, too big to open here (the limit is 2 MB)"
+        );
+        assert_eq!(
+            says("latin1.txt", b"caf\xe9"),
+            "latin1.txt is not UTF-8 text, so it cannot be shown here"
+        );
+        // Read in two goes, so the seam must not lose or repeat a byte.
+        let long = "0123456789".repeat(2000);
+        std::fs::write(d.join("long.txt"), &long).unwrap();
+        assert_eq!(read(&d, "long.txt", &d).unwrap().content, long);
+    }
+
+    #[test]
+    fn a_size_is_said_the_way_a_person_says_it() {
+        for (bytes, said) in [
+            (640, "640 bytes"),
+            (12 * 1024, "12 KB"),
+            (1024 * 1024 - 1, "1 MB"),
+            (3_000_000, "2.9 MB"),
+        ] {
+            assert_eq!(human_size(bytes), said);
+        }
     }
 
     /// **A leaf symlink is the hole canonicalising the parent leaves open.** A link

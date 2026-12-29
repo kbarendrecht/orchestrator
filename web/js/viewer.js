@@ -33,8 +33,11 @@ const HUGE = 512 * 1024;
    daemon's media routes serve (`preview.rs`), so the two cannot disagree about
    which files those are. */
 const AUDIO = /\.(ogg|oga|opus|mp3|wav|flac|m4a|aac)$/i;
+/* Every container an agent might print, not only what plays: which of them do is
+   the webview's, and one it cannot play says so in the pane. */
+const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i;
-export const isMedia = (/** @type {string} */ path) => IMAGE.test(path) || AUDIO.test(path);
+export const isMedia = (/** @type {string} */ path) => IMAGE.test(path) || AUDIO.test(path) || VIDEO.test(path);
 
 /** A path no workspace holds, as the pane shows it: workspace files are
  *  relative, and an outside or scratchpad file is the path as printed. */
@@ -873,11 +876,11 @@ export function create(on) {
     on.mount.replaceChildren(frame);
   }
 
-  /** Show an image or play audio, fetched by the element itself from `/api/file/media`.
+  /** Show an image or play audio or video, fetched by the element itself from `/api/file/media`.
    *
    *  **Not through `/api/file`**, which refuses a binary file on purpose rather
    *  than mangle it into a string. `preview.rs` has the route and why it serves
-   *  these two and nothing else.
+   *  these and nothing else.
    *
    *  @param {string} ws @param {string} path */
   function paintMedia(ws, path) {
@@ -885,7 +888,7 @@ export function create(on) {
       + `&path=${encodeURIComponent(path)}`);
   }
 
-  /** Show an image or play audio from any route that serves one, under `label`. A
+  /** Show an image or play audio or video from any route that serves one, under `label`. A
    *  scratchpad file is not in a workspace, so it has a route of its own;
    *  everything it needs on screen is the same.
    *
@@ -899,9 +902,9 @@ export function create(on) {
     noCrumbs();
     if (on.path) on.path.textContent = path;
     const box = el('div', 'fvmediabox');
-    const audio = AUDIO.test(path);
-    if (on.where) on.where.textContent = audio ? 'audio' : 'image';
-    box.appendChild(audio ? player(path, src, mine) : picture(path, src, mine));
+    const tag = VIDEO.test(path) ? 'video' : AUDIO.test(path) ? 'audio' : 'image';
+    if (on.where) on.where.textContent = tag;
+    box.appendChild(tag === 'image' ? picture(path, src, mine) : player(tag, path, src, mine));
     on.mount.replaceChildren(box);
     on.mount.scrollTop = 0;
   }
@@ -923,22 +926,23 @@ export function create(on) {
 
   /** The webview's own player: it has the keys and the seek bar already.
    *
+   *  @param {'audio' | 'video'} tag
    *  @param {string} path @param {string} src @param {number} mine the `view.seq` it is drawn for */
-  function player(path, src, mine) {
-    const audio = /** @type {HTMLAudioElement} */ (el('audio', 'fvaudio'));
-    audio.controls = true;
-    audio.preload = 'metadata';
-    audio.setAttribute('aria-label', path);
+  function player(tag, path, src, mine) {
+    const media = /** @type {HTMLMediaElement} */ (el(tag, tag === 'video' ? 'fvvideo' : 'fvaudio'));
+    media.controls = true;
+    media.preload = 'metadata';
+    media.setAttribute('aria-label', path);
     // Unknown until the end for a file that does not say, so not only once.
-    audio.ondurationchange = () => {
-      if (mine === view.seq && on.where && Number.isFinite(audio.duration)) on.where.textContent = length(audio.duration);
+    media.ondurationchange = () => {
+      if (mine === view.seq && on.where && Number.isFinite(media.duration)) on.where.textContent = length(media.duration);
     };
     // Which codecs play is the webview's: GStreamer's plugins on Linux.
-    audio.onerror = () => {
+    media.onerror = () => {
       if (mine === view.seq) on.mount.replaceChildren(el('div', 'fnsay', `${path} could not be played: a format this app cannot decode, or over 100 MB`));
     };
-    audio.src = src;
-    return audio;
+    media.src = src;
+    return media;
   }
 
   /** What the file on screen can be rendered as, if anything. */
@@ -961,11 +965,11 @@ export function create(on) {
     /** `'markdown'`, `'html'` or `null`, for the button that says which. */
     kind,
 
-    /** Show an image or play audio from its own route; see [`paintMediaFrom`]. */
+    /** Show an image or play audio or video from its own route; see [`paintMediaFrom`]. */
     media: paintMediaFrom,
 
     /** Stop what is playing: a closed pane is hidden, not emptied, so it played on. */
-    hush: () => on.mount.querySelector('audio')?.pause(),
+    hush: () => /** @type {HTMLMediaElement | null} */ (on.mount.querySelector('audio, video'))?.pause(),
 
     /** Show text that is in no workspace, a scratchpad file, under `label`.
      *  With no workspace there is no ruler and no blame: `askChanges` and
@@ -1073,6 +1077,8 @@ export function create(on) {
           view.readOnly = false;
           noCrumbs();
           if (on.path) on.path.textContent = path;
+          // Or it keeps the last file's lines, or its length.
+          if (on.where) on.where.textContent = '';
           on.mount.replaceChildren(el('div', 'fnsay', reason(e)));
           return false;
         }
