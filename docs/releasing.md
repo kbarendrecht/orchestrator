@@ -47,8 +47,9 @@ cannot be installed.
 takes the version already in `Cargo.toml` — the failed attempt committed the bump,
 so the tree already carries it and the fix is sitting on top — waits for `check`,
 drops the tag from both sides, tags the commit that was `HEAD` when it started,
-with regenerated notes, and pushes. That takes in whatever landed on main since the
-failed attempt.
+with regenerated notes, and pushes. That commit has to be on main, but need not be
+the newest there: a checkout left on the commit CI passed releases that one, and one that
+pulled takes in whatever landed since and waits for CI on it.
 That is what keeps the releases page free of holes, and it replaces the old
 recovery this entry used to describe: a version number spent, a tag deleted by
 hand, the next release starting over.

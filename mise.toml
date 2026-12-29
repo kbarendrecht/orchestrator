@@ -441,7 +441,15 @@ main() {
   fi
   git fetch --quiet origin main
   behind=$(git rev-list --count HEAD..origin/main)
-  [ "$behind" = 0 ] || die "main is $behind commit(s) behind origin — pull first"
+  if [ "$RETRY" = 1 ]; then
+    # A retry releases the commit you are on, which may be one CI already passed, so
+    # commits that landed on main since do not send it back to the start. The waits
+    # below still ask CI about this very commit.
+    git merge-base --is-ancestor HEAD origin/main || die "this commit is not on origin/main — push it first"
+    [ "$behind" = 0 ] || step "releasing $(git rev-parse --short HEAD), without the $behind newer commit(s) on main"
+  else
+    [ "$behind" = 0 ] || die "main is $behind commit(s) behind origin — pull first"
+  fi
 
   # **The bump goes to main before the waits, so main is free to move during them.**
   # Pushed after them, it was refused whenever anybody had pushed in the meantime,
@@ -568,7 +576,7 @@ main() {
     # carries a different sha and the wait spins to its deadline against a run that
     # was never going to appear.
     [ "$(git rev-parse "origin/$branch")" = "$head" ] \\
-      || die "origin/$branch is not at HEAD — push first, or the bundle run would be for another commit"
+      || die "origin/$branch is not at HEAD and this commit has no bundle run — pull first, or the run would be for another commit"
     step "asking for a bundle run on this commit"
     gh workflow run bundle.yml --ref "$branch" >/dev/null || die "could not dispatch bundle.yml"
   fi
