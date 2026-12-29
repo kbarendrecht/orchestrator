@@ -19,8 +19,10 @@
 //! one of them.
 //!
 //! **A condition that does not hold ends the event**: the rule does not start for it
-//! later, and the run says which condition it was. The one thing that waits is a story:
-//! thirty can arrive in one minute, and a rule works on them one at a time.
+//! later, and the run says which condition it was. Two things wait. A story, because
+//! thirty can arrive in one minute and a rule works on them one at a time. And a review
+//! for [`Kind::ReviewWaiting`], which is not a change but the queue as it is, looked at
+//! after every poll ([`Store::next_review`]).
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,6 +53,8 @@ const MAX_GONE: usize = 500;
 
 /// How many failed tries a rule on red checks makes when it does not say.
 const TRIES: u32 = 3;
+/// How many reviews may wait before a rule on them starts, when it does not say.
+const PILE: u32 = 3;
 /// How often a rule starts for one PR or one story in a day. Not a setting: it is there
 /// for the loop nobody meant, a rule and a bot that answer each other.
 const MAX_A_DAY: u32 = 10;
@@ -94,6 +98,11 @@ pub enum Kind {
     PrParentMerged,
     #[serde(rename = "review.requested")]
     ReviewRequested,
+    /// More reviews wait on you than a number, and from then on until none does. **The
+    /// one that is not a change**: it looks at the queue as it is, so it also starts for
+    /// what was there before the rule, and it keeps only a few open at once.
+    #[serde(rename = "review.waiting")]
+    ReviewWaiting,
     /// At one time of the day.
     #[serde(rename = "clock.at")]
     ClockAt,
@@ -156,6 +165,11 @@ impl Kind {
             Kind::EpicOver => Source::Epic,
             _ => Source::Prs,
         }
+    }
+
+    /// Whether it is about a review that is asked of you, and not about a PR of yours.
+    fn is_review(self) -> bool {
+        matches!(self, Kind::ReviewRequested | Kind::ReviewWaiting)
     }
 
     pub fn is_clock(self) -> bool {
@@ -292,6 +306,9 @@ pub struct Trigger {
     /// where only the description says it.
     #[serde(default)]
     pub parent_text: Option<String>,
+    /// For [`Kind::ReviewWaiting`]: more reviews than this. 0 starts for the first one.
+    #[serde(default)]
+    pub over: Option<u32>,
     #[serde(default)]
     pub off: bool,
 }
@@ -798,6 +815,36 @@ pub struct Store {
     /// starts nothing.
     #[serde(default)]
     lists: BTreeMap<String, SeenList>,
+    /// The reviews that had a session since they were last asked of you. One you closed
+    /// without a word does not come back by itself.
+    #[serde(default)]
+    begun: BTreeSet<u64>,
+    /// The rules that saw more reviews than their number, and go on until none waits.
+    #[serde(default)]
+    piles: BTreeSet<Uuid>,
+    /// Why a rule leaves waiting reviews alone, and since when. Found again at the next
+    /// poll, so not kept.
+    #[serde(skip)]
+    held: BTreeMap<Uuid, (u64, String)>,
+}
+
+/// One review in the queue, and what is here for it.
+#[derive(Debug, Clone, Copy)]
+pub struct QueueRow<'a> {
+    pub review: &'a Review,
+    /// Not waiting on its author.
+    pub ready: bool,
+    /// A session is open in its review worktree.
+    pub open: bool,
+    /// A session of any kind is open about it.
+    pub touched: bool,
+}
+
+impl QueueRow<'_> {
+    /// As [`Store::saw_reviews`] reads it.
+    fn asks_you(&self) -> bool {
+        self.review.asks_you != Some(false)
+    }
 }
 
 /// A minute of a day as one number that only goes up.
@@ -924,13 +971,27 @@ impl Test {
             | Test::Threads { .. }
             | Test::ChangesRequested { .. }
             | Test::Stacked { .. }
-            | Test::Branch { .. } => kind != Kind::ReviewRequested && source == Source::Prs,
+            | Test::Branch { .. } => !kind.is_review() && source == Source::Prs,
             Test::Label { .. } => source == Source::Prs,
             Test::Size { .. } | Test::Author { .. } | Test::Age { .. } | Test::Again { .. } => {
-                kind == Kind::ReviewRequested
+                kind.is_review()
             }
             _ => true,
         }
+    }
+
+    /// Whether the answer differs from one review to the next, so one it refuses is
+    /// passed over where another condition holds the whole rule.
+    fn of_one_review(&self) -> bool {
+        matches!(
+            self,
+            Test::SessionNone
+                | Test::Label { .. }
+                | Test::Size { .. }
+                | Test::Author { .. }
+                | Test::Age { .. }
+                | Test::Again { .. }
+        )
     }
 
     /// Why this does not hold, or `None` when it does. **What nobody knows does not
@@ -1286,7 +1347,7 @@ impl Action {
             // It force-pushes the branch, so it needs one of yours that still exists.
             if when
                 .iter()
-                .any(|t| matches!(t.kind, Kind::PrMerged | Kind::ReviewRequested))
+                .any(|t| t.kind == Kind::PrMerged || t.kind.is_review())
             {
                 return Err(format!(
                     "{skill} works only on an open pull request of yours"
@@ -1318,6 +1379,23 @@ impl Rule {
             .find_map(|c| c.test.refusal(f, s))
     }
 
+    /// [`Self::refusal`] over the conditions about one review, or over the others.
+    fn refuses(&self, one_review: bool, f: &Facts, s: Option<&Subject>) -> Option<String> {
+        let on = self.conditions.iter().filter(|c| !c.off);
+        on.filter(|c| c.test.of_one_review() == one_review)
+            .find_map(|c| c.test.refusal(f, s))
+    }
+
+    fn waits_for_reviews(&self) -> Option<&Trigger> {
+        let mut on = self.when.iter().filter(|t| !t.off);
+        on.find(|t| t.kind == Kind::ReviewWaiting)
+    }
+
+    /// Whether it keeps reviews prepared now.
+    pub fn keeps_reviews(&self) -> bool {
+        self.on && self.waits_for_reviews().is_some()
+    }
+
     /// Why this cannot be saved, in words for the page.
     pub fn check(&self) -> Result<(), String> {
         if self.name.trim().is_empty() || self.name.len() > MAX_FIELD {
@@ -1341,6 +1419,16 @@ impl Rule {
         }
         for t in &self.when {
             t.check()?;
+        }
+        let waits = |t: &&Trigger| t.kind == Kind::ReviewWaiting;
+        let waiting = self.when.iter().filter(waits).count();
+        if waiting > 1 {
+            return Err("a rule asks only once how many reviews wait".into());
+        }
+        // The session in that worktree is what says that a review is open.
+        if waiting == 1 && (self.action.labels.is_some() || self.action.place != Place::OwnWorktree)
+        {
+            return Err("a rule on the reviews that wait starts them in their own worktree".into());
         }
         for c in self.conditions.iter().filter(|c| !c.off) {
             c.test.check()?;
@@ -1680,16 +1768,123 @@ impl Store {
             // `None` is a command that does not say, whose rows are all work for you.
             if r.asks_you == Some(false) {
                 seen.remove(&r.number);
+                self.begun.remove(&r.number);
                 continue;
             }
             let was = seen.insert(r.number, r.needs_re_review);
             let news = was.is_none() || (was == Some(false) && r.needs_re_review);
+            if news {
+                self.begun.remove(&r.number);
+            }
             if news && !first {
                 rules.match_all(&[Kind::ReviewRequested], &Subject::of_review(r), &mut fires);
             }
         }
         forget_oldest(seen, |n| rows.iter().any(|r| r.number == *n));
+        self.begun.retain(|n| seen.contains_key(n));
         fires
+    }
+
+    /// The review `rule` starts now, with `most` open at once. `None` when it leaves the
+    /// queue alone, and [`Self::held`] then has the reason.
+    ///
+    /// **A condition that does not hold ends nothing here**: the review is still in the
+    /// queue, and the next look asks again. One about a single review only passes that
+    /// one over, and it does not count as waiting either.
+    pub fn next_review(
+        &mut self,
+        rule: &Rule,
+        rows: &[QueueRow],
+        most: usize,
+        f: &Facts,
+        at_ms: u64,
+    ) -> Option<Fire> {
+        let trigger = rule.waits_for_reviews()?;
+        let open = rows.iter().filter(|r| r.open);
+        self.begun.extend(open.map(|r| r.review.number));
+        let base = trigger.base.as_deref();
+        let mut waiting: Vec<&Review> = rows
+            .iter()
+            .filter(|r| r.ready && r.asks_you() && !self.begun.contains(&r.review.number))
+            .filter(|r| base.is_none() || r.review.base_ref.as_deref() == base)
+            .filter(|r| {
+                let of_it = Facts {
+                    open: r.touched,
+                    ..f.clone()
+                };
+                let subject = Subject::of_review(r.review);
+                rule.refuses(true, &of_it, Some(&subject)).is_none()
+            })
+            .map(|r| r.review)
+            .collect();
+        if waiting.is_empty() {
+            self.nothing_waits(rule.id);
+            return None;
+        }
+        let over = trigger.over.unwrap_or(PILE);
+        let count = waiting.len() as u64;
+        if count > u64::from(over) {
+            self.piles.insert(rule.id);
+        }
+        // Its author answered you, so it goes first and waits for no pile.
+        if !self.piles.contains(&rule.id) {
+            waiting.retain(|r| r.needs_re_review);
+        }
+        let again = waiting.iter().find(|r| r.needs_re_review);
+        let Some(next) = again.or(waiting.first()).copied() else {
+            let verb = if count == 1 { "waits" } else { "wait" };
+            let why = format!(
+                "{} {verb}, it starts at {}",
+                plural(count, "review"),
+                u64::from(over) + 1
+            );
+            self.hold(rule.id, &why, at_ms);
+            return None;
+        };
+        // One you answered is done, also with its session still there.
+        let taken = rows.iter().filter(|r| r.open && r.asks_you()).count();
+        if taken >= most {
+            let is = if taken == 1 { "is" } else { "are" };
+            let why = format!(
+                "{} {is} open, finish one first",
+                plural(taken as u64, "review")
+            );
+            self.hold(rule.id, &why, at_ms);
+            return None;
+        }
+        if let Some(why) = rule.refuses(false, f, None) {
+            self.hold(rule.id, &why, at_ms);
+            return None;
+        }
+        self.held.remove(&rule.id);
+        // Before the session exists, as `counted` does.
+        self.begun.insert(next.number);
+        Some(Fire {
+            rule: rule.id,
+            on: Kind::ReviewWaiting,
+            subject: Some(Subject::of_review(next)),
+            tracked: None,
+            waited: None,
+        })
+    }
+
+    /// No review waits for `rule`, so the next pile counts from the start.
+    pub fn nothing_waits(&mut self, rule: Uuid) {
+        self.piles.remove(&rule);
+        self.held.remove(&rule);
+    }
+
+    /// The start of `number` came to nothing, and it still waits.
+    pub fn not_begun(&mut self, number: u64) {
+        self.begun.remove(&number);
+    }
+
+    /// `rule` leaves reviews waiting because of `why`.
+    pub fn hold(&mut self, rule: Uuid, why: &str, at_ms: u64) {
+        let same = self.held.get(&rule).is_some_and(|(_, was)| was == why);
+        if !same {
+            self.held.insert(rule, (at_ms, why.into()));
+        }
     }
 
     /// Look at the clock and answer what starts, and whether a run was noted.
@@ -2046,6 +2241,9 @@ impl Store {
         self.counts.retain(|id, _| rules.get(*id).is_some());
         self.daily.retain(|id, _| rules.get(*id).is_some());
         self.clock.retain(|id, _| rules.get(*id).is_some());
+        let keeps = |id: &Uuid| rules.get(*id).is_some_and(Rule::keeps_reviews);
+        self.piles.retain(keeps);
+        self.held.retain(|id, _| keeps(id));
         for (id, runs) in &mut self.runs {
             let Some(rule) = rules.get(*id) else { continue };
             let why = if !rule.on {
@@ -2177,6 +2375,18 @@ pub fn view(rules: &Rules, store: &Store, now: impl Fn(Uuid) -> Option<Now>) -> 
         // A session given a second attempt is that attempt's: what it does now says
         // nothing about the first.
         let mut spoken = BTreeSet::new();
+        // Not a run but how the rule stands, and one line however long that lasts.
+        runs.extend(store.held.get(&r.id).map(|(at_ms, why)| RunView {
+            id: r.id,
+            rule: r.id,
+            at_ms: *at_ms,
+            number: None,
+            about: None,
+            state: RunState::Queued,
+            text: format!("Holds back, {why}"),
+            again: false,
+            session: None,
+        }));
         for run in store.runs.get(&r.id).into_iter().flatten() {
             let (state, text, session) = match &run.outcome {
                 Outcome::Skipped { why } => (RunState::Skipped, format!("Skipped, {why}"), None),
@@ -2278,6 +2488,7 @@ mod tests {
             watch: None,
             tries: None,
             parent_text: None,
+            over: None,
             off: false,
         }
     }
@@ -2783,6 +2994,134 @@ mod tests {
         assert_eq!((numbers.len(), numbers[0]), (MAX_RUNS, 29));
         s.keep_only(&Rules::default());
         assert!(s.runs.is_empty());
+    }
+
+    fn waits_over(over: u32, tests: Vec<Test>) -> Rule {
+        let mut r = rule(&[Kind::ReviewWaiting], tests);
+        r.when[0].over = Some(over);
+        r
+    }
+
+    /// Rows that ask for you, with nothing open.
+    fn queued(all: &[Review]) -> Vec<QueueRow<'_>> {
+        let row = |review| QueueRow {
+            review,
+            ready: true,
+            open: false,
+            touched: false,
+        };
+        all.iter().map(row).collect()
+    }
+
+    fn asked(numbers: std::ops::RangeInclusive<u64>) -> Vec<Review> {
+        numbers.map(|n| review(n, Some(true))).collect()
+    }
+
+    fn next(s: &mut Store, r: &Rule, rows: &[QueueRow], f: &Facts) -> Option<u64> {
+        s.next_review(r, rows, 2, f, 1)?.subject.map(|s| s.number)
+    }
+
+    fn why(s: &Store, r: &Rule) -> String {
+        s.held.get(&r.id).map(|h| h.1.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn two_reviews_are_kept_open_and_a_finish_starts_the_next() {
+        let (r, f) = (waits_over(0, vec![]), Facts::default());
+        let mut all = asked(1..=4);
+        let mut s = Store::default();
+        s.saw_reviews(&Rules::default(), all.iter());
+        assert_eq!(next(&mut s, &r, &queued(&all), &f), Some(1));
+        let mut rows = queued(&all);
+        rows[0].open = true;
+        assert_eq!(next(&mut s, &r, &rows, &f), Some(2));
+        rows[1].open = true;
+        assert_eq!(next(&mut s, &r, &rows, &f), None);
+        assert_eq!(why(&s, &r), "2 reviews are open, finish one first");
+
+        // Closed without a review: its place is free and it does not come back.
+        rows[0].open = false;
+        assert_eq!(next(&mut s, &r, &rows, &f), Some(3));
+        // Answered with its session still there: the place is free too.
+        all[1].asks_you = Some(false);
+        s.saw_reviews(&Rules::default(), all.iter());
+        let mut rows = queued(&all);
+        rows[1].open = true;
+        rows[2].open = true;
+        assert_eq!(next(&mut s, &r, &rows, &f), Some(4));
+        // And asked again it is one that waits.
+        all[1].asks_you = Some(true);
+        all[1].needs_re_review = true;
+        s.saw_reviews(&Rules::default(), all.iter());
+        assert_eq!(next(&mut s, &r, &queued(&all), &f), Some(2));
+        assert_eq!(next(&mut s, &r, &queued(&all), &f), None);
+        assert_eq!(why(&s, &r), "", "nothing waits");
+    }
+
+    #[test]
+    fn a_pile_starts_over_its_number_and_goes_on_until_none_waits() {
+        let (r, f) = (waits_over(3, vec![]), Facts::default());
+        let mut s = Store::default();
+        let few = asked(1..=3);
+        assert_eq!(next(&mut s, &r, &queued(&few), &f), None);
+        assert_eq!(why(&s, &r), "3 reviews wait, it starts at 4");
+        let all = asked(1..=4);
+        for n in 1..=4 {
+            assert_eq!(next(&mut s, &r, &queued(&all), &f), Some(n));
+        }
+        assert_eq!(next(&mut s, &r, &queued(&all), &f), None);
+        let later = asked(5..=6);
+        assert_eq!(next(&mut s, &r, &queued(&later), &f), None, "a new pile");
+
+        // One that is asked again does not wait for a pile, and goes first in one.
+        let mut later = asked(5..=6);
+        later[1].needs_re_review = true;
+        assert_eq!(next(&mut s, &r, &queued(&later), &f), Some(6));
+        assert_eq!(next(&mut s, &r, &queued(&later), &f), None);
+    }
+
+    #[test]
+    fn a_condition_holds_the_rule_and_one_about_a_review_passes_it_over() {
+        let usage = Test::UsageClaude {
+            is: Compare::Less,
+            percent: 80,
+        };
+        let size = Test::Size {
+            is: Compare::Less,
+            files: 20,
+        };
+        let r = waits_over(0, vec![usage, size]);
+        let mut all = asked(1..=3);
+        all[0].size = Some(200);
+        let mut rows = queued(&all);
+        rows[1].ready = false;
+        let mut s = Store::default();
+        let at = |claude| Facts {
+            claude: Some(claude),
+            ..Facts::default()
+        };
+        assert_eq!(next(&mut s, &r, &rows, &at(90)), None);
+        assert_eq!(why(&s, &r), "Claude 90%");
+        let rules = Rules {
+            rules: vec![r.clone()],
+            ..Rules::default()
+        };
+        let line = &view(&rules, &s, |_| None).runs[0];
+        assert_eq!(line.text, "Holds back, Claude 90%");
+        // It still waits, so the same review starts once there is usage again.
+        assert_eq!(next(&mut s, &r, &rows, &at(10)), Some(3));
+        assert_eq!(next(&mut s, &r, &rows, &at(10)), None);
+    }
+
+    #[test]
+    fn a_rule_on_waiting_reviews_starts_them_in_their_own_worktree() {
+        let mut r = waits_over(0, vec![]);
+        assert_eq!(r.check(), Ok(()));
+        r.action.place = Place::NewWorktree;
+        assert!(r.check().unwrap_err().contains("own worktree"));
+        r.action.place = Place::OwnWorktree;
+        r.when.push(r.when[0].clone());
+        assert!(r.check().unwrap_err().contains("only once"));
     }
 
     #[test]

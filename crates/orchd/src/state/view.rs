@@ -93,9 +93,6 @@ pub struct Snapshot {
     #[cfg_attr(any(test, feature = "test-util"), ts(type = "number"))]
     pub reviews_poll: u64,
     pub reviews_polling: bool,
-    /// The queue's walk, or `None` in a checkout without `walkthrough_preview`, which
-    /// is what the page draws no button on.
-    pub walk: Option<crate::walk::WalkView>,
     /// Ordered, for the same reason `WorkspaceView::branches` is sorted: the page
     /// decides whether to repaint by comparing snapshot text, and a `HashMap`
     /// rehash reorders these keys without changing a word of what they say.
@@ -949,10 +946,6 @@ impl AppState {
             reviews_age_ms: inner.reviews_poll.age_ms(now),
             reviews_poll: inner.reviews_poll.landed,
             reviews_polling: inner.reviews_poll.running,
-            walk: self.cfg.walkthrough_preview.then(|| {
-                let most = self.settings().walkthrough_count as usize;
-                crate::walk::WalkView::of(inner.walk.as_ref(), most)
-            }),
             automation: inner
                 .automation
                 .by_pr

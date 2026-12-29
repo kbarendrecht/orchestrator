@@ -142,7 +142,7 @@ pub struct Config {
     #[serde(default)]
     pub allow_several_in_main: bool,
     /// Start a review as a walkthrough: the PR in chapters first, then the review this
-    /// checkout uses. Also puts "walk through all" on the review queue ([`crate::skills::WALKTHROUGH`]).
+    /// checkout uses. An automation can start one too ([`crate::skills::WALKTHROUGH`]).
     ///
     /// Off, because it is a preview. Read at start: the skill is written into the plugin directory then.
     #[serde(default)]
@@ -153,8 +153,8 @@ pub struct Config {
     /// alone, so it can differ from what your team writes in.
     #[serde(default)]
     pub walkthrough_language: Option<String>,
-    /// How many walkthroughs "walk through all" keeps open, the one you are reading
-    /// included. One at least.
+    /// How many reviews an automation on the waiting ones keeps open, the one you are
+    /// reading included. One at least.
     #[serde(default = "default_walkthrough_count")]
     pub walkthrough_count: u32,
     /// Where the project's dev server runs, `http://localhost:5173`: the page

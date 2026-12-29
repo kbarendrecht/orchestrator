@@ -569,8 +569,8 @@ A rule:
   }
 
 "when" is one or more of: pr.opened, pr.checks_red, pr.needs_you, pr.conflict,
-pr.merged, pr.parent_merged, review.requested, clock.at, clock.every,
-clock.month, clock.once, clock.limit, story.added, story.assigned,
+pr.merged, pr.parent_merged, review.requested, review.waiting, clock.at,
+clock.every, clock.month, clock.once, clock.limit, story.added, story.assigned,
 story.state, epic.over. All of one rule listen to the same
 thing: PRs and reviews, the clock, or stories.
 
@@ -578,6 +578,10 @@ thing: PRs and reviews, the clock, or stories.
 own-worktree, new-worktree or main. "model" and "effort" are optional. For a
 rule on PRs, "labels": { "remove": "A", "add": "B" } changes labels instead,
 with no agent; one of the two is enough.
+
+A review.waiting starts when more than "over" reviews wait on the user, 3 when
+unset and 0 for always, and goes on until none waits. It keeps a few open at once
+and starts the next when one is finished.
 
 A pr.checks_red gives up after "tries" failed tries in a row, 3 when unset.
 `show` on a rule the user made on the page

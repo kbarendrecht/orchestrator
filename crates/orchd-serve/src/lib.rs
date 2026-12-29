@@ -588,10 +588,12 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     } else {
         Some(probed)
     };
-    start_clock(app.clone(), probed);
+    // Whether the sessions of the last time are back.
+    let back = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    start_clock(app.clone(), probed, back.clone());
     start_sweeper(app.clone());
     start_pr_poller(app.clone());
-    start_review_poller(app.clone());
+    start_review_poller(app.clone(), back);
     start_workspace_watcher(app.clone());
     start_head_poller(app.clone());
     start_title_poller(app.clone());
@@ -910,7 +912,6 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         .route("/api/automations/here", post(trigger_api::here))
         .route("/api/automations/rule/:id/run", post(trigger_api::run))
         .route("/api/reviews/refresh", post(api::refresh_reviews))
-        .route("/api/reviews/walk", post(review_api::walk_queue))
         .route("/api/prs/refresh", post(api::refresh_prs))
         .route("/api/prs/search", get(api::search_prs))
         // The agent's own version: check it now, and install it in the drawer.
@@ -1310,7 +1311,7 @@ fn settle_run(
         if exit.pass.command == model::Pass::FIX_PR {
             fix_pr::settle(&app, exit.pass.pr, exit.session).await;
         }
-        orchd::walk_run::finished(&app, exit.session).await;
+        app.review_ended(&exit.pass).await;
     })
 }
 
@@ -1820,7 +1821,7 @@ async fn prune_fix_runs(app: &Arc<AppState>, coming_back: &std::collections::Has
 }
 
 /// Own timer, offset from the PR poll so the two do not burst together (§6b).
-fn start_review_poller(app: Arc<AppState>) {
+fn start_review_poller(app: Arc<AppState>, back: Arc<std::sync::atomic::AtomicBool>) {
     tokio::spawn(async move {
         let interval = std::time::Duration::from_secs(app.cfg.poll_seconds.max(30));
         loop {
@@ -1889,9 +1890,11 @@ fn start_review_poller(app: Arc<AppState>) {
             app.notify().await;
             // Only from a queue just read, so a PR that merged since is not started.
             // Its own task: a start takes seconds per PR and must not hold the poll.
-            if read {
+            // And not before auto-resume is done: a review that is not up yet would be
+            // counted as closed.
+            if read && back.load(std::sync::atomic::Ordering::SeqCst) {
                 let app = app.clone();
-                tokio::spawn(async move { orchd::walk_run::top_up(&app).await });
+                tokio::spawn(async move { orchd::trigger_reviews::keep_ready(&app).await });
             }
 
             next_tick(interval, &app.review_refresh).await;
@@ -2277,13 +2280,19 @@ fn start_tracker_poller(app: Arc<AppState>) {
 ///
 /// Looks at the start of each minute, so a rule for eight starts at eight. `probed` is
 /// the agent probe, unless auto-resume has it: before it answers there is no Codex.
-fn start_clock(app: Arc<AppState>, probed: Option<tokio::task::JoinHandle<()>>) {
+fn start_clock(
+    app: Arc<AppState>,
+    probed: Option<tokio::task::JoinHandle<()>>,
+    back: Arc<std::sync::atomic::AtomicBool>,
+) {
     use std::time::Duration;
     tokio::spawn(async move {
         if let Some(probed) = probed {
             let _ = probed.await;
         }
         resumed(&app).await;
+        back.store(true, std::sync::atomic::Ordering::SeqCst);
+        app.reviews_wanted().await;
         start_tracker_poller(app.clone());
         // The wall clock and not an `Instant`, which stands still while the computer
         // sleeps, and that sleep is what this is about.

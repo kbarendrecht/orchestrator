@@ -82,60 +82,6 @@ function openAllButton(/** @type {import('../repo').Review[]} */ rows) {
   return btn;
 }
 
-/** Walk through every PR the pane shows. The daemon keeps a few prepared and starts
- *  the next when you finish one (`walk.rs`), so one press does not start them all.
- *  While it runs the press stops it: nothing more starts, and what is open stays. */
-function walkButton(/** @type {import('../snapshot').WalkView} */ walk, /** @type {number} */ count, /** @type {boolean} */ narrow) {
-  const btn = icon('openall walkall', 1.5, 'M5 3.5a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0',
-    'M14 12.5a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0', 'M5 3.5h5.5a2.2 2.2 0 0 1 0 4.5h-5a2.2 2.2 0 0 0 0 4.5H11');
-  btn.setAttribute('role', 'button');
-  const none = !walk.running && !count;
-  btn.setAttribute('aria-disabled', String(none));
-  btn.setAttribute('aria-pressed', String(walk.running));
-  const what = walk.running
-    ? 'Walking through reviews. Click to start no more.'
-    : none ? 'No reviews to walk through' : `Walk through all ${count} reviews`;
-  btn.title = what;
-  btn.setAttribute('aria-label', what);
-  if (none) return btn;
-  keyActivate(btn);
-  btn.onclick = (e) => {
-    e.stopPropagation();               // the header's own click toggles the pane
-    // The answer is in the list, so a folded pane opens to show it.
-    if (!walk.running) showReviews = true;
-    void setWalk(!walk.running, narrow);
-  };
-  return btn;
-}
-
-async function setWalk(/** @type {boolean} */ on, /** @type {boolean} */ narrow) {
-  try {
-    await call('/api/reviews/walk', { on, requested_only: narrow });
-  } catch (err) {
-    toast(reason(err), true);
-  }
-}
-
-/** How the walk stands, over the rows it works through. The rows themselves spin
- *  while theirs starts; this says the rest, and why one did not start.
- *  @param {import('../snapshot').WalkView} walk */
-function walkLine(walk) {
-  const box = el('div', 'walkline');
-  const parts = [
-    walk.starting.length ? `${walk.starting.length} starting` : '',
-    walk.ready ? `${walk.ready} open` : '',
-    walk.todo ? `${walk.todo} to go` : '',
-  ].filter(Boolean);
-  const say = box.appendChild(el('div', 'walksay', `Walkthrough: ${parts.join(', ')}`));
-  say.setAttribute('role', 'status');
-  const stop = say.appendChild(el('button', 'qstate-a', 'Stop'));
-  stop.type = 'button';
-  stop.title = 'Start no more. What is open stays open.';
-  stop.onclick = () => void setWalk(false, false);
-  if (walk.trouble) box.appendChild(el('div', 'walkbad', walk.trouble, walk.trouble));
-  return box;
-}
-
 let showReviews = true;
 let showBlockedReviews = false;
 /* **Every open PR, or only those that asked for you.** The built-in queue lists
@@ -290,9 +236,9 @@ function renderReviews() {
      started when that counter moves, and it can only do that when it is built. */
   const hasAge = snap.reviews_age_ms != null && !snap.reviews_polling;
   const drawHead = !unchanged(headDrawn, [showReviews, rv,
-    snap.reviews_poll ?? 0, !!snap.reviews_polling, hasAge, requestedOnly, snap.walk, owner && badgeKey(owner)]);
-  const spinning = new Set([...starting, ...booting(), ...(snap.walk?.starting ?? [])]);
-  const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...spinning], snap.walk]);
+    snap.reviews_poll ?? 0, !!snap.reviews_polling, hasAge, requestedOnly, owner && badgeKey(owner)]);
+  const spinning = new Set([...starting, ...booting()]);
+  const drawList = !unchanged(listDrawn, [showReviews, showBlockedReviews, rv, requestedOnly, [...spinning]]);
   if (!drawHead && !drawList) return;
   if (drawHead) head.replaceChildren();
   const late = drawList && waited(list);
@@ -381,12 +327,10 @@ function renderReviews() {
     head.appendChild(count);
     if (filterable) head.appendChild(requestedToggle());
     if (CHROME !== 'none') head.appendChild(openAllButton(rows));
-    if (snap.walk) head.appendChild(walkButton(snap.walk, rows.length, narrow));
     head.appendChild(refresh);
     head.onclick = () => foldPane(block, () => { showReviews = !showReviews; renderReviews(); });
   }
   if (!drawList) return;
-  if (snap.walk?.running) list.appendChild(walkLine(snap.walk));
 
   // The file-count column only earns its width once the source emits it.
   const anyFiles = [...rows, ...blocked].some((r) => r.changed_files != null);

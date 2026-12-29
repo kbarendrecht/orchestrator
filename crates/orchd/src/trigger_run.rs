@@ -17,7 +17,8 @@ use crate::model::{Pass, Session, SessionId, State, TurnReason, MAIN};
 use crate::state::{now_ms, AppState, Inner};
 use crate::tracker::Story;
 use crate::trigger::{
-    now_of, Action, Facts, Fire, Labels, Now, Outcome, Place, Rule, Source, Subject, Test, Tracked,
+    now_of, Action, Facts, Fire, Kind, Labels, Now, Outcome, Place, Rule, Source, Subject, Test,
+    Tracked,
 };
 
 /// Run what a poll matched, off the poller: a start cuts a worktree.
@@ -81,6 +82,11 @@ pub async fn take_turns(app: &Arc<AppState>) {
 async fn run(app: &Arc<AppState>, fire: Fire) -> bool {
     // One at a time, so "fewer than 3 agents work" sees the one before this.
     let _turn = app.rule_turn.lock().await;
+    run_in_turn(app, fire).await
+}
+
+/// [`run`] for a caller that holds `rule_turn`.
+pub(crate) async fn run_in_turn(app: &Arc<AppState>, fire: Fire) -> bool {
     let n = fire.subject.as_ref().map(|s| s.number);
     let Some(rule) = app.inner.read().await.trigger_rules.get(fire.rule).cloned() else {
         return false;
@@ -111,7 +117,7 @@ async fn run(app: &Arc<AppState>, fire: Fire) -> bool {
                     .with_triggers("a rule did not start", |s, _| s.uncount(&fire));
                 // Memory comes back. Without this one full moment failed a whole queue.
                 let full = e.downcast_ref::<crate::headroom::NoRoom>().is_some();
-                if full && fire.waited.is_some() {
+                if full && (fire.waited.is_some() || fire.on == Kind::ReviewWaiting) {
                     tracing::debug!(rule = %rule.name, "a turn waits: {e}");
                     return false;
                 }
@@ -230,7 +236,7 @@ async fn in_last_poll(app: &Arc<AppState>, number: u64) -> Result<Subject> {
 }
 
 /// Whether `s` is about this PR: on its branch, linked to it, or in its review tree.
-fn about(s: &Session, subject: &Subject) -> bool {
+pub(crate) fn about(s: &Session, subject: &Subject) -> bool {
     let n = subject.number;
     (subject.head.is_some() && s.branch == subject.head && !s.prs_unlinked.contains(&n))
         || s.prs.iter().any(|p| p.number == n)
@@ -254,7 +260,7 @@ fn names(text: &str, key: &str) -> bool {
     })
 }
 
-fn open(s: &Session) -> bool {
+pub(crate) fn open(s: &Session) -> bool {
     s.state.is_live() || s.asleep
 }
 
@@ -276,7 +282,7 @@ fn busy(inner: &Inner, rule: &Rule) -> bool {
         .is_some_and(|s| matches!(now_of(s), Some(Now::Working | Now::Waking | Now::Waiting)))
 }
 
-async fn facts(app: &Arc<AppState>, rule: &Rule, fire: &Fire) -> Facts {
+pub(crate) async fn facts(app: &Arc<AppState>, rule: &Rule, fire: &Fire) -> Facts {
     let asks = |f: fn(&Test) -> bool| rule.conditions.iter().any(|c| !c.off && f(&c.test));
     let now = now_ms() / 1000;
     let codex = if asks(|t| matches!(t, Test::UsageCodex { .. })) {

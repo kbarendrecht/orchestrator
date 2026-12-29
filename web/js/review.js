@@ -105,11 +105,15 @@ export function close() {
   onClose();
 }
 
+/** Whether a rule in the project of session `id` starts the next review when you finish one. */
+const keepsReady = (/** @type {string} */ id) => !!snapshotFor(id)?.automations.rules.rules
+  .some((r) => r.on && r.when.some((t) => !t.off && t.type === 'review.waiting'));
+
 /** The reviews you pressed Post on here, until they are posted. */
 const sent = /** @type {Set<string>} */ (new Set());
 
 /** A posted review closes its own session, so what became of it is said outside the pane,
- *  and a walk goes on with the next one. */
+ *  and you go on with the next one when a rule keeps them ready. */
 function tellPosted() {
   for (const id of sent) {
     const s = snapshotFor(id)?.sessions.find((x) => x.id === id);
@@ -119,7 +123,7 @@ function tellPosted() {
     const at = endpoint(id);
     const see = () => { callOn(at, '/api/open', { url }).catch((e) => toast(reason(e), true)); };
     toast('review posted, its session closes', false, url ? { label: 'See it', run: see } : undefined);
-    const next = snapshotFor(id)?.walk?.running && currentSession()?.id === id ? nextWalkthrough(id) : null;
+    const next = keepsReady(id) && currentSession()?.id === id ? nextWalkthrough(id) : null;
     if (next) setSelected(next.id);
   }
 }
@@ -435,7 +439,7 @@ function paint() {
   const drawnOne = walk.up === 'look' && (c?.show || c?.chart) ? c : null;
   part('rv-look', drawnOne && [s.id, b?.head, me.at, drawnOne], () => (drawnOne ? look(s, me.at, drawnOne) : []));
   const beside = b && f ? codeFor(s.id, b, me.at, f) : null;
-  const live = [s.alive, s.state.state, s.queue.waiting, s.queue.sent, snapshotFor(s.id)?.walk?.running];
+  const live = [s.alive, s.state.state, s.queue.waiting, s.queue.sent, keepsReady(s.id)];
   part('rv-more', [b && { ...b, chat: 0, version: 0, questions: 0 }, page, code, beside, size, b?.chapters.length ? 0 : live, me.more.has(me.at), state.again, state.rest], () => {
     if (!b?.chapters.length) return [b ? waitingForOne(s) : el('div', 'rf-empty', 'Reading the review…')];
     const col = el('div');
@@ -929,8 +933,8 @@ function findingBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {
 
 function finishBox(/** @type {SessionView} */ s, /** @type {Board} */ b) {
   if (!b.findings) return [askBox('Your verdict', 'once the review is done', [], true)];
-  // Only a walk has a next one to prepare.
-  const walking = !!snapshotFor(s.id)?.walk?.running;
+  // Its place is what the next one waits for.
+  const walking = keepsReady(s.id);
   // The daemon closes the session by itself (`close_soon`).
   if (b.posted) return [askBox('Posted', '', [], true)];
   if (b.approved) return [askBox('Posting…', '', [], true)];

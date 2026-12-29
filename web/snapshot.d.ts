@@ -907,7 +907,11 @@ tries: number | null,
  * one it is built on. For stacks whose PRs all want to merge into the same branch,
  * where only the description says it.
  */
-parent_text: string | null, off: boolean, };
+parent_text: string | null, 
+/**
+ * For [`Kind::ReviewWaiting`]: more reviews than this. 0 starts for the first one.
+ */
+over: number | null, off: boolean, };
 
 /**
  * The epic or the state a trigger watches. The name is for the page, which cannot ask
@@ -1193,11 +1197,6 @@ reviews_age_ms: number,
  */
 reviews_poll: number, reviews_polling: boolean, 
 /**
- * The queue's walk, or `None` in a checkout without `walkthrough_preview`, which
- * is what the page draws no button on.
- */
-walk: WalkView | null, 
-/**
  * Ordered, for the same reason `WorkspaceView::branches` is sorted: the page
  * decides whether to repaint by comparing snapshot text, and a `HashMap`
  * rehash reorders these keys without changing a word of what they say.
@@ -1306,7 +1305,7 @@ covers: TurnReason, } | { "state": "error", message: string, } | { "state": "exi
 /**
  * What a rule listens for.
  */
-export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.conflict" | "pr.merged" | "pr.parent_merged" | "review.requested" | "clock.at" | "clock.every" | "clock.month" | "clock.once" | "clock.limit" | "story.added" | "story.assigned" | "story.state" | "epic.over";
+export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.conflict" | "pr.merged" | "pr.parent_merged" | "review.requested" | "review.waiting" | "clock.at" | "clock.every" | "clock.month" | "clock.once" | "clock.limit" | "story.added" | "story.assigned" | "story.state" | "epic.over";
 
 /**
  * Why a session is waiting on you.
@@ -1381,20 +1380,6 @@ agent: Agent | null,
  * just installed. `None` everywhere else, which is the ordinary restart.
  */
 restart_into: string | null, };
-
-/**
- * The walk as the button draws it.
- */
-export type WalkView = { running: boolean, 
-/**
- * Waiting for a place, without those in `starting`.
- */
-todo: number, 
-/**
- * The PRs whose rows spin: those starting, and those with a place that wait for
- * the poll or for the start before them. So the press shows on its rows at once.
- */
-starting: number[], ready: number, trouble: string | null, };
 
 export type WorkspaceKind = { "kind": "main" } | { "kind": "worktree", name: string, };
 

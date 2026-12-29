@@ -64,11 +64,11 @@ const into = (/** @type {any} */ t) => (t.base ? ` for ${t.base}` : '');
 
 /** The keys every trigger has. All of them, as the daemon writes them back: a rule you just
  *  saved is compared with that. */
-const BLANK = { base: null, clock: null, watch: null, tries: null, parent_text: null, off: false };
+const BLANK = { base: null, clock: null, watch: null, tries: null, parent_text: null, over: null, off: false };
 
 /** @type {(kind: Kind, glyph: string, name: string, about: string, fields?: Field[], start?: object) => Def} */
 const trigger = (kind, glyph, name, about, fields = [], start = {}) => ({
-  group: kind === 'review.requested' ? 'Reviews' : 'Pull requests',
+  group: kind.startsWith('review.') ? 'Reviews' : 'Pull requests',
   glyph, name, about,
   say: (t) => name + into(t),
   fields: [BASE, ...fields],
@@ -142,6 +142,11 @@ const TRIGGERS = {
   'pr.parent_merged': trigger('pr.parent_merged', 'stack', 'The pull request under it merges', 'Mine is built on it, directly or further down',
     [{ label: 'Also when the description names it after', key: 'parent_text' }]),
   'review.requested': trigger('review.requested', 'eye', 'My review is requested', 'By name or through a team'),
+  'review.waiting': {
+    ...trigger('review.waiting', 'stack', 'Reviews wait on me', 'Keeps a few open, and starts the next when I finish one',
+      [{ label: 'More reviews than', key: 'over', number: [0, 99] }], { over: 3 }),
+    say: (t) => `${t.over === 0 ? 'A review waits on me' : `More than ${t.over ?? 3} reviews wait on me`}${into(t)}`,
+  },
   'clock.at': clock('clock.at', 'At a time', 'Once a day, on the days you choose', {},
     [TIME], (c) => `At ${c.from}`),
   'clock.every': clock('clock.every', 'Every few hours', 'Between two times, on the days you choose',
@@ -276,10 +281,10 @@ const TEMPLATES = {
     }),
   },
   '@walk': {
-    name: 'Prepare a walkthrough', glyph: 'eye', about: 'When my review is requested, also again',
+    name: 'Prepare a walkthrough', glyph: 'eye', about: 'Always a few ready to read, and the next when I finish one',
     fits: (c) => c.walkthrough,
     make: () => ({
-      when: [TRIGGERS['review.requested'].make()],
+      when: [{ ...TRIGGERS['review.waiting'].make(), over: 0 }],
       if: [LIMIT()],
       do: { ...ACTION, skill: WALKTHROUGH, args: '{pr}', in: 'own-worktree' },
     }),
@@ -1231,7 +1236,7 @@ function drawSettings(d, at, side) {
       const field = f === BASE
         ? { ...f, options: /** @type {[any, string][]} */ ([[null, 'any branch'], ...bases.map((b) => [b, b])]) }
         : f;
-      form.append(...control(`autof-${f.key}`, it.clock ?? (f.key === 'over' ? it.watch : it), field, again));
+      form.append(...control(`autof-${f.key}`, it.clock ?? (f.key === 'over' && it.watch ? it.watch : it), field, again));
     }
     if (it.clock) form.append(...dayFields(it.type, it.clock, again));
     if (at.part === 'when' && def.group === 'Stories') {
@@ -1241,10 +1246,16 @@ function drawSettings(d, at, side) {
       if (it.type !== 'story.added') form.append(el('p', 'autohint', 'If the app is closed at that moment, the rule does not start later. You can start it yourself from its runs.'));
       else form.append(el('p', 'autohint', 'It does nothing for a story that came while the app was closed.'));
     }
+    if (it.type === 'review.waiting') {
+      form.append(
+        el('p', 'autohint', 'It starts when more reviews wait than this, and goes on until none does. With 0 there is always one ready. A review that is requested again goes first and does not wait for the number.'),
+        el('p', 'autohint', 'How many are open at once is in Settings, under Reviews. A review you close without posting does not come back until it is requested again.'),
+      );
+    }
     if (it.type === 'pr.checks_red') form.append(el('p', 'autohint', 'A try is one start of this rule. If the checks are red again on the next commit, that is the next try. Green checks start the count again.'));
     if (it.type === 'pr.parent_merged') form.append(el('p', 'autohint', 'The app sees a stack in git and in the base branch. If only the description says it, type the words before the link or the number there, such as “Slipstream of”.'));
     if (it.type.startsWith('usage.')) form.append(...usageNow(it.type === 'usage.claude' ? 'claude' : 'codex'));
-    if (at.part === 'if') form.append(el('p', 'autohint', 'If this is not true, the rule does not start.'));
+    if (at.part === 'if') form.append(el('p', 'autohint', keepsReviews(d) ? 'If this is not true, the review keeps waiting.' : 'If this is not true, the rule does not start.'));
   }
   side.replaceChildren(head, form);
 }
@@ -1326,6 +1337,9 @@ function usageNow(/** @type {'claude' | 'codex'} */ agent) {
   ];
 }
 
+/** Whether it keeps reviews prepared, which it does in the worktree of each. */
+const keepsReviews = (/** @type {Rule} */ d) => d.when.some((t) => t.type === 'review.waiting');
+
 /** Whether what the rule is about has a worktree: a pull request and a story do. */
 const hasOwnTree = (/** @type {Rule} */ d) => source(d) === 'pr' || source(d) === 'story';
 
@@ -1382,7 +1396,7 @@ function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
      they can work. */
   const pushes = !!a.skill && !!BUILT_IN[a.skill]?.mine;
   /** @type {[any, string][]} */
-  const places = !hasOwnTree(d) ? [['new-worktree', 'a new worktree'], ['main', 'main']] : [['own-worktree', 'its own worktree'], ...(inOwnTree(a.skill) ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
+  const places = !hasOwnTree(d) ? [['new-worktree', 'a new worktree'], ['main', 'main']] : [['own-worktree', 'its own worktree'], ...(inOwnTree(a.skill) || keepsReviews(d) ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
   out.push(...control('autof-in', a, { label: 'Runs in', key: 'in', options: places }, again));
   const line = el('p', 'autohint', 'First line in the session:');
   const code = el('code', 'autoline', firstLine(d));
@@ -1419,13 +1433,13 @@ function offers(/** @type {Part} */ part) {
   }
   // Only what fits: a condition about a review means nothing for your own PR.
   if (part === 'if') return of(Object.entries(TESTS).filter(([key]) => fits(d, key)));
-  const open = d.when.every((t) => t.off || (t.type !== 'pr.merged' && t.type !== 'review.requested'));
+  const open = d.when.every((t) => t.off || (t.type !== 'pr.merged' && !t.type.startsWith('review.')));
   return /** @type {Offer[]} */ ([
     ...Object.entries(BUILT_IN).filter(([key, b]) => source(d) === 'pr' && (open || !b.mine) && (key !== WALKTHROUGH || choicesNow()?.walkthrough))
       .map(([key, b]) => ({ key, group: 'Built in', glyph: 'run', name: key.replace(/^orchd:/, ''), about: b.about })),
     ...(choicesNow()?.skills ?? []).map((s) => ({ key: s.name, group: s.owner === 'project' ? 'This project' : 'Yours', glyph: 'run', name: s.name, about: s.about })),
     { key: '', group: 'No skill', glyph: 'pen', name: 'Type a prompt', about: 'Start a session with your own words' },
-    ...(source(d) === 'pr' && d.when.every((t) => t.off || t.type !== 'pr.merged')
+    ...(source(d) === 'pr' && !keepsReviews(d) && d.when.every((t) => t.off || t.type !== 'pr.merged')
       ? [{ key: RELABEL, group: 'No skill', glyph: 'tag', name: 'Change labels', about: 'On the pull request, without an agent' }] : []),
   ]);
 }
@@ -1524,13 +1538,14 @@ function take(/** @type {Part} */ part, /** @type {string} */ key) {
       skill: key || null,
       args: key ? FIRST[source(d)].args : '',
       prompt: key ? '' : FIRST[source(d)].prompt,
-      in: inOwnTree(key) ? 'own-worktree' : d.do.in,
+      in: inOwnTree(key) || keepsReviews(d) ? 'own-worktree' : d.do.in,
       labels: null,
     };
   } else if (part === 'when') {
     d.when.push(TRIGGERS[/** @type {Kind} */ (key)].make());
     // A place the other kind of rule has.
     if (!hasOwnTree(d) && d.do.in === 'own-worktree') d.do.in = 'new-worktree';
+    if (keepsReviews(d)) d.do.in = 'own-worktree';
   }
   else d.if.push(TESTS[key]?.make());
   closeAdd();

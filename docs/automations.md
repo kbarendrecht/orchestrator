@@ -15,19 +15,21 @@ This file holds what was decided and what was proven. What is open is in
 | The minute ticker | `start_clock` in `crates/orchd-serve/src/lib.rs` |
 | The look at the tracker each minute | `start_tracker_poller` there, and `crates/orchd/src/trigger_look.rs` |
 | The tracker seam, and Shortcut behind it | `crates/orchd-repo/src/tracker/` |
+| Which review is next, and keeping a few open | `next_review` in `trigger.rs`, and `crates/orchd/src/trigger_reviews.rs` |
 | Facts for the conditions, the start, and the turns of what waits | `crates/orchd/src/trigger_run.rs` |
 | Routes | `crates/orchd/src/trigger_api.rs` |
 | Claude and Codex usage | `crates/orchd-repo/src/usage.rs` |
 | The status line that delivers the Claude usage | `orch status-line`, in `crates/orchd-serve/src/bin/orch.rs` |
 | What an agent can do | `orch automations`, and `agent_save`, `agent_delete` and `agent_run` in `trigger_api.rs` |
 | The page | `web/js/automations.js`, `#autopage` in `web/index.html`, "automations" in `web/app.css` |
-| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, `tools/e2e/flows/65-orch-automations.mjs`, `tools/e2e/flows/66-automation-labels.mjs`, and a section in `tools/e2e/page.mjs` |
+| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, `tools/e2e/flows/65-orch-automations.mjs`, `tools/e2e/flows/66-automation-labels.mjs`, `tools/e2e/flows/67-keep-reviews-ready.mjs`, and a section in `tools/e2e/page.mjs` |
 
 ## Decided by the user
 
 - A page of its own, a grouped table, an editor in the style of Home Assistant.
 - No proposals, no shell commands, no sharing, no filters, no separate page for runs. The runs are in the rule's own right panel.
-- A condition that is not true means that the rule does not start, always.
+- A condition that is not true means that the rule does not start, always. For "Reviews
+  wait on me" the review stays in the queue and is asked about again at the next look.
 - A way back from the editor to the table, and from a run's session to its rule.
 
 ## Projects, approved by the user on 2026-12-28
@@ -46,6 +48,22 @@ This file holds what was decided and what was proven. What is open is in
   on in Settings, and attack scan where the project or you have a skill `attack-scan`.
 - A rule can start a walkthrough. It takes the language and the review from Settings, and
   while a review of that pull request is open the run is "skipped".
+- The walkthrough template keeps two ready, always.
+
+## Reviews that wait, decided by the user on 2026-12-29
+
+- "Reviews wait on me" looks at the queue as it is, so it also starts for what was there
+  before the rule. It has a number, 3 unless you choose another: it starts when more wait
+  than that and goes on until none does. 0 is always. A time of day as a condition makes it
+  a review hour.
+- `walkthrough_count` reviews are open at once, 2 unless you choose another. Every open
+  review of a pull request that asks for you counts, also one you started yourself. When
+  you finish one, the queue is read again and the next starts.
+- One that is requested again goes first and does not wait for the number.
+- One you close without posting does not come back until it is requested again.
+- A condition about one review passes that one over, and it does not count as waiting.
+- The runs have one line that says why the rule holds back, and no "skipped" for each look.
+- It is the only way to work through the queue. The review pane has no button for it.
 
 ## Agents, decided by the user on 2026-12-28
 

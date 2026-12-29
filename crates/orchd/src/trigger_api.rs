@@ -42,6 +42,7 @@ pub async fn save(
     };
     // A rule about stories counts from now, and the first look is what now is.
     app.tracker_look.notify_one();
+    app.reviews_wanted().await;
     app.notify().await;
     Ok(Json(json!({ "revision": revision })))
 }
@@ -113,6 +114,7 @@ pub async fn agent_save(
         revision
     };
     app.tracker_look.notify_one();
+    app.reviews_wanted().await;
     app.notify().await;
     Ok(Json(json!({ "rule": rule.id, "revision": revision })))
 }

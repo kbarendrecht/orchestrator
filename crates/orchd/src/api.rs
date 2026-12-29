@@ -644,13 +644,15 @@ pub async fn finish_prompted_pass(
     Ok(Json(json!({ "session": id, "ended": ended })))
 }
 
-/// End a session's pass, whoever says so, and free its place in the queue's walk.
+/// End a session's pass, whoever says so, and free the place of a review.
 pub(crate) async fn end_pass(app: &Arc<AppState>, id: Uuid) -> Result<Option<String>, ApiError> {
-    let ended = app
-        .with_session(id, |s| s.prompted_pass.take())
+    let (ended, pass) = app
+        .with_session(id, |s| (s.prompted_pass.take(), s.pass.clone()))
         .await
         .ok_or_else(|| crate::state::no_such_session(id))?;
-    crate::walk_run::finished(app, id).await;
+    if let Some(pass) = &pass {
+        app.review_ended(pass).await;
+    }
     app.notify().await;
     Ok(ended.map(|p| p.command))
 }
