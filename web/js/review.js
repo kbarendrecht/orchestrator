@@ -1061,6 +1061,12 @@ export function key(/** @type {KeyboardEvent} */ e) {
     else close();
     return true;
   }
+  // Ctrl on a Mac too, as in a terminal. A shell in the drawer keeps it as its EOF.
+  if (e.key.toLowerCase() === 'd' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey
+      && (!at.closest?.('.xterm') || at.closest('#termwrap'))) {
+    close();
+    return true;
+  }
   const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
   if (e.ctrlKey || e.altKey || e.metaKey) return false;
   // An empty box has no lines to move through, so there they are still the rows'.

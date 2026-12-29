@@ -1850,7 +1850,8 @@ for (const id of ['ctxws', 'ctxbranch']) {
 //   * **A binding guarded by an open overlay takes nothing**, because the overlay
 //     is drawn over the terminal the key would otherwise reach. That is what buys
 //     `Ctrl+f` its plain letter: it is live only while the file pane is up, and a
-//     pty nobody can see is a pty nobody is typing into.
+//     pty nobody can see is a pty nobody is typing into. `Ctrl+d` closes the
+//     Review tab on the same grounds, and is Ctrl on macOS too.
 //   * `Ctrl+n`, `Ctrl+Shift+n` and `Ctrl+Tab` are browser-reserved (new window,
 //     incognito, tab switch) and never arrive in a plain tab; they work in the
 //     desktop webview, which is the primary target. The legend says so rather than

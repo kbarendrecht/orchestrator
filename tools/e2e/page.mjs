@@ -5746,6 +5746,28 @@ try {
     await page.focus(pane)
     await page.keyboard.press('Escape')
     check(await page.isHidden(pane), 'Esc goes to the agent')
+    // Ctrl on both platforms, also out of a half-typed box, and never from a drawer shell.
+    const reopen = async () => {
+      await page.click('#ctxtabs .ctxtab >> text=Review')
+      await page.waitForSelector(`${pane}:not([hidden]) .rv-ask input`, { timeout: 5000 })
+    }
+    await reopen()
+    await page.fill(`${pane} .rv-ask input`, 'half a')
+    await page.keyboard.press(chord('Shift+d'))
+    await page.waitForSelector('#overlay.on', { timeout: 5000 })
+    await page.keyboard.press('Control+d')
+    check(await page.isVisible(pane), 'Ctrl+D leaves the review alone under a diff')
+    await page.keyboard.press('Escape')
+    await until('the diff to close', async () => !(await page.$('#overlay.on')), { timeout: 5000 })
+    await page.focus(`${pane} .rv-ask input`)
+    await page.keyboard.press('Control+d')
+    check(await page.isHidden(pane), 'Ctrl+D closes the review, also from a box with text in it')
+    await reopen()
+    await page.keyboard.press(chord('.'))
+    await page.waitForSelector('#drawerbody .xterm-helper-textarea', { timeout: 10_000 })
+    await page.focus('#drawerbody .xterm-helper-textarea')
+    await page.keyboard.press('Control+d')
+    check(await page.isVisible(pane), 'and in a drawer shell it stays the EOF')
     await page.click(`#rail .sess[data-id="${session}"]`)
     await t.api('POST', `/api/session/${walked}/kill`)
   }
