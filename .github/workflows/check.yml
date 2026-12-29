@@ -251,6 +251,12 @@ jobs:
           node tools/e2e/renderer.mjs
           node tools/e2e/renderer.mjs --mac
 
+      # The terminal's websocket: a dropped one reconnects, input typed meanwhile is
+      # kept, and a daemon killed under an open pane brings the pane back.
+      - name: Drive the terminal
+        if: runner.os == 'Linux'
+        run: node tools/e2e/term.mjs
+
       # The flows, which until now ran **only** in a per-clone pre-commit hook,
       # and there only every fifth qualifying commit. So a fresh clone, a
       # `--no-verify` habit or a contributor who never ran

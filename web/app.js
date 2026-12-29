@@ -2885,21 +2885,12 @@ function connectHost() {
     if (message.project) return openProject(message.project);
     const { checkouts } = message;
     const open = new Set(checkouts.map((/** @type {import('./js/core.js').Target} */ c) => c.path));
-    /* **A checkout that came back on a new port is as gone as one that left.** Both
-       leave terminals attached to a daemon that has stopped, and nothing will ever
-       close their sockets for them. A restart keeps the path — the row never leaves
-       the list — so comparing paths alone missed it, and the panes stayed wired to a
-       dead process while the rail drew the live one beside them.
-
-       The port is what says so. A daemon started again binds a fresh one, and its
-       sessions are respawned by `auto_resume` under the same ids, so the pane is
-       reopened against the new row the moment it is selected. */
-    const moved = new Set(CHECKOUTS
-      .filter((was) => checkouts.some((/** @type {import('./js/core.js').Target} */ now) => now.path === was.path && now.port !== was.port))
-      .map((c) => c.path));
+    /* Only a checkout that closed. One whose daemon was restarted keeps its terminals:
+       each dials the new address by itself (`address` in `term.js`), and closing them
+       here left the pane you were in black, since nothing opens a terminal for a
+       selection that did not change. */
     for (const [key, entry] of [...terms]) {
-      const path = entry.checkout.path;
-      if (!open.has(path) || moved.has(path)) {
+      if (!open.has(entry.checkout.path)) {
         Term.close(entry.checkout, key.slice(key.indexOf('\u0000') + 1));
       }
     }

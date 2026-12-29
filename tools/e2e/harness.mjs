@@ -269,6 +269,9 @@ export async function sandbox({
   reviewsCommand = ['true'],
   // What the daemon's clock says when it starts, `HH:MM:SS`; unset is this machine's.
   clock = '',
+  // Run `orchd --host` over the repo rather than one daemon that serves its own page.
+  // The flow then talks to `hostUrl` and the child behind it: `api` has no token here.
+  host = false,
 } = {}) {
   // The flow that was interrupted ends in an error, and the runner would start the next.
   if (interrupted) await new Promise(() => {})
@@ -338,6 +341,9 @@ export async function sandbox({
   }
 
   const port = await freePort()
+  // Held, so a host's child finds its configured port taken and a restarted one is on
+  // a new port. Left free, it comes back on the same one, which hides that move.
+  const held = host ? net.createServer().listen(port, '127.0.0.1') : null
   fs.writeFileSync(path.join(dirs.cfg, 'config.json'), JSON.stringify({
     main_checkout: dirs.repo,
     port,
@@ -411,6 +417,7 @@ export async function sandbox({
   // every durable record round-trips through `sessions.json` there, and nothing else
   // exercises `restore`, `prune_ghosts` or `auto_resume`.
   let live = null
+  let hostUrl
   async function start() {
     // The token is searched for *after* whatever the previous run wrote, or a
     // restart happily reads the dead daemon's token out of the same appended log
@@ -418,12 +425,13 @@ export async function sandbox({
     const from = fs.existsSync(logPath) ? fs.statSync(logPath).size : 0
     const log = fs.openSync(logPath, 'a')
     if (clockNow) env.TZ = zone()
-    const proc = spawn(DAEMON, [], { env, stdio: ['ignore', log, log] })
+    const proc = spawn(DAEMON, host ? ['--host', dirs.repo] : [], { env, stdio: ['ignore', log, log] })
     // Before the wait, so a daemon that never answers is still one `stop` can end.
     live = { proc, log, token: '' }
     live.token = await until('the daemon to print its token', () => {
       const out = fs.readFileSync(logPath, 'utf8').slice(from)
-      return out.match(/token=([a-z0-9]+)/)?.[1]
+      hostUrl = out.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[a-z0-9]+/)?.[0]
+      return host ? hostUrl : out.match(/token=([a-z0-9]+)/)?.[1]
     }, { timeout: 15_000 })
   }
 
@@ -440,7 +448,8 @@ export async function sandbox({
     // something that never happened. Invisible while records were written
     // synchronously on every change; the moment they were coalesced, a rename made
     // a second before the restart was gone.
-    proc.kill('SIGTERM')
+    // A host in a terminal ends on Ctrl+C, and only that stops its children in order.
+    proc.kill(host ? 'SIGINT' : 'SIGTERM')
     for (let i = 0; i < 100 && proc.exitCode === null; i++) {
       await new Promise((r) => setTimeout(r, 50))
     }
@@ -459,6 +468,7 @@ export async function sandbox({
   let ending
   const finish = ({ keep = false } = {}) => ending ??= (async () => {
     await stop()
+    held?.close()
     const leaked = stopFsmonitors(root)
     if (keep || leaked.length) console.log(`    sandbox: ${root}`)
     else fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
@@ -513,6 +523,8 @@ export async function sandbox({
   return {
     ...dirs,
     port,
+    get hostUrl() { return hostUrl },
+    get hostPid() { return live?.proc.pid },
     api,
     state,
     log: () => fs.readFileSync(logPath, 'utf8'),

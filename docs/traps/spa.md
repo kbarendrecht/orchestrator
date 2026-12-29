@@ -406,6 +406,11 @@ its first form only matched `x.checkout.token` and the real defect was
 `const { wsBase, token } = entry.checkout` — an ObjectPattern, which that selector
 does not see, so the revert linted clean. Both forms are denied now, and the check
 that says so is reverting the fix and watching each gate fail.
+**A moved checkout keeps its terminals.** `connectHost` used to close them when the
+port changed, from before a terminal looked its address up, and nothing opened one
+again: the selection had not moved, so the pane stayed black until you clicked away
+and back. Step 5 of `term-e2e` kills a real child under an open pane. Its sandbox
+holds the configured port, because a child back on the same one hides the bug.
 
 ## HTML5 drag-and-drop and the native drag destination cannot both be live on one webview.
 The rail reorders by `draggable` rows and `dataTransfer` (`web/js/rail.js`), and

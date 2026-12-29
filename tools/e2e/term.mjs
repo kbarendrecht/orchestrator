@@ -23,8 +23,9 @@
 // WebKitGTK-only concerns are rendering (the DOM-renderer garble), not this.
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
-import { sandbox } from './harness.mjs'
+import { sandbox, until } from './harness.mjs'
 
 const keep = process.argv.includes('--keep')
 
@@ -63,6 +64,90 @@ async function waitForEcho(page, needle, note) {
 
 /** Count of pty sockets ever opened on this page. A reconnect is one more. */
 const socketCount = (page) => page.evaluate(() => window.__pty__.socks.length)
+
+/** The daemon a host dies and restarts under an open pane.
+ *
+ *  A real host and a real child, because the address is what moves: the child comes
+ *  back on a new port with a new token, and the host tells the page. The selection
+ *  does not change, so a page that closes the terminal has nothing to open it again,
+ *  and the pane stays black. One kill per host: a second death soon after the first
+ *  is left down (`HEALTHY_UPTIME` in `host.rs`). */
+async function killedDaemon(browser) {
+  const t = await sandbox({ turns: 1, autoResume: true, host: true })
+  let failed = true
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
+    await page.addInitScript(OBSERVE_SOCKETS)
+    await page.goto(t.hostUrl, { waitUntil: 'domcontentloaded' })
+    const checkout = () => page.evaluate(async () => {
+      const { CHECKOUTS } = await import('./js/core.js')
+      const { base, port, token, live } = CHECKOUTS[0]
+      return { base, port, token, live }
+    })
+    const was = await checkout()
+    const api = async (method, route, body) => {
+      const res = await fetch(was.base + route, {
+        method,
+        headers: {
+          'x-orch-token': was.token,
+          origin: new URL(t.hostUrl).origin,
+          'content-type': 'application/json',
+        },
+        body: body && JSON.stringify(body),
+      })
+      if (!res.ok) throw new Error(`${method} ${route}: ${await res.text()}`)
+      return res.json()
+    }
+    const { session } = await api('POST', '/api/worktree', { name: 'revive' })
+    // Only a session with a turn behind it is resumed.
+    await until('the session to have a turn behind it', async () => {
+      const s = (await api('GET', '/api/state')).sessions.find((x) => x.id === session)
+      return s?.has_transcript && s.state.state === 'your_turn'
+    })
+
+    await page.locator(`[data-id="${session}"]`).first().click()
+    const host = page.locator('#termwrap .termhost:not([hidden])').first()
+    const textarea = host.locator('.xterm-helper-textarea')
+    await textarea.waitFor({ state: 'attached', timeout: 10_000 })
+    await page.waitForFunction(
+      () => window.__pty__.socks.at(-1)?.readyState === WebSocket.OPEN, null, { timeout: 10_000 },
+    )
+
+    process.kill(childOf(t.hostPid, t.repo), 'SIGKILL')
+    const now = await until('the host to restart the daemon', async () => {
+      const c = await checkout()
+      return c.live && c.token !== was.token ? c : null
+    }, { timeout: 15_000 })
+    // Without this the step proves nothing: on one port the page never closed a pane.
+    assert.notEqual(now.port, was.port, 'the restarted daemon kept its port')
+
+    await page.waitForFunction(
+      (port) => {
+        const s = window.__pty__.socks.at(-1)
+        return s.readyState === WebSocket.OPEN && new URL(s.url).port === String(port)
+      },
+      now.port, { timeout: 15_000 },
+    ).catch(() => { throw new Error('the open pane never came back after its daemon was killed') })
+    await host.click({ timeout: 5_000 })
+    await textarea.focus()
+    await page.keyboard.type('echo-revived\r')
+    await waitForEcho(page, 'echo-revived', 'after the daemon was killed')
+    failed = false
+  } finally {
+    await t.finish({ keep: failed || keep })
+  }
+}
+
+/** The one child daemon this host runs for `checkout`: its own child, never a match
+ *  on the command line alone, or it could be the daemon you are working in. */
+function childOf(hostPid, checkout) {
+  const kids = execFileSync('ps', ['-axo', 'pid=,ppid=,args='], { encoding: 'utf8' })
+    .split('\n')
+    .map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/))
+    .filter((m) => m && Number(m[2]) === hostPid && m[3].includes(`--main ${checkout}`))
+  assert.equal(kids.length, 1, `the host has ${kids.length} daemons for ${checkout}`)
+  return Number(kids[0][1])
+}
 
 async function main() {
   const t = await sandbox({ turns: 1 })
@@ -209,7 +294,10 @@ async function main() {
     await page.keyboard.type('echo-readdressed\r')
     await waitForEcho(page, 'echo-readdressed', 'after the address moved')
 
-    console.log('  terminal e2e: ok — attach, round-trip, reconnect, banked input, re-address')
+    // --- 5. the daemon dies under the pane, and the pane comes back ----------
+    await killedDaemon(browser)
+
+    console.log('  terminal e2e: ok — attach, round-trip, reconnect, banked input, re-address, killed daemon')
     assert.ok(true)
   } catch (e) {
     failed = true
