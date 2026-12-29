@@ -559,13 +559,18 @@ pub async fn spawn_review_for(
     pr: u64,
     by: Option<&crate::trigger::Action>,
 ) -> Result<SessionId> {
+    let walk = by.map_or(app.cfg.walkthrough_preview, |a| a.walks());
+    if walk && !app.cfg.walkthrough_preview {
+        // The skill is written only with it on (`skills::GATED`).
+        bail!("the walkthrough is off in this project's settings, under Reviews");
+    }
     let name = ensure_review_tree(app, pr).await?;
     let settings = app.settings();
     let agent = crate::spawn::run_agent(app, by).await?;
     /* The walkthrough is a review with chapters in front, so it stays the review pass.
     The review to run and the language go in the arguments rather than the
-    environment, which a resume rebuilds without them. A rule names its own skill and keeps it. */
-    let walk = app.cfg.walkthrough_preview && by.is_none();
+    environment, which a resume rebuilds without them. A rule that names another skill
+    keeps it. */
     let (skill, args) = if walk {
         let review = settings
             .review_line(pr)
@@ -610,7 +615,8 @@ pub async fn spawn_review_for(
         ],
         prompt: by
             .map(|a| a.line(a.agent, Some(pr), None))
-            .or_else(|| settings.review_line(pr).filter(|_| !walk)),
+            .or_else(|| settings.review_line(pr))
+            .filter(|_| !walk),
     };
     let id = uuid::Uuid::new_v4();
     if walk {

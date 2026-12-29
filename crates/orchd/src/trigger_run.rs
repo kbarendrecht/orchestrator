@@ -390,6 +390,16 @@ async fn start(app: &Arc<AppState>, rule: &Rule, fire: &Fire, pressed: bool) -> 
         return apart(app, rule, fire).await;
     }
 
+    if act.walks() {
+        // One that is open is still being read, and its chapters are about its own commit.
+        let open = app.live_sessions_in(&crate::triage::review_tree(n)).await;
+        return match open.first() {
+            Some(id) if pressed => Ok(*id),
+            Some(_) => bail!(InUse("a review of it is open")),
+            None => crate::triage::spawn_review_for(app, n, Some(act)).await,
+        };
+    }
+
     let reviews = subject.is_review() || act.built_in() == Some(Pass::REVIEW);
     let (tree, located) = if reviews {
         (crate::triage::review_tree(n), None)

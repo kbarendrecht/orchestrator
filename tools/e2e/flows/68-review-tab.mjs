@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { git, repoRoot, until } from '../harness.mjs'
@@ -120,4 +121,31 @@ export async function run(t) {
   assert.equal(round2.again, true)
   await t.api('POST', `/api/session/${again}/review/done`)
   await until('Done to close the session', async () => !(await t.session(again)).alive)
+
+  // A rule starts one too, with its Review tab and the review from the settings.
+  git(t.repo, ['push', '-q', 'origin', 'HEAD:refs/pull/402/head'])
+  const reviews = []
+  const poll = async () => {
+    t.setPrs([], 'e2e-viewer', { reviews })
+    await t.api('POST', '/api/reviews/refresh')
+    await until('the queue to be read', async () => {
+      const { reviews: q } = await t.state()
+      return q.state === 'ok' && q.actionable.length === reviews.length
+    })
+  }
+  await poll()
+  const id = randomUUID()
+  await t.api('POST', '/api/automations', { revision: 0, rules: [{
+    id, name: 'Prepare a walkthrough', on: true, if: [],
+    when: [{ type: 'review.requested', base: null, off: false }],
+    do: { agent: 'claude', skill: 'orchd:walkthrough', args: '{pr}', prompt: '', in: 'own-worktree' },
+  }] })
+  reviews.push({ number: 402, title: 'asked', asked: 'me' })
+  await poll()
+  const started = await until('the rule to start a walkthrough', async () =>
+    (await t.state()).sessions.find((s) => s.pass?.pr === 402))
+  assert.equal(started.review?.open, 0, 'with its Review tab')
+  await until('the line to be typed', async () => t.agentLog().includes('turn: /orchd:walkthrough 402 /review 402'))
+  // One that is open is still being read.
+  assert.equal((await t.api('POST', `/api/automations/rule/${id}/run`, { number: 402 })).session, started.id)
 }

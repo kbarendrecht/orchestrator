@@ -808,6 +808,10 @@ labels: Array<string>,
  */
 stories: boolean, 
 /**
+ * Whether this project has the walkthrough on, so a rule can start one.
+ */
+walkthrough: boolean, 
+/**
  * The efforts each agent takes.
  */
 claude_efforts: Array<string>, codex_efforts: Array<string>, };

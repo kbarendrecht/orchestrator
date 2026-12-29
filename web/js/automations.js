@@ -242,15 +242,61 @@ const TESTS = Object.fromEntries([
     [{ label: 'The story', key: 'is', options: AUTHOR }, EPIC], (c) => `The story ${word(AUTHOR, c.is)} in ${watched(c)}`),
 ]);
 
+const WALKTHROUGH = 'orchd:walkthrough';
+
 /** The daemon's own skills, and whether each needs an open pull request of yours. */
 const BUILT_IN = /** @type {Record<string, { about: string, mine: boolean }>} */ ({
   'orchd:fix-pr': { about: 'Fix what blocks the pull request, and push', mine: true },
   'orchd:handle-review': { about: 'Fix and answer the review threads', mine: true },
   'orchd:review': { about: 'Read a pull request and report to me', mine: false },
+  [WALKTHROUGH]: { about: 'Prepare a review on its own Review tab, for me to read', mine: false },
 });
+
+/** The skills that work in the pull request's own worktree and nowhere else. */
+const inOwnTree = (/** @type {string | null} */ skill) => skill === WALKTHROUGH || !!(skill && BUILT_IN[skill]?.mine);
 
 /** The key of the action without a skill or a prompt; no skill can have this name. */
 const RELABEL = '@labels';
+
+/** @typedef {{ name: string, glyph: string, about: string, fits: (c: Choices) => boolean, make: () => Pick<Rule, 'when' | 'if' | 'do'> }} Template */
+
+const LIMIT = () => ({ ...TESTS['usage.claude']?.make(), percent: 80 });
+const ACTION = { agent: /** @type {const} */ ('claude'), model: null, effort: null, skill: null, args: '', prompt: '', in: /** @type {Rule['do']['in']} */ ('own-worktree'), labels: null };
+
+/** Whole rules to start from. Nothing runs before you save one. One that needs something
+ *  the project does not have is not offered there. @type {Record<string, Template>} */
+const TEMPLATES = {
+  '@fix': {
+    name: 'Fix my pull requests', glyph: 'conflict', about: 'When the checks turn red or a conflict appears',
+    fits: () => true,
+    make: () => ({
+      when: [TRIGGERS['pr.conflict'].make(), { ...TRIGGERS['pr.checks_red'].make(), tries: 5 }],
+      if: [LIMIT()],
+      do: { ...ACTION, skill: 'orchd:fix-pr', args: '{pr}', in: 'own-worktree' },
+    }),
+  },
+  '@walk': {
+    name: 'Prepare a walkthrough', glyph: 'eye', about: 'When my review is requested, also again',
+    fits: (c) => c.walkthrough,
+    make: () => ({
+      when: [TRIGGERS['review.requested'].make()],
+      if: [LIMIT()],
+      do: { ...ACTION, skill: WALKTHROUGH, args: '{pr}', in: 'own-worktree' },
+    }),
+  },
+  '@attack': {
+    name: 'Attack scan', glyph: 'clock', about: 'Run attack-scan every day, at 09:00 and 16:00',
+    fits: (c) => c.skills.some((s) => s.name === 'attack-scan'),
+    make: () => ({
+      when: ['09:00', '16:00'].map((from) => {
+        const t = TRIGGERS['clock.at'].make();
+        return { ...t, clock: { ...t.clock, from, days: WEEK.map(() => true) } };
+      }),
+      if: [],
+      do: { ...ACTION, prompt: '/attack-scan', in: 'new-worktree' },
+    }),
+  },
+};
 
 const HEAD = { when: 'When', if: 'And if', do: 'Then do' };
 const NOTE = { when: 'one of these happens', if: 'all of these are true (optional)', do: '' };
@@ -1319,7 +1365,9 @@ function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
   }
   const own = a.skill && !BUILT_IN[a.skill];
   const out = /** @type {HTMLElement[]} */ ([]);
-  if (a.skill) out.push(...control('autof-args', a, { label: 'Arguments', key: 'args' }, again));
+  // The daemon writes a walkthrough's own arguments.
+  if (a.skill === WALKTHROUGH) out.push(el('p', 'autohint', 'Its language, and the review it runs, are in Settings under Reviews. Nothing is posted before you press Post.'));
+  else if (a.skill) out.push(...control('autof-args', a, { label: 'Arguments', key: 'args' }, again));
   else out.push(...control('autof-prompt', a, { label: 'Prompt', key: 'prompt', long: true }, again));
   /** @type {[any, string][]} */
   const agents = [['claude', 'Claude'], ...(own ? [] : /** @type {[any, string][]} */ ([['codex', 'Codex']]))];
@@ -1334,7 +1382,7 @@ function actionFields(/** @type {Rule} */ d, /** @type {() => void} */ again) {
      they can work. */
   const pushes = !!a.skill && !!BUILT_IN[a.skill]?.mine;
   /** @type {[any, string][]} */
-  const places = !hasOwnTree(d) ? [['new-worktree', 'a new worktree'], ['main', 'main']] : [['own-worktree', 'its own worktree'], ...(pushes ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
+  const places = !hasOwnTree(d) ? [['new-worktree', 'a new worktree'], ['main', 'main']] : [['own-worktree', 'its own worktree'], ...(inOwnTree(a.skill) ? [] : /** @type {[any, string][]} */ ([['new-worktree', 'a new worktree'], ['main', 'main']]))];
   out.push(...control('autof-in', a, { label: 'Runs in', key: 'in', options: places }, again));
   const line = el('p', 'autohint', 'First line in the session:');
   const code = el('code', 'autoline', firstLine(d));
@@ -1361,13 +1409,19 @@ function offers(/** @type {Part} */ part) {
   const of = (/** @type {[string, Def][]} */ defs) => defs.map(([key, x]) => ({ key, group: x.group, glyph: x.glyph, name: x.name, about: x.about }));
   if (part === 'when') {
     const all = /** @type {[Kind, Def][]} */ (Object.entries(TRIGGERS));
-    return of(all.filter(([kind, x]) => (d.when.length ? sourceOf(kind) === source(d) : x.group !== 'Stories' || choicesNow()?.stories !== false)));
+    const c = choicesNow();
+    // Only while the rule is empty: a template is a whole one.
+    const whole = c && !d.when.length && !d.if.length && !hasAction(d) ? Object.entries(TEMPLATES).filter(([, t]) => t.fits(c)) : [];
+    return [
+      ...whole.map(([key, t]) => ({ key, group: 'Templates', glyph: t.glyph, name: t.name, about: t.about })),
+      ...of(all.filter(([kind, x]) => (d.when.length ? sourceOf(kind) === source(d) : x.group !== 'Stories' || c?.stories !== false))),
+    ];
   }
   // Only what fits: a condition about a review means nothing for your own PR.
   if (part === 'if') return of(Object.entries(TESTS).filter(([key]) => fits(d, key)));
   const open = d.when.every((t) => t.off || (t.type !== 'pr.merged' && t.type !== 'review.requested'));
   return /** @type {Offer[]} */ ([
-    ...Object.entries(BUILT_IN).filter(([, b]) => source(d) === 'pr' && (open || !b.mine))
+    ...Object.entries(BUILT_IN).filter(([key, b]) => source(d) === 'pr' && (open || !b.mine) && (key !== WALKTHROUGH || choicesNow()?.walkthrough))
       .map(([key, b]) => ({ key, group: 'Built in', glyph: 'run', name: key.replace(/^orchd:/, ''), about: b.about })),
     ...(choicesNow()?.skills ?? []).map((s) => ({ key: s.name, group: s.owner === 'project' ? 'This project' : 'Yours', glyph: 'run', name: s.name, about: s.about })),
     { key: '', group: 'No skill', glyph: 'pen', name: 'Type a prompt', about: 'Start a session with your own words' },
@@ -1450,10 +1504,18 @@ function drawFound() {
 function take(/** @type {Part} */ part, /** @type {string} */ key) {
   const d = state.draft;
   if (!d) return;
+  const template = part === 'when' ? TEMPLATES[key] : undefined;
+  if (template) {
+    Object.assign(d, { name: template.name, ...template.make() });
+    closeAdd();
+    state.card = null;
+    drawEditor();
+    moved();
+    return;
+  }
   if (part === 'do' && key === RELABEL) {
     d.do = { ...d.do, skill: null, args: '', prompt: '', labels: { remove: '', add: '' } };
   } else if (part === 'do') {
-    const mine = !!BUILT_IN[key]?.mine;
     const agent = key && !BUILT_IN[key] ? 'claude' : d.do.agent;
     d.do = {
       agent,
@@ -1462,7 +1524,7 @@ function take(/** @type {Part} */ part, /** @type {string} */ key) {
       skill: key || null,
       args: key ? FIRST[source(d)].args : '',
       prompt: key ? '' : FIRST[source(d)].prompt,
-      in: mine ? 'own-worktree' : d.do.in,
+      in: inOwnTree(key) ? 'own-worktree' : d.do.in,
       labels: null,
     };
   } else if (part === 'when') {

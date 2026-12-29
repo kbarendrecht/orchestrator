@@ -26,8 +26,7 @@ This file holds what was decided and what was proven. What is open is in
 ## Decided by the user
 
 - A page of its own, a grouped table, an editor in the style of Home Assistant.
-- No proposals, no shell commands, no sharing, no examples, no filters, no separate
-  page for runs. The runs are in the rule's own right panel.
+- No proposals, no shell commands, no sharing, no filters, no separate page for runs. The runs are in the rule's own right panel.
 - A condition that is not true means that the rule does not start, always.
 - A way back from the editor to the table, and from a run's session to its rule.
 
@@ -37,6 +36,16 @@ This file holds what was decided and what was proven. What is open is in
   With one project open there is no heading for it.
 - A rule belongs to one project and is saved by that project's daemon. The project of the
   selected session does not matter to the page.
+
+## Templates, decided by the user on 2026-12-29
+
+- "New rule" offers whole rules to start from: fix my pull requests, prepare a
+  walkthrough, and attack scan. A template fills the editor and nothing runs before you
+  save it, so a project never has a rule nobody made.
+- One that needs something is offered only where it is there: the walkthrough where it is
+  on in Settings, and attack scan where the project or you have a skill `attack-scan`.
+- A rule can start a walkthrough. It takes the language and the review from Settings, and
+  while a review of that pull request is open the run is "skipped".
 
 ## Agents, decided by the user on 2026-12-28
 

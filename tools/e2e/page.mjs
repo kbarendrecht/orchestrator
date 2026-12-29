@@ -639,6 +639,22 @@ try {
     const hidden = (sel) => page.$eval(sel, (e) => /** @type {HTMLElement} */ (e).hidden)
     await page.click('#autobtn')
     await page.click('#autolist .estate button')
+    // A template is a whole rule, and only what this project can run is offered.
+    await page.waitForSelector('.autooffer[data-key="@fix"]', { timeout: 5000 })
+    check(await page.$('.autooffer[data-key="@attack"]') === null && await page.$('.autooffer[data-key="@walk"]') === null,
+      'a template that needs a skill or a setting is not offered without it')
+    await page.click('.autooffer[data-key="@fix"]')
+    const cards = () => page.$$eval('#autoedit [id^="autocard-"]', (cs) => cs.map((c) => c.id.slice(9)).join())
+    check(await page.inputValue('#autotitle') === 'Fix my pull requests' && await cards() === 'when-0,when-1,if-0,do-0', `a template fills the rule, got ${await cards()}`)
+    check((await t.state()).automations.rules.rules.length === 0, 'and saves nothing by itself')
+    // Compared as text with what the daemon writes back, so the keys are in its order.
+    await page.click('#autosave')
+    await page.waitForFunction(() => document.getElementById('autosave')?.hidden, null, { timeout: 5000 })
+    const { revision, rules: [made] } = (await t.state()).automations.rules
+    check(made?.do.skill === 'orchd:fix-pr' && made.when[1].tries === 5, 'and a save keeps it as it was offered')
+    await page.click('#autoback')
+    await t.api('POST', '/api/automations', { revision, rules: [] })
+    await page.click('#autolist .estate button')
     await page.click('.autooffer[data-key="pr.checks_red"]')
     await page.click('.autoaddbtn[data-part="if"]')
     check(await page.$('.autooffer[data-key="review.size"]') === null, 'a condition that does not fit the trigger is not offered')

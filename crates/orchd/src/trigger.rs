@@ -1152,7 +1152,12 @@ impl Test {
 }
 
 /// The daemon's own skills a rule may run.
-pub const BUILT_IN: [&str; 3] = [Pass::FIX_PR, Pass::HANDLE_REVIEW, Pass::REVIEW];
+pub const BUILT_IN: [&str; 4] = [
+    Pass::FIX_PR,
+    Pass::HANDLE_REVIEW,
+    Pass::REVIEW,
+    crate::skills::WALKTHROUGH_NAME,
+];
 
 impl Action {
     /// The built-in skill this runs, without its namespace.
@@ -1163,6 +1168,11 @@ impl Action {
     /// Whether it amends and pushes the PR's own branch.
     pub fn rewrites(&self) -> bool {
         matches!(self.built_in(), Some(Pass::FIX_PR | Pass::HANDLE_REVIEW))
+    }
+
+    /// Whether it is a review on its own Review tab.
+    pub fn walks(&self) -> bool {
+        self.built_in() == Some(crate::skills::WALKTHROUGH_NAME)
     }
 
     /// Whether `agent` can run it. Codex has no slash commands and does not look in
@@ -1267,6 +1277,10 @@ impl Action {
                     "{own} needs a pull request, and these triggers have none"
                 ));
             }
+        }
+        // Its chapters are cut from the PR's own diff, so it needs the PR's head.
+        if self.walks() && self.place != Place::OwnWorktree {
+            return Err(format!("{skill} runs in the pull request's own worktree"));
         }
         if self.rewrites() {
             // It force-pushes the branch, so it needs one of yours that still exists.
@@ -2769,6 +2783,22 @@ mod tests {
         assert_eq!((numbers.len(), numbers[0]), (MAX_RUNS, 29));
         s.keep_only(&Rules::default());
         assert!(s.runs.is_empty());
+    }
+
+    #[test]
+    fn a_walkthrough_needs_the_pull_requests_own_worktree() {
+        let walk = action("orchd:walkthrough");
+        let requested = [when(Kind::ReviewRequested)];
+        assert_eq!(walk.check(&requested), Ok(()));
+        let apart = Action {
+            place: Place::Main,
+            ..walk.clone()
+        };
+        assert!(apart
+            .check(&requested)
+            .unwrap_err()
+            .contains("own worktree"));
+        assert!(walk.check(&[when(Kind::ClockAt)]).is_err());
     }
 
     #[test]

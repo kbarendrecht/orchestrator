@@ -291,6 +291,8 @@ pub struct Choices {
     pub labels: Vec<String>,
     /// Whether the app can read this project's tracker, so a rule can listen to stories.
     pub stories: bool,
+    /// Whether this project has the walkthrough on, so a rule can start one.
+    pub walkthrough: bool,
     /// The efforts each agent takes.
     pub claude_efforts: &'static [&'static str],
     pub codex_efforts: &'static [&'static str],
@@ -332,6 +334,7 @@ pub async fn choices(State(app): State<Arc<AppState>>) -> ApiResult<Choices> {
         bases,
         labels,
         stories: app.cfg.tracker.as_ref().is_some_and(tracker::readable),
+        walkthrough: app.cfg.walkthrough_preview,
         claude_efforts: crate::agent::Agent::Claude.efforts(),
         codex_efforts: crate::agent::Agent::Codex.efforts(),
     }))
