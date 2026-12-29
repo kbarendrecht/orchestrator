@@ -110,7 +110,7 @@ try {
   const { session } = await t.api('POST', '/api/worktree', { name: 'page' })
   await t.settled(session)
 
-  browser = await chromium.launch({ channel: 'chrome', args: ['--no-sandbox'] })
+  browser = await chromium.launch({ channel: 'chrome', handleSIGINT: false, args: ['--no-sandbox'] })
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
   /* **Playwright does not poll an async predicate**: its promise is truthy, so the wait
      ends on the first read, whatever it resolves to. Nine waits here were that, one of
@@ -5914,10 +5914,12 @@ try {
   }
 
   console.log(`\npage-check: ${failed ? 'FAILED' : 'ok'}`)
+} catch (e) {
+  failed = true
+  throw e
 } finally {
   await browser?.close()
-  await t.stop()
-  if (failed || keep) console.log(`  sandbox: ${t.root}`)
+  await t.finish({ keep: failed || keep })
 }
 
 process.exit(failed ? 1 : 0)

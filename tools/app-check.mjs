@@ -263,6 +263,8 @@ try {
   await git(checkout, 'init', '-q', '-b', 'main')
   await git(checkout, 'config', 'user.email', 'app-check@test')
   await git(checkout, 'config', 'user.name', 'app-check')
+  // Or a kept sandbox keeps a git daemon per worktree running, as in `harness.mjs`.
+  await git(checkout, 'config', 'core.fsmonitor', 'false')
   fs.writeFileSync(path.join(checkout, 'README.md'), '# app-check\n')
   await git(checkout, 'add', '-A')
   await git(checkout, 'commit', '-qm', 'base')

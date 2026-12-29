@@ -69,24 +69,28 @@ for (const file of files) {
   process.stdout.write(`  ${name} … `)
   let t
   let failed = false
+  const fail = (e) => {
+    failed = true
+    console.log('FAILED')
+    console.log(`    ${String(e.message ?? e).split('\n').join('\n    ')}`)
+  }
   try {
     t = await sandbox(mod.options ?? {})
     await mod.run(t)
+  } catch (e) {
+    fail(e)
+  }
+  // The sandbox is the evidence: its daemon log and its git state are the
+  // only account of what happened, so a failure keeps it.
+  try {
+    await t?.finish({ keep: failed || keep })
+  } catch (e) {
+    fail(e)
+  }
+  if (failed) failures.push(name)
+  else {
     console.log(`ok (${Date.now() - started}ms)`)
     pass++
-  } catch (e) {
-    failed = true
-    failures.push(name)
-    console.log('FAILED')
-    console.log(`    ${String(e.message ?? e).split('\n').join('\n    ')}`)
-  } finally {
-    if (t) {
-      await t.stop()
-      // The sandbox is the evidence: its daemon log and its git state are the
-      // only account of what happened, so a failure keeps it.
-      if (failed || keep) console.log(`    sandbox: ${t.root}`)
-      else t.cleanup()
-    }
   }
 }
 

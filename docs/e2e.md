@@ -66,7 +66,11 @@ Each flow gets its own sandbox, its own port (asked of the kernel, not guessed)
 and its own daemon. They run one at a time on purpose: the point is a readable
 failure, and several daemons racing for CPU makes the timeouts the flaky part. A
 failing flow keeps its sandbox and prints the path — the daemon log and the git
-state in it are the whole account of what happened.
+state in it are the whole account of what happened. An interrupted run deletes its
+sandbox, unless `--keep`.
+
+`core.fsmonitor` is off in the sandbox's repo, and `finish` fails a flow that leaves a
+`git fsmonitor--daemon` watching a tree in its own sandbox. It looks nowhere else.
 
 ## Writing one
 

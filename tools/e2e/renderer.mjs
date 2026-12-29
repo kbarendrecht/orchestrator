@@ -49,6 +49,7 @@ try {
   // without this every pane there reads `renderer=dom`, and the check fails on
   // the runner rather than on the page.
   browser = await chromium.launch({
+    handleSIGINT: false,
     channel: 'chrome',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
   })
@@ -132,9 +133,7 @@ try {
   console.error(`  FAIL  ${String(e.message ?? e)}`)
 } finally {
   if (browser) await browser.close()
-  await t.stop()
-  if (failed || keep) console.log(`  sandbox: ${t.root}`)
-  else t.cleanup()
+  await t.finish({ keep: failed || keep })
 }
 
 console.log(failed ? '\nrenderer-check: FAILED' : '\nrenderer-check: ok')

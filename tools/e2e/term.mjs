@@ -73,7 +73,7 @@ async function main() {
     const { session } = await t.api('POST', '/api/worktree', { name: 'term' })
     await t.settled(session)
 
-    browser = await chromium.launch({ channel: 'chrome', args: ['--no-sandbox'] })
+    browser = await chromium.launch({ channel: 'chrome', handleSIGINT: false, args: ['--no-sandbox'] })
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
     page.on('pageerror', (e) => console.error('    page error:', e.message))
     await page.addInitScript(OBSERVE_SOCKETS)
@@ -216,9 +216,7 @@ async function main() {
     console.error('  terminal e2e: FAILED\n   ', String(e.message ?? e))
   } finally {
     if (browser) await browser.close()
-    await t.stop()
-    if (failed || keep) console.log(`    sandbox: ${t.root}`)
-    else t.cleanup()
+    await t.finish({ keep: failed || keep })
   }
   process.exit(failed ? 1 : 0)
 }

@@ -174,6 +174,41 @@ export function deadPid() {
   throw new Error('could not find a pid that is not in use')
 }
 
+/** Stop every `git fsmonitor--daemon` watching a tree under `root`, and name the trees.
+ *
+ *  Found through the socket each one keeps in its git dir, never through a process
+ *  list, so a daemon on a real repo is neither counted nor stopped. */
+function stopFsmonitors(root) {
+  const sockets = spawnSync('find', [root, '-name', 'fsmonitor--daemon.ipc'], { encoding: 'utf8' })
+  return sockets.stdout.split('\n').filter(Boolean).flatMap((socket) => {
+    const gitDir = path.dirname(socket)
+    // A linked worktree's git dir names its tree in `gitdir`; main's sits inside its tree.
+    const link = path.join(gitDir, 'gitdir')
+    const tree = path.dirname(fs.existsSync(link) ? fs.readFileSync(link, 'utf8').trim() : gitDir)
+    const ask = (verb) => spawnSync('git', ['fsmonitor--daemon', verb], { cwd: tree, env: cleanEnv })
+    // A killed daemon leaves its socket behind, so the file alone proves nothing.
+    if (ask('status').status !== 0) return []
+    ask('stop')
+    return [tree]
+  })
+}
+
+/** The `finish` of every sandbox still open, for a run that is interrupted. */
+const open = new Set()
+let interrupted = false
+
+/* `once`, so a second Ctrl-C still ends a teardown that hangs. A browser flow has to
+   launch with `handleSIGINT: false`, or Playwright exits the process before this is done. */
+for (const [signal, code] of /** @type {const} */ ([['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]])) {
+  process.once(signal, async () => {
+    interrupted = true
+    const keep = process.argv.includes('--keep')
+    const ends = await Promise.allSettled([...open].map((finish) => finish({ keep })))
+    for (const end of ends) if (end.status === 'rejected') console.error(end.reason.message)
+    process.exit(code)
+  })
+}
+
 /**
  * Build a sandbox and start a daemon in it.
  *
@@ -235,6 +270,8 @@ export async function sandbox({
   // What the daemon's clock says when it starts, `HH:MM:SS`; unset is this machine's.
   clock = '',
 } = {}) {
+  // The flow that was interrupted ends in an error, and the runner would start the next.
+  if (interrupted) await new Promise(() => {})
   /* **Resolved, not just made.** `$TMPDIR` on macOS is under `/var`, which is a
      symlink into `/private`, so a sandbox path handed to the daemon comes back
      canonicalised and every flow that compares one against its own copy fails on a
@@ -261,6 +298,9 @@ export async function sandbox({
   git(root, ['init', '-q', '-b', 'main', 'repo'])
   git(dirs.repo, ['config', 'user.email', 'e2e@test'])
   git(dirs.repo, ['config', 'user.name', 'e2e'])
+  // Said here because your own `~/.gitconfig` may turn it on, and then git leaves a
+  // daemon per worktree behind that outlives the run.
+  git(dirs.repo, ['config', 'core.fsmonitor', 'false'])
   fs.writeFileSync(path.join(dirs.repo, 'README.md'), '# fixture\n')
   git(dirs.repo, ['add', '-A'])
   git(dirs.repo, ['commit', '-qm', 'base'])
@@ -379,11 +419,12 @@ export async function sandbox({
     const log = fs.openSync(logPath, 'a')
     if (clockNow) env.TZ = zone()
     const proc = spawn(DAEMON, [], { env, stdio: ['ignore', log, log] })
-    const token = await until('the daemon to print its token', () => {
+    // Before the wait, so a daemon that never answers is still one `stop` can end.
+    live = { proc, log, token: '' }
+    live.token = await until('the daemon to print its token', () => {
       const out = fs.readFileSync(logPath, 'utf8').slice(from)
       return out.match(/token=([a-z0-9]+)/)?.[1]
     }, { timeout: 15_000 })
-    live = { proc, log, token }
   }
 
   async function stop() {
@@ -413,7 +454,27 @@ export async function sandbox({
     // every flow — 5s each, which is how a 47s suite billed 102s.
   }
 
-  await start()
+  /** End the sandbox: stop the daemon, fail on a git daemon left behind, and delete the
+   *  folder unless there is something in it to read. Once, whoever asks first. */
+  let ending
+  const finish = ({ keep = false } = {}) => ending ??= (async () => {
+    await stop()
+    const leaked = stopFsmonitors(root)
+    if (keep || leaked.length) console.log(`    sandbox: ${root}`)
+    else fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    open.delete(finish)
+    if (leaked.length) {
+      throw new Error(`git fsmonitor--daemon was left running in:\n${leaked.join('\n')}`)
+    }
+  })()
+  open.add(finish)
+
+  try {
+    await start()
+  } catch (e) {
+    await finish({ keep: true })
+    throw e
+  }
 
   const base = `http://127.0.0.1:${port}`
   /** The API, with the four things that bite when driving it by hand already
@@ -571,7 +632,6 @@ export async function sandbox({
     /** The time the daemon's clock says at its next start, on the same day. */
     setClock: (hhmmss) => { clockNow = hhmmss },
 
-    /** Kept on failure so there is something to read; removed otherwise. */
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+    finish,
   }
 }
