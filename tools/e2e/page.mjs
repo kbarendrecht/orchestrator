@@ -5660,6 +5660,57 @@ try {
     await page.keyboard.press('ArrowLeft')
     check(await page.frames().find((f) => f.url().endsWith('/flow.html'))?.evaluate(() => getComputedStyle(document.documentElement).overflow) !== 'visible', 'and a diagram has no bars of its own')
 
+    // A screenshot stands over the code, zoomed to its part, and the code still fits.
+    await page.screenshot({ path: path.join(plans, 'review/77/list.png') })
+    const seenAt = { show: '.plan/review/77/list.png', caption: 'The list, after this change', area: [70, 10, 12, 6] }
+    await write({ do: 'chapters', chapters: [...chapters.slice(0, 2), { ...chapters[2], shot: seenAt }] })
+    for (const [width, height] of [[1200, 700], [1400, 900], [1500, 950]]) {
+      await page.setViewportSize({ width, height })
+      await back()
+      await page.waitForSelector(`${pane} .rf-page.on`, { timeout: 5000 })
+      await page.keyboard.press('ArrowRight')
+      await page.waitForSelector(`${pane} .rf-ln`, { timeout: 5000 })
+      // Too low for both: its caption alone, and the code has the room.
+      if (height === 700) {
+        const low = [await page.textContent(`${pane} .rv-look .rv-fold`), await over()]
+        check(low.join() === `${seenAt.caption},`, `in a low window the screenshot waits behind its caption, got ${low}`)
+        await page.click(`${pane} .rv-look .rv-fold`)
+      }
+      const drawn = await page.waitForSelector(`${pane} .rv-shot[data-loaded]`, { timeout: 5000 }).then(() => true, () => false)
+      check(drawn, `the screenshot is over the code at ${width}x${height}`)
+      if (!drawn || height === 700) continue
+      const at = await page.$eval(`${pane} .rv-shot`, (b) => {
+        const [box, spot] = [b, /** @type {Element} */ (b.querySelector('.rv-spot'))].map((e) => e.getBoundingClientRect())
+        const code = document.querySelector('#reviewpane .rf-code')?.getBoundingClientRect()
+        return !!box && !!spot && !!code && spot.width > 0 && spot.left >= box.left && spot.right <= box.right
+          && spot.top >= box.top && spot.bottom <= box.bottom && box.bottom < code.top
+      })
+      check(at, 'with the part it is about in sight')
+      const bad = /** @type {string[]} */ ([])
+      const seen = []
+      for (let n = 1; n < 30; n++) {
+        await page.waitForTimeout(80)
+        const o = await over()
+        if (o) bad.push(`block ${n}: ${o}`)
+        seen.push(...(await lines()).split(','))
+        if (process.env.REVIEW_SHOT && n === 1) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-shot-${width}.png` })
+        if (!(await rows()).startsWith('Next block')) break
+        await page.keyboard.press('ArrowRight')
+      }
+      check(!bad.length && seen.length === 60, `every block fits under it, got ${bad.join('; ') || 'no overflow'} and ${seen.length} rows`)
+    }
+    const tall = () => page.$eval(`${pane} .rv-shot`, (b) => b.clientHeight)
+    const small = await tall()
+    await page.click(`${pane} .rv-shot`)
+    check(await tall() > small, 'a press shows the whole screenshot')
+    if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-shot-whole.png` })
+    await page.click(`${pane} .rv-shot`)
+    check(await tall() === small && await page.evaluate(() => document.activeElement?.id) === 'reviewpane', 'and another the part again, with the keys back')
+    await page.setViewportSize(was)
+    await write({ do: 'chapters', chapters })
+    await page.waitForSelector(`${pane} .rv-shot`, { state: 'detached', timeout: 5000 })
+    check(true, 'and a chapter without one has none')
+
     // An answer draws too, beside the chapter and without touching what is there.
     await back()
     await page.waitForSelector(`${pane} .rf-pic`, { timeout: 5000 })

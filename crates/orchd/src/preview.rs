@@ -305,7 +305,7 @@ pub struct MediaQuery {
 
 /// The type of a file the pane shows through an element of its own, an `<img>` or
 /// an `<audio>`, or `None` for one it reads as text.
-fn media_type(rel: &str) -> Option<&'static str> {
+pub(crate) fn media_type(rel: &str) -> Option<&'static str> {
     let kind = content_type(rel);
     (kind.starts_with("image/") || kind.starts_with("audio/")).then_some(kind)
 }
@@ -406,7 +406,7 @@ fn range_of(header: Option<&str>, total: u64) -> Asked {
 /// element in WebKit, and which is how a seek reads only the part it lands on.
 ///
 /// A HEAD reads nothing: the page's underline check is one per printed path.
-async fn media_answer(
+pub(crate) async fn media_answer(
     kind: &'static str,
     at: Option<std::path::PathBuf>,
     method: &Method,

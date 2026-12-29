@@ -82,6 +82,36 @@ fn around(at: &str) -> Option<Place> {
     })
 }
 
+/// The image of a chapter's shot. The board has its path, so the page names a chapter and
+/// never a file. It may stand behind a link, as a `.plan` that worktrees share.
+pub async fn shot(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<CodeQuery>,
+    method: axum::http::Method,
+    asked: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    let Ok((at, board)) = board_at(&app, id).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let shot = board.chapters.get(q.chapter).and_then(|c| c.shot.as_ref());
+    let Some((show, kind)) =
+        shot.and_then(|s| Some((s.show.clone(), crate::preview::media_type(&s.show)?)))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let found = crate::proc::run_blocking("finding a chapter's shot", move || {
+        // Again, for a file that changed since the board was written.
+        let rel = crate::review_tab::image_in(&at, &show).ok()?;
+        let real = std::fs::canonicalize(at.join(rel)).ok()?;
+        let in_git = real.components().any(|c| c.as_os_str() == ".git");
+        (!in_git).then_some(real)
+    })
+    .await;
+    crate::preview::media_answer(kind, found.ok().flatten(), &method, &asked).await
+}
+
 /// One chapter's code, or a finding's, cut from the PR's own diff.
 pub async fn code(
     State(app): State<Arc<AppState>>,
@@ -257,6 +287,10 @@ pub async fn agent_write(
                     if let Some(show) = &mut c.show {
                         *show = crate::refine::page_in(&cwd, show)
                             .map_err(|e| format!("chapter {i}: {e}"))?;
+                    }
+                    if let Some(shot) = &mut c.shot {
+                        shot.show = crate::review_tab::image_in(&cwd, &shot.show)
+                            .map_err(|e| format!("chapter {i}'s shot: {e}"))?;
                     }
                 }
                 Ok::<_, String>(list)

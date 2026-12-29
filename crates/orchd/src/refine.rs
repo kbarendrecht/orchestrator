@@ -449,6 +449,16 @@ pub(crate) fn check_chart(c: &Chart) -> Result<(), String> {
 /// leaves the directory — the card is served from the worktree, and a path out of it
 /// would be a way to put any file on the machine in front of the page.
 pub(crate) fn page_in(cwd: &Path, asked: &str) -> Result<String, String> {
+    file_in(cwd, asked, &["html", "htm"], "an .html file")
+}
+
+/// The same for a file with one of `kinds` as its extension, which `what` names.
+pub(crate) fn file_in(
+    cwd: &Path,
+    asked: &str,
+    kinds: &[&str],
+    what: &str,
+) -> Result<String, String> {
     let asked = asked.trim();
     if asked.is_empty() {
         return Err("no file named".into());
@@ -474,9 +484,9 @@ pub(crate) fn page_in(cwd: &Path, asked: &str) -> Result<String, String> {
     }
     if !rel
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+        .is_some_and(|e| kinds.iter().any(|k| e.eq_ignore_ascii_case(k)))
     {
-        return Err(format!("{asked} is not an .html file"));
+        return Err(format!("{asked} is not {what}"));
     }
     if !cwd.join(&rel).is_file() {
         return Err(format!("{asked} does not exist in this session's worktree"));

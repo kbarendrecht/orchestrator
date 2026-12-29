@@ -47,6 +47,64 @@ const MAX_REASON: usize = 160;
 const MAX_STEP: usize = 280;
 const MAX_CHECK: usize = 140;
 pub const MAX_ROWS: usize = 90;
+const MAX_CAPTION: usize = 80;
+/// What a webview draws and a screenshot is.
+const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+
+/// Where a chapter's code is seen in the running thing: an image, which is what any kind
+/// of project can give, and the part of it that this is about.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts", rename = "ReviewShot")
+)]
+pub struct Shot {
+    /// An image in the worktree.
+    pub show: String,
+    /// What it is a picture of, and of which side: before or after the change.
+    pub caption: String,
+    /// Left, top, width and height of the part, in percent of the image.
+    #[serde(default)]
+    pub area: Option<[f64; 4]>,
+}
+
+impl Shot {
+    fn check(&self) -> Result<(), String> {
+        text("caption", &self.caption, true)?;
+        short("caption", &self.caption, MAX_CAPTION)?;
+        if let Some([x, y, w, h]) = self.area {
+            // A hair over, for numbers that were rounded.
+            let inside = x >= 0.0 && y >= 0.0 && x + w <= 100.5 && y + h <= 100.5;
+            if !(inside && w > 0.0 && h > 0.0) {
+                return Err("area is left, top, width and height in percent of the image".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Check the image of a shot as [`crate::refine::page_in`] does a page. By its first bytes
+/// too: a download that needed a login is a page with an image's name.
+pub fn image_in(cwd: &Path, asked: &str) -> Result<String, String> {
+    use std::io::Read;
+    let rel = crate::refine::file_in(cwd, asked, &IMAGES, "a png, jpg, webp or gif")?;
+    let mut head = Vec::new();
+    std::fs::File::open(cwd.join(&rel))
+        .and_then(|f| f.take(12).read_to_end(&mut head))
+        .map_err(|e| format!("{asked} cannot be read: {e}"))?;
+    let known = head.starts_with(b"\x89PNG")
+        || head.starts_with(b"\xff\xd8\xff")
+        || head.starts_with(b"GIF8")
+        || (head.starts_with(b"RIFF") && head.ends_with(b"WEBP"));
+    if !known {
+        return Err(format!(
+            "{asked} holds no image; look at what was saved there"
+        ));
+    }
+    Ok(rel)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +137,9 @@ pub struct Chapter {
     pub show: Option<String>,
     #[serde(default)]
     pub chart: Option<crate::refine::Chart>,
+    /// Over the code, on the same step.
+    #[serde(default)]
+    pub shot: Option<Shot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -451,6 +512,15 @@ pub fn check_chapters(chapters: &[Chapter], rest: &str, again: bool) -> Result<(
             return Err(format!(
                 "chapter {i} has more than one of before/now, show and chart; keep the one that shows it best"
             ));
+        }
+        if let Some(shot) = &c.shot {
+            shot.check()
+                .map_err(|e| format!("chapter {i}'s shot: {e}"))?;
+            if visuals.contains(&true) || c.places.is_empty() {
+                return Err(format!(
+                    "chapter {i} has a shot, which goes over its code: give places, and no other visual"
+                ));
+            }
         }
         if let Some(chart) = &c.chart {
             crate::refine::check_chart(chart).map_err(|e| format!("chapter {i}'s chart {e}"))?;
@@ -873,7 +943,39 @@ mod tests {
             choices: Vec::new(),
             show: None,
             chart: None,
+            shot: None,
         }
+    }
+
+    #[test]
+    fn a_shot_goes_over_code_and_is_an_image() {
+        let mut c = chapter("list");
+        c.shot = Some(Shot {
+            show: "a.png".into(),
+            caption: "the list, after".into(),
+            area: Some([10.0, 20.0, 30.0, 5.0]),
+        });
+        let says = |c: &Chapter| check_chapters(&[chapter("why"), c.clone()], "", false);
+        assert!(says(&c).unwrap_err().contains("over its code"));
+        c.places = vec![serde_json::from_str(r#"{"path":"a.html"}"#).unwrap()];
+        assert_eq!(says(&c), Ok(()));
+        let mut wide = c.clone();
+        wide.shot.as_mut().unwrap().area = Some([90.0, 0.0, 30.0, 5.0]);
+        assert!(says(&wide).unwrap_err().contains("in percent"));
+        c.show = Some("flow.html".into());
+        assert!(says(&c).unwrap_err().contains("no other visual"));
+
+        let cwd = std::env::temp_dir().join(format!("orchd-shot-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("a.png"), b"\x89PNG\r\n\x1a\nrest").unwrap();
+        std::fs::write(cwd.join("login.png"), "<!doctype html>").unwrap();
+        assert_eq!(image_in(&cwd, "a.png").unwrap(), "a.png");
+        assert!(image_in(&cwd, "login.png")
+            .unwrap_err()
+            .contains("no image"));
+        assert!(image_in(&cwd, "../a.png").unwrap_err().contains("leaves"));
+        assert!(image_in(&cwd, "a.svg").unwrap_err().contains("not a png"));
+        let _ = std::fs::remove_dir_all(&cwd);
     }
 
     /// The first page is read before any code, so what makes it long is refused.

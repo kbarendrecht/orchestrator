@@ -1599,6 +1599,16 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-reason{margin-top:2px;line-height:1.5;color:var(--dim)}
 .rv-quiet{font-size:var(--t-meta);color:var(--faint-solid)}
 .rv-lines{min-width:100%}
+/* A step under the words, so more of a chapter fits on one screen. */
+.reviewpane .rf-codebody{font-size:var(--t-meta)}
+/* Where the code is seen: a part of a screenshot, and the whole of it on a press. */
+.rv-shotcol{display:flex;flex-direction:column;gap:8px}
+.rv-shot{position:relative;display:block;width:100%;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--surface);cursor:zoom-in}
+.rv-shot[aria-pressed="true"]{cursor:zoom-out}
+.rv-shot img{position:absolute;top:0;left:0;max-width:none;transform-origin:0 0;visibility:hidden}
+.rv-shot[data-loaded] img{visibility:visible}
+.rv-spot{position:absolute;box-sizing:border-box;border:2px solid var(--work);border-radius:4px;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+.rv-shot:not([data-loaded]) .rv-spot,.rv-spot[hidden]{display:none}
 /* Wrapped, because a line you have to scroll for is one you do not read. */
 .reviewpane .rf-ln{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
 .reviewpane .rf-src{min-width:0;padding-left:var(--hang,0px);text-indent:calc(-1 * var(--hang,0px))}

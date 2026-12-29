@@ -424,7 +424,12 @@ chapters  Every chapter so far, in order; a later call replaces them all.
   A chapter can have one visual under its text. Chapter 0 has before and now, or this:
      "show": ".plan/review/77/flow.html"    a diagram, drawn as `orch refine --help` says
      "chart": {"source": "...", "bars": [...]}    numbers you measured, the same as there
-  A diagram you changed needs a new file name, or the tab keeps the old one.
+  A chapter whose code is seen on a screen takes a screenshot over the code instead:
+     "shot": {"show": ".plan/review/77/list.png",    png, jpg, webp or gif
+              "caption": "the list, after this change",    80 characters
+              "area": [62, 18, 30, 8]}    left, top, width, height of the part the code is
+                                  about, in percent of the image; the tab zooms in on it
+  A visual you changed needs a new file name, or the tab keeps the old one.
   The app takes the code from the PR's diff, so quote none. `from` and `to` are
   new-side lines, the old side's with "old": true; without them it is the whole file.
   Up to 7 chapters, and 90 lines of code in one: only what its check is judged by. The

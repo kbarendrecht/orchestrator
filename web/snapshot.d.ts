@@ -655,7 +655,11 @@ choices: Array<ReviewOption>,
 /**
  * A page in the worktree that draws this step, as a refinement's question has.
  */
-show: string | null, chart: RefineChart | null, };
+show: string | null, chart: RefineChart | null, 
+/**
+ * Over the code, on the same step.
+ */
+shot: ReviewShot | null, };
 
 /**
  * One inline comment, in the words that go out.
@@ -742,6 +746,24 @@ to: string,
  * The GitHub id of the comment it answers.
  */
 comment_id: number, body: string, resolve: boolean, };
+
+/**
+ * Where a chapter's code is seen in the running thing: an image, which is what any kind
+ * of project can give, and the part of it that this is about.
+ */
+export type ReviewShot = { 
+/**
+ * An image in the worktree.
+ */
+show: string, 
+/**
+ * What it is a picture of, and of which side: before or after the change.
+ */
+caption: string, 
+/**
+ * Left, top, width and height of the part, in percent of the image.
+ */
+area: [number, number, number, number] | null, };
 
 /**
  * What the snapshot carries.

@@ -867,6 +867,7 @@ fn daemon_router(app: Arc<AppState>) -> Router {
         // The Review tab: the page reads it and speaks on it; the agent writes it.
         .route("/api/session/:id/review", get(review_tab_api::read))
         .route("/api/session/:id/review/code", get(review_tab_api::code))
+        .route("/api/session/:id/review/shot", get(review_tab_api::shot))
         .route("/api/session/:id/review/say", post(review_tab_api::say))
         .route("/api/session/:id/review/done", post(review_tab_api::done))
         .route(

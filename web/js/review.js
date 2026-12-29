@@ -244,17 +244,42 @@ function sizes(/** @type {FileDiff} */ f) {
 
 const cutUp = /** @type {WeakMap<FileDiff[], { key: string, out: FileDiff[][] }>} */ (new WeakMap());
 
+/** Beside this much of the room for code, a screenshot is worth its place. */
+const SHOT = { part: 0.45, least: 90, most: 340 };
+let shotRoom = { key: '', h: 0 };
+
+/** How tall the chapter's screenshot is, and 0 when it has none or the window is too low,
+ *  where only its caption stands and a press opens it.
+ *  From the window and not from the image, so the code is cut before that has loaded, and
+ *  it stays the same from one block to the next. */
+function shotFor(/** @type {import('../snapshot').ReviewChapter} */ c, /** @type {Place} */ me) {
+  if (!c.shot) return 0;
+  const pane = $('reviewpane');
+  const key = JSON.stringify([pane.clientWidth, pane.clientHeight, c.title, c.check, c.text, me.more.has(me.at)]);
+  if (shotRoom.key !== key) {
+    const free = room(words(c, me.at, false), c.check);
+    const line = () => { const l = el('div', 'rf-ln'); l.append(el('span', 'rf-no', '1'), el('span', 'rf-src', 'x')); return l; };
+    const code = measure([shotSay(c.shot.caption), codeBox('x', Array.from({ length: FEWEST }, line))]).height;
+    const h = Math.round(Math.min(SHOT.most, free * SHOT.part, free - code - 24));
+    shotRoom = { key, h: h < SHOT.least ? 0 : h };
+  }
+  return shotRoom.h;
+}
+
 /** A chapter's code in blocks that fit the window: one when it all does, and long hunks
  *  cut at an empty line where there is one. The first has the chapter's text over it. */
 function blocks(/** @type {ReturnType<typeof codeFor>} */ code, /** @type {import('../snapshot').ReviewChapter} */ c, /** @type {Place} */ me) {
   if (!Array.isArray(code) || !code.length) return [];
   const pane = $('reviewpane');
   const under = !(c.show || c.chart);
-  const key = JSON.stringify([pane.clientWidth, pane.clientHeight, c.title, c.check, under && c.text, me.more.has(me.at)]);
+  const key = JSON.stringify([pane.clientWidth, pane.clientHeight, c.title, c.check, under && c.text, me.more.has(me.at), c.shot]);
   const known = cutUp.get(code);
   if (known?.key === key) return known.out;
-  const later = room(words(c, me.at, true), c.check);
-  const first = under ? room(words(c, me.at, false), c.check) : later;
+  const shot = shotFor(c, me);
+  // Its caption, and the gaps around the two.
+  const taken = c.shot ? shot + measure([shotSay(c.shot.caption)]).height + (shot ? 24 : 14) : 0;
+  const later = room(words(c, me.at, true), c.check) - taken;
+  const first = under ? room(words(c, me.at, false), c.check) - taken : later;
   const out = /** @type {FileDiff[][]} */ ([]);
   let left = 0;
   for (const f of code) {
@@ -276,7 +301,7 @@ function blocks(/** @type {ReturnType<typeof codeFor>} */ code, /** @type {impor
     if (!f.hunks.length) put([], 0);
     for (const h of f.hunks) {
       for (let from = 0; from < h.rows.length;) {
-        const most = Math.max((out.length ? later : first) - frame, FEWEST * one);
+        const most = Math.max((out.length ? later : first) - frame, (c.shot ? 2 : FEWEST) * one);
         let [to, tall, empty] = [from, 0, 0];
         for (let r = h.rows[to]; r && (to === from || tall + of(r) <= most); r = h.rows[to]) {
           tall += of(r);
@@ -437,7 +462,10 @@ function paint() {
   const brief = walk.i > 0 && !!c;
   part('rv-say', [me.at, c, b?.again, brief, !!f, me.more.has(me.at)], () => (c || f ? words(c, me.at, brief) : []));
   const drawnOne = walk.up === 'look' && (c?.show || c?.chart) ? c : null;
-  part('rv-look', drawnOne && [s.id, b?.head, me.at, drawnOne], () => (drawnOne ? look(s, me.at, drawnOne) : []));
+  const shot = c?.shot && (block !== null || walk.up === 'look') ? c.shot : null;
+  const high = c && shot ? shotFor(c, me) : 0;
+  part('rv-look', drawnOne ? [s.id, b?.head, me.at, drawnOne] : shot && [s.id, b?.head, me.at, shot, high, size[0]],
+    () => (drawnOne ? look(s, me.at, drawnOne) : shot ? [high ? shotEl(s.id, me.at, shot, high) : shotFold(s.id, me.at, shot)] : []));
   const beside = b && f ? codeFor(s.id, b, me.at, f) : null;
   const live = [s.alive, s.state.state, s.queue.waiting, s.queue.sent, keepsReady(s.id)];
   part('rv-more', [b && { ...b, chat: 0, version: 0, questions: 0 }, page, code, beside, size, b?.chapters.length ? 0 : live, me.more.has(me.at), state.again, state.rest], () => {
@@ -632,6 +660,70 @@ function look(/** @type {SessionView} */ s, /** @type {number} */ at, /** @type 
   const picture = pictureFor(s, { id: `chapter ${at}`, round: 0, show: null, focus: null, options: [{ show: c.show }] }, pictureRoom);
   showAnswer(0);
   return picture ? [picture] : [];
+}
+
+const shotSay = (/** @type {string} */ caption) => el('div', 'rv-quiet', caption);
+
+/** How far a screenshot may be blown up, and the room around the part it is about. */
+const ZOOM = 1.25;
+const AROUND = 48;
+
+/** Where the code is seen: the part of the screenshot it is about, with a line around it.
+ *  A press shows the whole image, and another the part again. */
+function shotEl(/** @type {string} */ id, /** @type {number} */ at, /** @type {import('../snapshot').ReviewShot} */ shot, /** @type {number} */ high) {
+  const col = el('div', 'rv-shotcol');
+  const box = col.appendChild(el('button', 'rv-shot'));
+  box.type = 'button';
+  box.setAttribute('aria-pressed', 'false');
+  box.setAttribute('aria-label', `Show the whole screenshot: ${shot.caption}`);
+  box.style.height = `${high}px`;
+  const img = /** @type {HTMLImageElement} */ (box.appendChild(el('img')));
+  const spot = box.appendChild(el('span', 'rv-spot'));
+  img.alt = shot.caption;
+  img.draggable = false;
+  const fit = () => {
+    const [W, H] = [img.naturalWidth, img.naturalHeight];
+    const width = box.clientWidth;
+    if (!W || !H || !width) return;
+    const whole = box.getAttribute('aria-pressed') === 'true';
+    const [x, y, w, h] = (shot.area ?? [0, 0, 100, 100]).map((n, i) => (n / 100) * (i % 2 ? H : W));
+    // Never narrower than the box, so the part has the screen around it and no empty edge.
+    const zoom = whole || !shot.area ? width / W
+      : Math.max(width / W, Math.min(ZOOM, (width - 2 * AROUND) / (w ?? W), (high - 2 * AROUND) / (h ?? H)));
+    const tall = whole ? H * zoom : Math.min(high, H * zoom);
+    const keep = (/** @type {number} */ want, /** @type {number} */ most) => Math.max(0, Math.min(want, most));
+    const left = whole ? 0 : keep(((x ?? 0) + (w ?? W) / 2) * zoom - width / 2, W * zoom - width);
+    const top = whole || !shot.area ? 0 : keep(((y ?? 0) + (h ?? H) / 2) * zoom - tall / 2, H * zoom - tall);
+    box.style.height = `${tall}px`;
+    img.style.width = `${W * zoom}px`;
+    img.style.transform = `translate(${-left}px, ${-top}px)`;
+    spot.hidden = !shot.area;
+    Object.assign(spot.style, {
+      left: `${(x ?? 0) * zoom - left}px`, top: `${(y ?? 0) * zoom - top}px`,
+      width: `${(w ?? 0) * zoom}px`, height: `${(h ?? 0) * zoom}px`,
+    });
+    box.dataset.loaded = '1';
+  };
+  img.onload = fit;
+  img.onerror = () => { box.replaceWith(shotSay('The screenshot could not be read.')); };
+  box.onclick = () => {
+    box.setAttribute('aria-pressed', String(box.getAttribute('aria-pressed') !== 'true'));
+    fit();
+    $('reviewpane').focus({ preventScroll: true });
+  };
+  // The name is in it, so another image is not the one the webview still has.
+  img.src = `${endpoint(id).base}/api/session/${id}/review/shot?chapter=${at}&of=${encodeURIComponent(shot.show)}`;
+  col.appendChild(shotSay(shot.caption));
+  return col;
+}
+
+/** The screenshot in a window too low for it and the code: asked for, it takes its room. */
+function shotFold(/** @type {string} */ id, /** @type {number} */ at, /** @type {import('../snapshot').ReviewShot} */ shot) {
+  const b = el('button', 'rv-fold', shot.caption);
+  b.type = 'button';
+  b.title = 'Show the screenshot';
+  b.onclick = () => { b.replaceWith(shotEl(id, at, shot, SHOT.least * 2)); $('reviewpane').focus({ preventScroll: true }); };
+  return b;
 }
 
 function codeEls(/** @type {HTMLElement} */ col, /** @type {ReturnType<typeof codeFor>} */ code) {

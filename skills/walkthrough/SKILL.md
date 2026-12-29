@@ -91,12 +91,41 @@ They see **one visual at a time**, and it has to help answer the check. Decide p
 | the same moment going differently, on chapter 0 | `before` and `now` |
 | an amount: time, size, how often | `chart`, only from numbers the PR or you measured |
 | a few cases with their outcome | a table in `text` |
+| something you can see on a screen | `shot`: a screenshot over the code |
 | the exact condition, query or value | nothing, the code is the visual |
 
 Beside a diagram or a chart the code waits behind "Show the code"; still give `places`.
 Longer code is shown a block at a time, so every line you leave out is a press saved.
 Chapter 0 takes a diagram instead of `before` and `now` when the PR adds something new.
 A diagram that repeats the text's sentence is noise.
+
+### A screenshot
+
+For a chapter whose code draws or styles something the person can see, or decides what is
+on a screen. Not for chapter 0, and not for code that is only near a screen. **The chapters
+do not wait for it**: send them without, go on, and send the whole list again once you have
+one. Take the first of these that shows the spot:
+
+1. **An image in the PR's body or comments.** The rendered body has addresses that work
+   without a login: `gh api repos/<owner>/<repo>/pulls/<n> -H "Accept: application/vnd.github.html+json" --jq .body_html`.
+   An image that is a file in a repository comes through `gh api`.
+2. **The way this repo has to run or picture itself**: a skill, a script, a story book or a
+   screenshot test in its docs. Only when the PR's author is in the repo
+   (`author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`), because it runs their code.
+   Do what the docs say and no more, never on the database or the ports of an app that is
+   running, and stop what you started.
+3. **The dev server that runs already**: `orch refine capture <address of the screen> --out .plan/review/<n>/<name>`,
+   and then `.check/live.png` in that folder. It is about the project's `capture_url`; when
+   that is unset there is no dev server for you. It most likely runs another branch, so
+   this is how it looked before the change.
+
+None of them: no screenshot. **Never ask the person for an address, a login or an image.**
+
+Save it as `.plan/review/<n>/<name>.png` and **look at it before you send it**. A login page,
+an error, an empty list or another screen is no screenshot of this. `caption` says what it is
+and which side of the change, "the list, before this change", and `area` is the part the
+code is about, in percent of the image. Read it off the image, a little wide rather than
+narrow. When you cannot find the spot, leave the screenshot out.
 
 A diagram has at most about seven boxes, and its words fit in them. Name the real
 functions and files, use `mark` for what this PR adds or changes and `bad` for where it
