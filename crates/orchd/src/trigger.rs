@@ -834,16 +834,24 @@ pub struct QueueRow<'a> {
     pub review: &'a Review,
     /// Not waiting on its author.
     pub ready: bool,
+    /// Yours to review, as [`is_yours`] says.
+    pub yours: bool,
     /// A session is open in its review worktree.
     pub open: bool,
     /// A session of any kind is open about it.
     pub touched: bool,
 }
 
-impl QueueRow<'_> {
-    /// As [`Store::saw_reviews`] reads it.
-    fn asks_you(&self) -> bool {
-        self.review.asks_you != Some(false)
+/// Whether a review is yours to do. `every` is
+/// [`crate::config::ReviewsSource::every_row_waits`]: a queue somebody chose also holds
+/// reviews that nobody asked you for.
+///
+/// One you did is done until you are asked again, also when new commits bring it back.
+pub fn is_yours(r: &Review, every: bool) -> bool {
+    match r.asks_you {
+        Some(true) => true,
+        Some(false) if !every => false,
+        _ => !r.reviewed || r.needs_re_review,
     }
 }
 
@@ -1766,9 +1774,9 @@ impl Store {
         let mut fires = Vec::new();
         for r in &rows {
             // `None` is a command that does not say, whose rows are all work for you.
+            // It stays in `begun`: only a request takes it out.
             if r.asks_you == Some(false) {
                 seen.remove(&r.number);
-                self.begun.remove(&r.number);
                 continue;
             }
             let was = seen.insert(r.number, r.needs_re_review);
@@ -1780,8 +1788,11 @@ impl Store {
                 rules.match_all(&[Kind::ReviewRequested], &Subject::of_review(r), &mut fires);
             }
         }
-        forget_oldest(seen, |n| rows.iter().any(|r| r.number == *n));
-        self.begun.retain(|n| seen.contains_key(n));
+        let listed = |n: &u64| rows.iter().any(|r| r.number == *n);
+        forget_oldest(seen, listed);
+        for n in oldest_gone(self.begun.iter(), listed) {
+            self.begun.remove(&n);
+        }
         fires
     }
 
@@ -1791,10 +1802,13 @@ impl Store {
     /// **A condition that does not hold ends nothing here**: the review is still in the
     /// queue, and the next look asks again. One about a single review only passes that
     /// one over, and it does not count as waiting either.
+    ///
+    /// `blocked_count` is whether one that waits on its author counts too. It never starts.
     pub fn next_review(
         &mut self,
         rule: &Rule,
         rows: &[QueueRow],
+        blocked_count: bool,
         most: usize,
         f: &Facts,
         at_ms: u64,
@@ -1803,9 +1817,10 @@ impl Store {
         let open = rows.iter().filter(|r| r.open);
         self.begun.extend(open.map(|r| r.review.number));
         let base = trigger.base.as_deref();
-        let mut waiting: Vec<&Review> = rows
+        let waiting: Vec<&QueueRow> = rows
             .iter()
-            .filter(|r| r.ready && r.asks_you() && !self.begun.contains(&r.review.number))
+            .filter(|r| r.ready || blocked_count)
+            .filter(|r| r.yours && !self.begun.contains(&r.review.number))
             .filter(|r| base.is_none() || r.review.base_ref.as_deref() == base)
             .filter(|r| {
                 let of_it = Facts {
@@ -1815,7 +1830,6 @@ impl Store {
                 let subject = Subject::of_review(r.review);
                 rule.refuses(true, &of_it, Some(&subject)).is_none()
             })
-            .map(|r| r.review)
             .collect();
         if waiting.is_empty() {
             self.nothing_waits(rule.id);
@@ -1826,23 +1840,32 @@ impl Store {
         if count > u64::from(over) {
             self.piles.insert(rule.id);
         }
-        // Its author answered you, so it goes first and waits for no pile.
-        if !self.piles.contains(&rule.id) {
-            waiting.retain(|r| r.needs_re_review);
+        // What is left is for the authors, so this pile is worked off.
+        if !waiting.iter().any(|r| r.ready) {
+            self.piles.remove(&rule.id);
         }
-        let again = waiting.iter().find(|r| r.needs_re_review);
-        let Some(next) = again.or(waiting.first()).copied() else {
-            let verb = if count == 1 { "waits" } else { "wait" };
-            let why = format!(
-                "{} {verb}, it starts at {}",
-                plural(count, "review"),
-                u64::from(over) + 1
-            );
+        // Its author answered you, so it goes first and waits for no pile.
+        let pile = self.piles.contains(&rule.id);
+        let can_start = |r: &&QueueRow| r.ready && (pile || r.review.needs_re_review);
+        let rank = |r: &&Review| (!r.needs_re_review, r.asks_you == Some(false));
+        let ready = waiting.into_iter().filter(can_start).map(|r| r.review);
+        let Some(next) = ready.min_by_key(rank) else {
+            let waits = plural(count, "review") + if count == 1 { " waits" } else { " wait" };
+            let why = if count > u64::from(over) {
+                let whose = if count == 1 {
+                    "its author"
+                } else {
+                    "their authors"
+                };
+                format!("{waits} on {whose}")
+            } else {
+                format!("{waits}, it starts at {}", u64::from(over) + 1)
+            };
             self.hold(rule.id, &why, at_ms);
             return None;
         };
         // One you answered is done, also with its session still there.
-        let taken = rows.iter().filter(|r| r.open && r.asks_you()).count();
+        let taken = rows.iter().filter(|r| r.open && r.yours).count();
         if taken >= most {
             let is = if taken == 1 { "is" } else { "are" };
             let why = format!(
@@ -2288,11 +2311,19 @@ fn built_on(seen: &BTreeMap<u64, SeenPr>, upper: u64, lower: u64, text: Option<&
 
 /// Keep every number still listed, and the newest [`MAX_GONE`] of the rest.
 fn forget_oldest<T>(seen: &mut BTreeMap<u64, T>, listed: impl Fn(&u64) -> bool) {
-    let gone: Vec<u64> = seen.keys().filter(|n| !listed(n)).copied().collect();
-    let over = gone.len().saturating_sub(MAX_GONE);
-    for n in gone.into_iter().take(over) {
+    for n in oldest_gone(seen.keys(), listed) {
         seen.remove(&n);
     }
+}
+
+/// The numbers no longer listed, without the newest [`MAX_GONE`] of them.
+fn oldest_gone<'a>(
+    numbers: impl Iterator<Item = &'a u64>,
+    listed: impl Fn(&u64) -> bool,
+) -> Vec<u64> {
+    let mut gone: Vec<u64> = numbers.filter(|n| !listed(n)).copied().collect();
+    gone.truncate(gone.len().saturating_sub(MAX_GONE));
+    gone
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -2558,6 +2589,7 @@ mod tests {
             size: Some(12),
             labels: vec!["risk: low".into()],
             asks_you: requested,
+            reviewed: false,
         }
     }
 
@@ -3002,11 +3034,16 @@ mod tests {
         r
     }
 
-    /// Rows that ask for you, with nothing open.
+    /// The default queue, with nothing open.
     fn queued(all: &[Review]) -> Vec<QueueRow<'_>> {
+        rows_of(all, false)
+    }
+
+    fn rows_of(all: &[Review], every: bool) -> Vec<QueueRow<'_>> {
         let row = |review| QueueRow {
             review,
             ready: true,
+            yours: is_yours(review, every),
             open: false,
             touched: false,
         };
@@ -3018,7 +3055,18 @@ mod tests {
     }
 
     fn next(s: &mut Store, r: &Rule, rows: &[QueueRow], f: &Facts) -> Option<u64> {
-        s.next_review(r, rows, 2, f, 1)?.subject.map(|s| s.number)
+        let fire = s.next_review(r, rows, false, 2, f, 1)?;
+        fire.subject.map(|s| s.number)
+    }
+
+    /// [`next`] for a queue somebody chose, where every row counts.
+    fn next_of_all(s: &mut Store, r: &Rule, rows: &[QueueRow]) -> Option<u64> {
+        let fire = s.next_review(r, rows, true, 2, &Facts::default(), 1)?;
+        fire.subject.map(|s| s.number)
+    }
+
+    fn unasked(numbers: std::ops::RangeInclusive<u64>) -> Vec<Review> {
+        numbers.map(|n| review(n, Some(false))).collect()
     }
 
     fn why(s: &Store, r: &Rule) -> String {
@@ -3078,6 +3126,87 @@ mod tests {
         later[1].needs_re_review = true;
         assert_eq!(next(&mut s, &r, &queued(&later), &f), Some(6));
         assert_eq!(next(&mut s, &r, &queued(&later), &f), None);
+    }
+
+    #[test]
+    fn a_queue_somebody_chose_counts_every_row_and_the_default_only_requests() {
+        let r = waits_over(5, vec![]);
+        let all = unasked(1..=5);
+        let mut s = Store::default();
+        assert_eq!(next(&mut s, &r, &queued(&all), &Facts::default()), None);
+        assert_eq!(why(&s, &r), "", "nobody asked");
+        let mut rows = rows_of(&all, true);
+        rows[4].ready = false;
+        assert_eq!(next_of_all(&mut s, &r, &rows), None);
+        assert_eq!(why(&s, &r), "5 reviews wait, it starts at 6");
+
+        // Two places, also for reviews that nobody asked for.
+        let r = waits_over(1, vec![]);
+        for n in 0..2 {
+            assert_eq!(next_of_all(&mut s, &r, &rows), Some(n as u64 + 1));
+            rows[n].open = true;
+        }
+        assert_eq!(next_of_all(&mut s, &r, &rows), None);
+        assert_eq!(why(&s, &r), "2 reviews are open, finish one first");
+    }
+
+    #[test]
+    fn a_blocked_review_counts_and_never_starts() {
+        let r = waits_over(1, vec![]);
+        let all = unasked(1..=3);
+        let mut rows = rows_of(&all, true);
+        rows[0].ready = false;
+        rows[1].ready = false;
+        let mut s = Store::default();
+        assert_eq!(next_of_all(&mut s, &r, &rows), Some(3), "three wait");
+        assert_eq!(next_of_all(&mut s, &r, &rows), None);
+        assert_eq!(why(&s, &r), "2 reviews wait on their authors");
+        // The pile is worked off, so one that comes free waits for the next.
+        rows[1].ready = true;
+        assert_eq!(next_of_all(&mut s, &r, &rows[1..]), None);
+        assert_eq!(why(&s, &r), "1 review waits, it starts at 2");
+    }
+
+    #[test]
+    fn a_request_goes_before_a_review_nobody_asked_for() {
+        let r = waits_over(0, vec![]);
+        let mut all = unasked(1..=4);
+        all[2].asks_you = Some(true);
+        all[3].asks_you = Some(true);
+        all[3].needs_re_review = true;
+        let mut s = Store::default();
+        for n in [4, 3, 1, 2] {
+            assert_eq!(next_of_all(&mut s, &r, &rows_of(&all, true)), Some(n));
+        }
+    }
+
+    #[test]
+    fn a_review_you_closed_or_did_comes_back_only_on_a_request() {
+        let r = waits_over(0, vec![]);
+        let requested = rules(&[Kind::ReviewRequested]);
+        let mut all = unasked(1..=2);
+        all[1].reviewed = true;
+        let mut s = Store::default();
+        let mut poll = |all: &[Review]| {
+            let news = s.saw_reviews(&requested, all.iter()).len();
+            (news, next_of_all(&mut s, &r, &rows_of(all, true)))
+        };
+        assert_eq!(poll(&all), (0, Some(1)));
+        // Closed without a word, and also gone from the list for a while.
+        assert_eq!(poll(&all), (0, None));
+        assert_eq!(poll(&[]), (0, None));
+        assert_eq!(poll(&all), (0, None));
+        all[0].asks_you = Some(true);
+        assert_eq!(poll(&all), (1, Some(1)));
+        all[1].asks_you = Some(true);
+        all[1].needs_re_review = true;
+        assert_eq!(poll(&all), (1, Some(2)));
+        // Answered with its session still there, so it takes no place.
+        all[1] = Review {
+            reviewed: true,
+            ..review(2, Some(false))
+        };
+        assert!(!is_yours(&all[1], true));
     }
 
     #[test]

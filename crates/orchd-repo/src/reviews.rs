@@ -87,6 +87,11 @@ pub struct Review {
     #[serde(skip)]
     #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
     pub asks_you: Option<bool>,
+    /// Whether you reviewed it before, for the same rules. `false` when a configured
+    /// command does not say.
+    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "test-util"), ts(skip))]
+    pub reviewed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -554,6 +559,7 @@ fn row(n: &Value, viewer: &str, asked: &std::collections::HashSet<u64>) -> Revie
             .map(|c| c as u32),
         labels: crate::forge::github::label_names(n),
         asks_you: Some(requested || requested_of_you),
+        reviewed: reviewers.contains(viewer),
     }
 }
 
@@ -759,6 +765,9 @@ struct PrDoc {
     /// Names. A `Value` for the reason above.
     #[serde(default)]
     labels: Value,
+    /// `{ author, state }` each. A `Value` for the same reason.
+    #[serde(default)]
+    reviews: Value,
 }
 
 /// Takes the document by value: it holds every actionable and blocked row, and
@@ -773,7 +782,7 @@ fn parse(v: Value, repo: Option<&str>) -> Result<ReviewQueue> {
         rows.unwrap_or_default()
             .into_iter()
             .filter_map(|e| match serde_json::from_value::<EntryDoc>(e) {
-                Ok(d) => Some(review_of(d, repo)),
+                Ok(d) => Some(review_of(d, &doc.for_login, repo)),
                 // Dropped, but said: a silently vanishing row is the failure this
                 // pane exists to avoid, and the message names what the shape was.
                 Err(err) => {
@@ -783,17 +792,25 @@ fn parse(v: Value, repo: Option<&str>) -> Result<ReviewQueue> {
             })
             .collect()
     };
+    let actionable = entries("actionable", doc.actionable);
+    let blocked = entries("blocked", doc.blocked);
     Ok(ReviewQueue {
         login: doc.for_login,
-        actionable: entries("actionable", doc.actionable),
-        blocked: entries("blocked", doc.blocked),
+        actionable,
+        blocked,
         total: doc.total,
         skipped: doc.skipped,
     })
 }
 
-fn review_of(e: EntryDoc, repo: Option<&str>) -> Review {
+fn review_of(e: EntryDoc, login: &str, repo: Option<&str>) -> Review {
     let number = e.pr.number;
+    // A pending one is a draft that only its writer sees.
+    let yours = |r: &Value| {
+        let said = |key: &str| r.get(key).and_then(Value::as_str);
+        said("state") != Some("PENDING")
+            && said("author").is_some_and(|a| a.eq_ignore_ascii_case(login))
+    };
     let asks = [e.requested.as_bool(), e.team_requested.as_bool()];
     Review {
         number,
@@ -843,6 +860,11 @@ fn review_of(e: EntryDoc, repo: Option<&str>) -> Review {
             .filter_map(|l| l.as_str().map(str::to_string))
             .collect(),
         asks_you: (asks != [None, None]).then(|| asks.contains(&Some(true))),
+        reviewed: e
+            .pr
+            .reviews
+            .as_array()
+            .is_some_and(|all| all.iter().any(yours)),
     }
 }
 
@@ -875,6 +897,26 @@ mod tests {
         let team = row(r#","requested":false,"teamRequested":true"#);
         assert_eq!(team.asks_you, Some(true));
         assert_eq!(row(r#","requested":"yes""#).asks_you, None);
+    }
+
+    #[test]
+    fn a_command_says_whether_you_reviewed_a_row() {
+        let reviewed = |reviews: &str| {
+            let doc =
+                format!(r#"{{"forLogin":"me","actionable":[{{"pr":{{"number":1{reviews}}}}}]}}"#);
+            parse_t(v(&doc)).unwrap().actionable[0].reviewed
+        };
+        assert!(!reviewed(""));
+        assert!(!reviewed(r#","reviews":7"#));
+        assert!(!reviewed(
+            r#","reviews":[{"author":"ada","state":"APPROVED"}]"#
+        ));
+        assert!(!reviewed(
+            r#","reviews":[{"author":"me","state":"PENDING"}]"#
+        ));
+        assert!(reviewed(
+            r#","reviews":[{"author":"Me","state":"COMMENTED"}]"#
+        ));
     }
 
     fn v(s: &str) -> Value {
@@ -1653,9 +1695,10 @@ mod tests {
         let team = q.actionable.iter().find(|r| r.number == 11).expect("#11");
         assert_eq!(team.reviewers, 2, "two distinct humans");
         assert!(team.needs_re_review, "you are one of them");
+        assert!(team.reviewed);
         let fresh = q.actionable.iter().find(|r| r.number == 10).expect("#10");
         assert_eq!(fresh.reviewers, 0);
-        assert!(!fresh.needs_re_review);
+        assert!(!fresh.needs_re_review && !fresh.reviewed);
         assert_eq!(fresh.author, "dana");
         assert_eq!(fresh.checks.as_deref(), Some("SUCCESS"));
     }

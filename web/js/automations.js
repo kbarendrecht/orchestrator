@@ -1249,6 +1249,7 @@ function drawSettings(d, at, side) {
     if (it.type === 'review.waiting') {
       form.append(
         el('p', 'autohint', 'It starts when more reviews wait than this, and goes on until none does. With 0 there is always one ready. A review that is requested again goes first and does not wait for the number.'),
+        el('p', 'autohint', 'It counts what the review pane shows, as set in Settings under Reviews. With the default queue it counts only the reviews that ask for you or your team.'),
         el('p', 'autohint', 'How many are open at once is in Settings, under Reviews. A review you close without posting does not come back until it is requested again.'),
       );
     }

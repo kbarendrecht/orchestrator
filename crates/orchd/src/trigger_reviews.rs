@@ -16,7 +16,7 @@ use crate::model::{Pass, SessionId};
 use crate::reviews::{Review, ReviewState};
 use crate::state::{now_ms, AppState, Inner};
 use crate::triage::review_tree;
-use crate::trigger::{Fire, Kind, QueueRow, Subject};
+use crate::trigger::{is_yours, Fire, Kind, QueueRow, Subject};
 use crate::trigger_run::{about, facts, open, run_in_turn};
 
 /// Fill the free places from the queue that was just read.
@@ -41,7 +41,7 @@ pub async fn keep_ready(app: &Arc<AppState>) {
     app.notify().await;
 }
 
-/// The queue, each review with whether you could do it now.
+/// The queue as the pane shows it, each review with whether you could do it now.
 fn queue(inner: &Inner) -> Vec<(Review, bool)> {
     let ReviewState::Ok(q) = &inner.reviews else {
         return Vec::new();
@@ -76,7 +76,9 @@ async fn start_next(app: &Arc<AppState>, id: uuid::Uuid) -> bool {
         inner.with_triggers("no reviews", |s, _| s.nothing_waits(id));
         return false;
     };
-    let most = app.settings().walkthrough_count.max(1) as usize;
+    let settings = app.settings();
+    let most = settings.walkthrough_count.max(1) as usize;
+    let every = settings.reviews_source.every_row_waits();
     let asked = Fire {
         rule: id,
         on: Kind::ReviewWaiting,
@@ -95,6 +97,7 @@ async fn start_next(app: &Arc<AppState>, id: uuid::Uuid) -> bool {
                 QueueRow {
                     review,
                     ready: *ready,
+                    yours: is_yours(review, every),
                     open: review_of(&inner, review.number).is_some(),
                     touched: all.any(|s| open(s) && about(s, &subject)),
                 }
@@ -110,7 +113,7 @@ async fn start_next(app: &Arc<AppState>, id: uuid::Uuid) -> bool {
                 );
                 return None;
             }
-            s.next_review(&rule, &rows, most, &facts, now_ms())
+            s.next_review(&rule, &rows, every, most, &facts, now_ms())
         })
     };
     let Some(fire) = next else { return false };

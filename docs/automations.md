@@ -22,7 +22,7 @@ This file holds what was decided and what was proven. What is open is in
 | The status line that delivers the Claude usage | `orch status-line`, in `crates/orchd-serve/src/bin/orch.rs` |
 | What an agent can do | `orch automations`, and `agent_save`, `agent_delete` and `agent_run` in `trigger_api.rs` |
 | The page | `web/js/automations.js`, `#autopage` in `web/index.html`, "automations" in `web/app.css` |
-| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, `tools/e2e/flows/65-orch-automations.mjs`, `tools/e2e/flows/66-automation-labels.mjs`, `tools/e2e/flows/67-keep-reviews-ready.mjs`, and a section in `tools/e2e/page.mjs` |
+| The flows | `tools/e2e/flows/61-automations.mjs`, `tools/e2e/flows/62-automation-sessions.mjs`, `tools/e2e/flows/63-automation-clock.mjs`, `tools/e2e/flows/64-automation-stories.mjs`, `tools/e2e/flows/65-orch-automations.mjs`, `tools/e2e/flows/66-automation-labels.mjs`, `tools/e2e/flows/67-keep-reviews-ready.mjs`, `tools/e2e/flows/70-reviews-from-a-command.mjs`, and a section in `tools/e2e/page.mjs` |
 
 ## Decided by the user
 
@@ -56,11 +56,21 @@ This file holds what was decided and what was proven. What is open is in
   before the rule. It has a number, 3 unless you choose another: it starts when more wait
   than that and goes on until none does. 0 is always. A time of day as a condition makes it
   a review hour.
+- What counts follows the settings of the review pane, and there is nothing to set apart
+  for the rule. With `reviews_source` on `custom` or `command`, every review in the pane
+  counts, also one that nobody asked you for. With `default`, which is every open pull
+  request, only one that asks for you or a team of yours counts.
+- With `custom` and `command` a review that waits on its author counts too, so the number
+  is the one in the pane. It does not start. When only such reviews are left, the rule
+  waits for its number again.
 - `walkthrough_count` reviews are open at once, 2 unless you choose another. Every open
-  review of a pull request that asks for you counts, also one you started yourself. When
-  you finish one, the queue is read again and the next starts.
-- One that is requested again goes first and does not wait for the number.
-- One you close without posting does not come back until it is requested again.
+  review that counts takes a place, also one you started yourself. When you finish one,
+  the queue is read again and the next starts.
+- One that is requested again goes first and does not wait for the number. Then come the
+  ones that ask for you, and then the others.
+- One you close without posting does not come back until it is requested again, and
+  neither does one you reviewed, also when new commits put it back in the queue. They do
+  not count as waiting. A command says that you reviewed one in `pr.reviews`.
 - A condition about one review passes that one over, and it does not count as waiting.
 - The runs have one line that says why the rule holds back, and no "skipped" for each look.
 - It is the only way to work through the queue. The review pane has no button for it.

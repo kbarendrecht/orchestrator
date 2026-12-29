@@ -983,6 +983,16 @@ pub enum ReviewsSource {
     Command,
 }
 
+impl ReviewsSource {
+    /// Whether every row is one to review, also one that nobody asked you for.
+    ///
+    /// With `Custom` and `Command` somebody chose what the queue holds. `Default` is
+    /// every open PR of the repository, so there a request is what makes it yours.
+    pub fn every_row_waits(self) -> bool {
+        self != ReviewsSource::Default
+    }
+}
+
 /// What a checkout wants in its review queue, in terms every forge has.
 ///
 /// **Toggles rather than a query string, and that is the whole design.** A

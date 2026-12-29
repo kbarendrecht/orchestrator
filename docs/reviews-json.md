@@ -167,8 +167,10 @@ were named rather than a team, and draft/conflicting/failing sunk below the fold
 `requested` is the built-in's own field and not part of this contract: a command's
 rows leave it unset, and the pane then offers no `asked` filter. A command may put
 `requested` (you by name) and `teamRequested` on an entry. Only the automation rules
-read those, together with `pr.labels`: a rule on requested reviews then starts for the
-rows that ask for you, and without them for every row.
+read those, together with `pr.labels` and `pr.reviews`: a rule on requested reviews then
+starts for the rows that ask for you, and without them for every row. A rule on waiting
+reviews counts every row, except one with a review by `forLogin` in `pr.reviews` that
+does not ask for you again.
 
 **This file is still the contract for replacing it.** Set `reviews_command` and
 the built-in never runs; everything below is unchanged, and it carries more than
