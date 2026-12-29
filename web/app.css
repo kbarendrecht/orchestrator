@@ -1593,7 +1593,9 @@ button.rf-mine.staged:hover{border-color:var(--faint-solid);color:var(--text)}
 .rv-side + .rv-side{border-left:1px solid var(--line)}
 .rv-sidename{margin-bottom:4px;font-size:var(--t-meta);font-weight:600;color:var(--bad)}
 .rv-sidename.now{color:var(--ok)}
-.rv-choices{display:flex;flex-direction:column;gap:14px;margin-top:6px}
+.rv-choices{display:flex;flex-direction:column;gap:14px;margin-top:14px}
+/* Further off than the choices are from each other, so the first does not read on from it. */
+.rv-choices>.rv-quiet{margin-bottom:10px}
 .rv-reason{margin-top:2px;line-height:1.5;color:var(--dim)}
 .rv-quiet{font-size:var(--t-meta);color:var(--faint-solid)}
 .rv-lines{min-width:100%}
