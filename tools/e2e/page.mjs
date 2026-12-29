@@ -2211,7 +2211,7 @@ try {
     check(gone && JSON.stringify(await linkedPrs()) === '[]',
       `and the row's x unlinks it, got ${JSON.stringify(await linkedPrs())}`)
     await page.keyboard.press('Escape')
-    check(await page.$eval('#prtabpane', (p) => p.hidden), 'and Esc goes back to the agent')
+    check(await page.$eval('#prtabpane', (p) => p.hidden) && await page.evaluate(() => !!document.activeElement?.closest('#termwrap .xterm')), 'and Esc goes back to the agent, with the keys')
     check(!(await rowMenu('pull requests')), 'and the rail menu no longer carries it')
     await page.keyboard.press('Escape')
   }
@@ -5495,7 +5495,7 @@ try {
       `a diagram has the app's ground, got ${dressed}`)
     check(await inPage('flow').evaluate(() => !!document.querySelector('svg #orch-arrow')), 'and an arrowhead for its links')
     await page.keyboard.press('Escape')
-    check(await page.isHidden('#refinepane'), 'Esc hands the pane back to the agent')
+    check(await page.isHidden('#refinepane') && await page.evaluate(() => !!document.activeElement?.closest('#termwrap .xterm')), 'Esc hands the pane back to the agent, with the keys')
   }
 
   /* **The Review tab** (`review.js`): a walkthrough opens on it, a message is not an
@@ -5775,7 +5775,7 @@ try {
     fs.rmSync(plans, { recursive: true })
     await page.focus(pane)
     await page.keyboard.press('Escape')
-    check(await page.isHidden(pane), 'Esc goes to the agent')
+    check(await page.isHidden(pane) && await page.evaluate(() => !!document.activeElement?.closest('#termwrap .xterm')), 'Esc goes to the agent, with the keys')
     // Ctrl on both platforms, also out of a half-typed box, and never from a drawer shell.
     const reopen = async () => {
       await page.click('#ctxtabs .ctxtab >> text=Review')
@@ -5792,6 +5792,13 @@ try {
     await page.focus(`${pane} .rv-ask input`)
     await page.keyboard.press('Control+d')
     check(await page.isHidden(pane), 'Ctrl+D closes the review, also from a box with text in it')
+    await page.evaluate(async () => {
+      const { terms } = await import('/js/core.js')
+      const entry = [...terms.values()].find((e) => e.term.textarea === document.activeElement)
+      entry?.term.onData((d) => { document.body.dataset.typed = d })
+    })
+    await page.keyboard.press('Control+d')
+    check(await page.evaluate(() => document.body.dataset.typed) === '\x04', 'and the next Ctrl+D is the agent\'s')
     await reopen()
     await page.keyboard.press(chord('.'))
     await page.waitForSelector('#drawerbody .xterm-helper-textarea', { timeout: 10_000 })

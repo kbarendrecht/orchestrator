@@ -30,7 +30,7 @@
 
 import * as PrTab from './prtab.js';
 import { chartEl } from './chart.js';
-import { $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, el, getOn, refineWaiting, reason, reviewWaiting, slideMark, stillMotion, swapIn, toast } from './core.js';
+import { $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, el, getOn, refineWaiting, reason, reviewWaiting, returnFocus, slideMark, stillMotion, swapIn, toast } from './core.js';
 import { bubble, evidence, mine, prose, typing } from './said.js';
 import * as Review from './review.js';
 import { keepIn, pictureFor, showAnswer } from './picture.js';
@@ -317,9 +317,16 @@ function restore(/** @type {SessionView} */ s) {
   else if (tab === 'prs') PrTab.open(s.id);
 }
 
-// These panes close themselves on Esc; the tabs then say so.
-PrTab.closed(() => renderTabs());
-Review.closed(() => renderTabs());
+/** A tab went away: the tabs say so, and the keyboard goes back to the agent's
+ *  terminal, or the next key lands on nothing. */
+function gone(/** @type {string} */ pane) {
+  renderTabs();
+  returnFocus(pane, $(pane));
+}
+
+// These panes close themselves on Esc.
+PrTab.closed(() => gone('prtabpane'));
+Review.closed(() => gone('reviewpane'));
 
 export function open(/** @type {string} */ id) {
   state.open = id;
@@ -341,7 +348,7 @@ export function close() {
   if (state.open === null) return;
   state.open = null;
   paint();
-  renderTabs();
+  gone('refinepane');
 }
 
 /** The tabs in the context bar. A walkthrough has its Review tab first, and Refine only
