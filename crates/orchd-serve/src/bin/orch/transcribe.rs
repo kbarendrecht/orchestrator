@@ -8,7 +8,8 @@
 //!
 //! Reads `mic.wav` and, when it is there, `system.wav` (16 kHz mono, what the app
 //! writes), and prints a [`Transcript`] as JSON. Each channel is transcribed on
-//! its own, so who said what comes from which channel it was on.
+//! its own, so which side of a call spoke comes from the channel, and a second model
+//! tells apart several people on one.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -60,9 +61,10 @@ fn transcribe(rest: &[String]) -> Result<Transcript> {
 #[cfg(target_os = "macos")]
 mod engine {
     use super::*;
-    use orchd_serve::voice::{Channel, Segment, Source, Word};
+    use orchd_serve::voice::{Channel, Heard, Segment, Source, Word};
     use transcribe_cpp::{
-        Model, RunOptions, Session, TimestampKind, TranscriptStyle, VadOptions, VadSession,
+        DiarizeOptions, DiarizeSession, Model, RunOptions, Session, TimestampKind, TranscriptStyle,
+        VadOptions, VadSession,
     };
 
     /// The samples of one WAV the app wrote, as the model wants them: f32, 16 kHz mono.
@@ -96,10 +98,15 @@ mod engine {
             Model::load(models.join(voice::MODEL.name)).context("loading the speech model")?;
         let vad =
             Model::load(models.join(voice::VAD.name)).context("loading the voice detector")?;
+        let diarizer =
+            Model::load(models.join(voice::DIARIZER.name)).context("loading the speaker model")?;
         let mut session = model.session().context("starting the speech model")?;
         let mut vad = vad.vad_session().context("starting the voice detector")?;
-        let mut channels = Vec::new();
-        for source in [Source::Mic, Source::System] {
+        let mut diarizer = diarizer
+            .diarize_session()
+            .context("starting the speaker model")?;
+        let mut channels: Vec<Channel> = Vec::new();
+        for source in [Source::System, Source::Mic] {
             let path = dir.join(source.file());
             if !path.exists() {
                 continue;
@@ -114,8 +121,16 @@ mod engine {
                 });
                 continue;
             }
-            let segments = run_models(&mut session, &mut vad, &samples)
+            let mut words = run_models(&mut session, &mut vad, &samples)
                 .with_context(|| format!("transcribing {}", source.file()))?;
+            // On a call the mic is you, and it is left at that: without headphones it
+            // hears the other side too, and you would become one of several numbers.
+            // With nobody on the other side it is a room.
+            let on_a_call = channels.iter().any(|c| !c.segments.is_empty());
+            if !on_a_call && !words.is_empty() {
+                voice::attribute(&mut words, &voices(&mut diarizer, &samples)?);
+            }
+            let segments: Vec<Segment> = voice::segments(&words);
             channels.push(Channel {
                 source,
                 segments,
@@ -125,6 +140,8 @@ mod engine {
         if channels.is_empty() {
             bail!("no mic.wav or system.wav in {}", dir.display());
         }
+        // The mic first, as it was before the other side had to be known for it.
+        channels.reverse();
         Ok(Transcript { channels })
     }
 
@@ -132,7 +149,7 @@ mod engine {
         session: &mut Session,
         vad: &mut VadSession,
         samples: &[f32],
-    ) -> Result<Vec<Segment>> {
+    ) -> Result<Vec<Word>> {
         let options = RunOptions {
             timestamps: TimestampKind::Word,
             // Without the "uh"s and false starts, which nobody wants in a prompt.
@@ -148,25 +165,39 @@ mod engine {
             .iter()
             .map(|s| sample(s.start_sample)..sample(s.end_sample))
             .collect();
-        let mut segments = Vec::new();
+        let mut words = Vec::new();
         for turn in voice::turns(&speech, samples.len()) {
             let offset = turn.start as u64 * 1000 / voice::RATE as u64;
             let ms = |t: i64| offset + u64::try_from(t).unwrap_or(0);
             let heard = session
                 .run(samples.get(turn).unwrap_or_default(), &options)
                 .context("running the speech model")?;
-            let words: Vec<Word> = heard
-                .words
-                .into_iter()
-                .map(|w| Word {
-                    start_ms: ms(w.t0_ms),
-                    end_ms: ms(w.t1_ms),
-                    text: w.text,
-                })
-                .collect();
-            segments.extend(voice::segments(&words));
+            words.extend(heard.words.into_iter().map(|w| Word {
+                start_ms: ms(w.t0_ms),
+                end_ms: ms(w.t1_ms),
+                text: w.text,
+                voice: None,
+            }));
         }
-        Ok(segments)
+        Ok(words)
+    }
+
+    /// Who spoke when on one channel. Given the whole of it and not the turns: a voice
+    /// keeps its number only within one run.
+    fn voices(diarizer: &mut DiarizeSession, samples: &[f32]) -> Result<Vec<Heard>> {
+        let ms = |t: i64| u64::try_from(t).unwrap_or(0);
+        Ok(diarizer
+            .run(samples, &DiarizeOptions::default())
+            .context("telling the speakers apart")?
+            .into_iter()
+            .filter_map(|s| {
+                Some(Heard {
+                    voice: u32::try_from(s.speaker_id).ok()?,
+                    start_ms: ms(s.t0_ms),
+                    end_ms: ms(s.t1_ms),
+                })
+            })
+            .collect())
     }
 
     fn sample(n: i64) -> usize {

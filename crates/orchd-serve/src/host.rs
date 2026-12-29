@@ -2489,7 +2489,7 @@ async fn post_voice(Json(body): Json<VoiceSwitch>) -> Response {
     }
 }
 
-/// The Voice tab's "remove model": the 2.4 GB back, the setting left as it is.
+/// The Voice tab's "remove model": the 2.5 GB back, the setting left as it is.
 async fn remove_voice_model() -> Response {
     match orchd::proc::run_blocking("removing the voice model", crate::voice::remove).await {
         Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),

@@ -113,8 +113,8 @@ authors"), **miniz** ("Copyright 2013-2014 RAD Game Tools and Valve Software",
 ("Copyright (c) 2020-present Silero Team"). All three are the MIT text under
 *JavaScript and CSS*, with these copyright lines.
 
-The record button downloads **Cohere Transcribe 2** (Apache-2.0) when it is turned
-on. It is not in the bundle.
+The record button downloads **Cohere Transcribe 2** (Apache-2.0) and **Nemotron 3
+Diarization** (OpenMDW-1.1) when it is turned on. Neither is in the bundle.
 
 On Linux the desktop shell links **WebKitGTK** (LGPL-2.1 and BSD) as a system
 library. The package depends on `libwebkit2gtk-4.1-0` rather than bundling it,
