@@ -411,6 +411,10 @@ port changed, from before a terminal looked its address up, and nothing opened o
 again: the selection had not moved, so the pane stayed black until you clicked away
 and back. Step 5 of `term-e2e` kills a real child under an open pane. Its sandbox
 holds the configured port, because a child back on the same one hides the bug.
+**And its selection.** The new daemon resumes one session at a time and shows the rest
+as archived, which the page read as an ending and moved you to another. `returning`
+holds the one you were in while the snapshot says `resuming`. A resume that fails keeps
+that flag up, so its pane says `reconnecting…` until you pick another.
 
 ## HTML5 drag-and-drop and the native drag destination cannot both be live on one webview.
 The rail reorders by `draggable` rows and `dataTransfer` (`web/js/rail.js`), and

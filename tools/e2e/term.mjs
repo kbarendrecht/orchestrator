@@ -98,12 +98,17 @@ async function killedDaemon(browser) {
       if (!res.ok) throw new Error(`${method} ${route}: ${await res.text()}`)
       return res.json()
     }
-    const { session } = await api('POST', '/api/worktree', { name: 'revive' })
-    // Only a session with a turn behind it is resumed.
-    await until('the session to have a turn behind it', async () => {
-      const s = (await api('GET', '/api/state')).sessions.find((x) => x.id === session)
-      return s?.has_transcript && s.state.state === 'your_turn'
-    })
+    // Three, because they are resumed one at a time and in this order: the last one
+    // reads as archived in the new daemon's first snapshots.
+    let session
+    for (const name of ['first', 'second', 'last']) {
+      ({ session } = await api('POST', '/api/worktree', { name }))
+      // Only a session with a turn behind it is resumed.
+      await until(`${name} to have a turn behind it`, async () => {
+        const s = (await api('GET', '/api/state')).sessions.find((x) => x.id === session)
+        return s?.has_transcript && s.state.state === 'your_turn'
+      })
+    }
 
     await page.locator(`[data-id="${session}"]`).first().click()
     const host = page.locator('#termwrap .termhost:not([hidden])').first()
@@ -113,6 +118,17 @@ async function killedDaemon(browser) {
       () => window.__pty__.socks.at(-1)?.readyState === WebSocket.OPEN, null, { timeout: 10_000 },
     )
 
+    // Every selection from here on, so a jump away and back is seen too.
+    await page.evaluate(async () => {
+      const core = await import('./js/core.js')
+      window.__picked__ = []
+      window.__waited__ = false
+      core.onSelection((id) => window.__picked__.push(id))
+      setInterval(() => {
+        const s = core.currentSession()
+        if (s && core.isArchived(s)) window.__waited__ = true
+      }, 20)
+    })
     process.kill(childOf(t.hostPid, t.repo), 'SIGKILL')
     const now = await until('the host to restart the daemon', async () => {
       const c = await checkout()
@@ -122,12 +138,15 @@ async function killedDaemon(browser) {
     assert.notEqual(now.port, was.port, 'the restarted daemon kept its port')
 
     await page.waitForFunction(
-      (port) => {
-        const s = window.__pty__.socks.at(-1)
-        return s.readyState === WebSocket.OPEN && new URL(s.url).port === String(port)
+      ({ port, session }) => {
+        return window.__pty__.socks.some((s) => s.readyState === WebSocket.OPEN
+          && new URL(s.url).port === String(port) && s.url.includes(session))
       },
-      now.port, { timeout: 15_000 },
+      { port: now.port, session }, { timeout: 15_000 },
     ).catch(() => { throw new Error('the open pane never came back after its daemon was killed') })
+    assert.deepEqual(await page.evaluate(() => window.__picked__), [],
+      'the page moved to another session while yours waited to be resumed')
+    assert.ok(await page.evaluate(() => window.__waited__), 'the session never had to wait its turn')
     await host.click({ timeout: 5_000 })
     await textarea.focus()
     await page.keyboard.type('echo-revived\r')

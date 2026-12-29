@@ -2765,7 +2765,10 @@ function connect(path) {
     // for once it has stopped.
     if (selected) {
       const cur = snap.sessions.find((s) => s.id === selected);
-      if (!cur || isArchived(cur)) setSelected(null);
+      if (cur && !isArchived(cur)) returning = null;
+      // Waiting its turn after a daemon restart reads as archived, and is not an end.
+      const waits = !!cur && snap.resuming && returning === selected;
+      if (!cur || (isArchived(cur) && !waits)) setSelected(null);
     }
 
     // Switch to a session we asked for as soon as the daemon reports it. `auto`,
@@ -2807,9 +2810,21 @@ function connect(path) {
     // errors persist — would linger after the daemon came back.
     dropped.add(path);
     showConnBar();
+    const cur = currentSession();
+    if (cur && !isArchived(cur) && activeCheckout().path === path) returning = cur.id;
     setTimeout(() => connect(path), 1500);
   };
 }
+
+/** The session you were in when its checkout's socket dropped, until it is back.
+ *
+ *  A daemon that died resumes its sessions one at a time, and one it has not reached
+ *  is in the snapshot as archived. Without this the page took that for an ending and
+ *  moved you to another session. Only for a session that was live at the drop, or one
+ *  that really ends while the daemon is `resuming` would hold the pane.
+ *
+ *  @type {string | null} */
+let returning = null;
 
 /** Which checkouts' sockets are down right now.
  *

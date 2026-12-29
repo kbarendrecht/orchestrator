@@ -1193,6 +1193,7 @@ function connect(/** @type {import('./core.js').TermEntry} */ entry, /** @type {
     const wait = Math.min(600 * 2 ** (entry.backoff || 0), 10000);
     entry.backoff = (entry.backoff || 0) + 1;
     entry.reconnectTimer = setTimeout(() => {
+      entry.reconnectTimer = undefined;
       if (!entry.closed && terms.get(entry.key) === entry) connect(entry, target);
     }, wait);
   };
@@ -1417,7 +1418,11 @@ function repaint(/** @type {import('./core.js').TermEntry} */ entry) {
  *  place in the drawer, and the reattach replays over a reset like any other. */
 function reviveTerm(/** @type {import('../serve').Checkout} */ checkout, /** @type {string} */ target) {
   const entry = terms.get(termKey(checkout, target));
-  if (!entry || entry.closed || !entry.exited) return;
+  if (!entry || entry.closed) return;
+  // Or waiting out the backoff, which can be ten seconds after the pty is back.
+  if (!entry.exited && !entry.reconnectTimer) return;
+  clearTimeout(entry.reconnectTimer);
+  entry.reconnectTimer = undefined;
   entry.exited = false;
   setBadge(entry, 'reconnecting');
   connect(entry, target);
