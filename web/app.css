@@ -910,8 +910,8 @@ button.ovc-rname:hover,button.ovc-who:hover{background:var(--hover)}
 .forked[hidden]{display:none}
 /* The rail's fork mark: a drawn fork, grey like the overlap marks, because it
    explains a duplicate title and is not a state. */
-.sess-fork{flex:none;display:inline-flex;color:var(--faint-solid)}
-.sess-fork svg{display:block}
+.sess-fork,.sess-auto{flex:none;display:inline-flex;color:var(--faint-solid)}
+.sess-fork svg,.sess-auto svg{display:block}
 /* Queued prompts are the normal case of a busy agent, so faint text rather than
    a chip; still a button, because a turn stopped with Escape never sends them. */
 .ctx-queued{display:inline-flex;align-items:center;gap:5px;padding:0 4px;font-size:var(--t-meta);color:var(--faint-solid)}

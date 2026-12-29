@@ -544,12 +544,15 @@ function drawBack() {
 }
 
 function goBack() {
-  const f = state.from;
-  if (!f) return;
+  if (state.from) openRule(state.from.at, state.from.rule);
+}
+
+/** Open the page on one rule. */
+export function openRule(/** @type {string} */ at, /** @type {string} */ id) {
   open();
-  const rule = savedIn(f.at, f.rule);
+  const rule = savedIn(at, id);
   // Still in the editor, with what you typed: that is the page you left.
-  if (rule && state.draft?.id !== f.rule) void leave(() => edit(f.at, rule));
+  if (rule && state.draft?.id !== id) void leave(() => edit(at, rule));
 }
 
 /* ---------- the page ---------- */

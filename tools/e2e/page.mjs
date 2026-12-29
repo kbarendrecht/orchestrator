@@ -1608,6 +1608,36 @@ try {
     .length)
   check(clocked === 0, `a live row draws no waiting clock, got ${clocked}`)
 
+  /* **A session an automation started says so**, with the top bar's bolt, and its
+     card names the rule and opens it. The run is put in the page's snapshot only. */
+  {
+    const ruled = await liveRow.getAttribute('data-id')
+    await page.evaluate(async (session) => {
+      const core = await import('/js/core.js')
+      const c = core.activeCheckout()
+      const real = core.snapshotOf(c.path)
+      const rule = { id: 'bolt-rule', name: 'nightly tidy', on: true, when: [], if: [],
+        do: { agent: 'claude', skill: null, args: '', prompt: 'tidy', in: 'new-worktree' } }
+      const run = { id: 'bolt-run', rule: rule.id, at_ms: Date.now(), number: null, about: null, state: 'done', text: 'Finished', again: false, session }
+      core.receive(c, { ...real, automations: { ...real.automations, rules: { revision: 1, rules: [rule] }, runs: [run] } })
+      ;(await import('/js/rail.js')).render()
+    }, ruled)
+    const bolted = await page.$$eval('#rail .sess[data-id]', (rows) => rows.filter((r) => r.querySelector('.sess-auto')).map((r) => /** @type {HTMLElement} */ (r).dataset.id))
+    check(bolted.length === 1 && bolted[0] === ruled, `only the session a rule started wears the bolt, got ${JSON.stringify(bolted)}`)
+    await liveRow.locator('.sess-auto').hover()
+    const line = page.locator('.ovcard:not([hidden]) button.ovc-fact', { hasText: 'nightly tidy' })
+    const named = await line.waitFor({ timeout: 3000 }).then(() => true, () => false)
+    check(named, 'and its card names the rule')
+    if (process.env.RAIL_SHOT) await page.screenshot({ path: process.env.RAIL_SHOT })
+    if (named) await line.click()
+    const opened = await page.inputValue('#autotitle', { timeout: 3000 }).catch(() => 'no editor')
+    check(opened === 'nightly tidy', `which opens that rule, got ${opened}`)
+    await page.click('#autoback')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.getElementById('autopage')?.hidden, null, { timeout: 5000 })
+    await page.mouse.move(700, 450)
+  }
+
   /* **The PR words and colours, asserted by calling them.** This sandbox has no
      forge, so no row in it can ever be a PR row — and these three functions are
      the whole of what a PR row says. Called in the real page for the reason

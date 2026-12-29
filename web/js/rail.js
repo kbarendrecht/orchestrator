@@ -6,6 +6,7 @@ import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
 import * as Voice from './voice.js';
+import { openRule } from './automations.js';
 import { addCheckoutButton, closeCheckout, orderWith, renameCheckout, reopenCheckout, reorderCheckouts } from './checkouts.js';
 
 /* The conversation search, per checkout, and the two halves of its answer.
@@ -1664,7 +1665,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
   const rowSig = (/** @type {SessionView} */ s, /** @type {any} */ w, /** @type {boolean} */ fromMain) =>
     paintSig([s, w, s.id === selected, startingShown(), fromMain, order, c.path,
       stateLabel(s), stateClass(s), dotClass(s), hasPr(s), overlapMark(state, s.workspace),
-      runningOf(state, s), isRecorded(s.id)], NOT_DRAWN);
+      runningOf(state, s), isRecorded(s.id), !!startedBy(state, s)], NOT_DRAWN);
   const listRow = (/** @type {SessionView} */ s, /** @type {string | null} */ member) => {
     // The workspace is only needed for the name it lends the row.
     const w = { id: s.workspace };
@@ -1674,7 +1675,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
       was: s.id === heir ? 'starting' : undefined,
       sig: rowSig(s, w, fromMain),
       build: () => {
-        const row = sessionRow(s, w, fromMain, overlapMark(state, s.workspace), runningOf(state, s));
+        const row = sessionRow(s, w, fromMain, overlapMark(state, s.workspace), runningOf(state, s), !!startedBy(state, s));
         if (member) row.classList.add('member');
         if (s.id === heir) fadeArrival(row, s.id);
         return draggable(row, { id: s.id, g: null, member, open: false });
@@ -2686,6 +2687,17 @@ function forkBadge(/** @type {import('../snapshot').SessionView} */ s) {
   return mark;
 }
 
+/** The rule whose run started this session, or `null`. A rule keeps its last runs
+ *  only, so a session can outlive the answer. */
+function startedBy(/** @type {import('../snapshot').Snapshot} */ state, /** @type {SessionView} */ s) {
+  const { runs, rules } = state.automations;
+  const run = runs.find((r) => r.session === s.id);
+  return rules.rules.find((r) => r.id === run?.rule) ?? null;
+}
+
+/** The top bar's automations button, as a mark: an automation started this session. */
+const ruleMark = () => icon('sess-auto', 1.4, 'M9 1.8 3.4 9h4L6.8 14.2 12.6 7h-4z');
+
 /** The stack mark: sheets, one per level, so the mark says where the branch sits
  *  in its stack: one for the base, two for the branch on it, three for anything
  *  higher. It was an up arrow, and git tools print "\u21912" for commits to push,
@@ -2768,7 +2780,7 @@ function recordMark() {
   return m;
 }
 
-function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @type {{ id: string | null } | undefined} */ w, /** @type {boolean} */ fromMain = false, /** @type {{ conflict: boolean, level: number } | null} */ overlap = null, /** @type {{ name: string, title: string }[]} */ running = []) {
+function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @type {{ id: string | null } | undefined} */ w, /** @type {boolean} */ fromMain = false, /** @type {{ conflict: boolean, level: number } | null} */ overlap = null, /** @type {{ name: string, title: string }[]} */ running = [], byRule = false) {
   const btn = el('button', 'sess');
   /* **Current means "what the centre pane is showing", not "what is selected".**
      While you are watching a create, the pane is showing the create — the selection
@@ -2790,6 +2802,7 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   row.appendChild(el('span', 'sess-name' + (pending(s) ? ' pending' : ''), liveName));
   const forked = forkBadge(s);
   if (forked) row.appendChild(forked).dataset.fact = s.id;
+  if (byRule) row.appendChild(ruleMark()).dataset.fact = s.id;
   /* **Another session changed the same files.** On the row rather than the dot,
      which is already two facts (`docs/traps/ui.md`). Only a file git
      cannot merge gets one: the same file merging cleanly is nothing to act on.
@@ -3676,6 +3689,7 @@ function fillRowCard(state, s, mine) {
   const inMain = s.workspace === mainWorkspace(state)?.id;
   const handed = wordsPr(s);
   const running = runningOf(state, s);
+  const rule = startedBy(state, s);
   const stack = mine.stacked_on;
   const { above } = stackChain(state, mine.id);
   const nameOf = (/** @type {string} */ ws) => {
@@ -3688,7 +3702,7 @@ function fillRowCard(state, s, mine) {
   const files = new Set([...mine.overlaps.map((o) => o.path), ...mine.upstream_conflicts]).size;
   const since = sinceLine(s);
   const sig = paintSig(['row', railName(s, mine), stateLabel(s, true), stateClass(s), since, inMain, running,
-    !!s.forked_from, stack, lower, above.length, sides, files, isRecorded(s.id)]);
+    !!s.forked_from, rule?.id, rule?.name, stack, lower, above.length, sides, files, isRecorded(s.id)]);
   if (sig === ovSig) return true;
   ovSig = sig;
   // The PR is said in full on its own line, so the title does not say it twice.
@@ -3707,6 +3721,13 @@ function fillRowCard(state, s, mine) {
   if (inMain) line(el('span', 'sess-main', 'M'), 'main checkout', '', null);
   const fork = forkBadge(s);
   if (fork) line(fork, 'a fork of another conversation', '', null);
+  if (rule) {
+    line(ruleMark(), rule.name, 'open', () => {
+      const at = checkoutOf(s.id)?.path;
+      closeOverlapCard();
+      if (at) openRule(at, rule.id);
+    });
+  }
   if (handed) {
     line(el('span', 'ovc-ring'), stateLabel(s, true), 'open',
       () => { closeOverlapCard(); showPr(s.id, handed.number); }, ' sess-state ' + stateClass(s));
