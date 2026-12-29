@@ -1,8 +1,8 @@
 # Releasing
 
-`mise run release` — it bumps the version, **waits for `check` to go green on the
-commit you are on**, commits, tags, pushes, and then **waits for the release
-workflow and asserts the release carries assets**. `mise run release -- 2027.1.1`
+`mise run release` bumps the version and pushes that commit to main, **waits for
+`check`, `health` and `bundle` to go green on it**, tags it, and then **waits for
+the release workflow and asserts the release carries assets**. `mise run release -- 2027.1.1`
 names a version instead of bumping; `--dry-run` stops before anything is
 written.
 
@@ -14,6 +14,14 @@ both published in November. A version that names the wrong month is a date that
 lies, which is the one thing CalVer is for. The rollover is `<year>.<month>.1`,
 what every hand-cut one used, and a clock *behind* the last version is refused
 rather than guessed at.
+
+**The bump is pushed before the waiting, so main stays open during a release.** It
+used to go last, and any commit that landed while CI ran got that push refused at
+the very end. Everything after the push names the bump's sha rather than `HEAD` or
+main, so later commits land on top and go into the next release. The cost is that a
+red check, or a run stopped halfway, leaves main on a version with no release.
+`--retry` is the way on, and a plain `mise run release` refuses until then, because
+it would skip the number. Naming a version still can.
 
 **The waiting is the whole point, and it is why the task exists.** `check` is the
 only thing that runs the test suite on **macOS**, and the release workflow runs it
@@ -38,7 +46,9 @@ cannot be installed.
 **`mise run release --retry` re-cuts the same number rather than spending it.** It
 takes the version already in `Cargo.toml` — the failed attempt committed the bump,
 so the tree already carries it and the fix is sitting on top — waits for `check`,
-drops the tag from both sides, re-tags `HEAD` with regenerated notes and pushes.
+drops the tag from both sides, tags the commit that was `HEAD` when it started,
+with regenerated notes, and pushes. That takes in whatever landed on main since the
+failed attempt.
 That is what keeps the releases page free of holes, and it replaces the old
 recovery this entry used to describe: a version number spent, a tag deleted by
 hand, the next release starting over.
@@ -58,8 +68,8 @@ deleted v2026.9.20.
 
 By hand it is: bump the version in `Cargo.toml` (`[workspace.package]`),
 `desktop/tauri.conf.json` and `Cargo.lock` (five lines there, one per member),
-commit as `Release <version>`, then `git tag v<version> && git push origin
-v<version>`. The workflow refuses a tag that does not match the crate version,
+commit as `Release <version>`, push main, wait for CI to go green on that commit,
+then `git tag v<version> <sha> && git push origin v<version>`. The workflow refuses a tag that does not match the crate version,
 because a released build that disagrees with its own tag nags about an update it
 already is. Versions are CalVer: `<year>.<month>.<n>`.
 

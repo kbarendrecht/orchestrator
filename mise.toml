@@ -331,7 +331,7 @@ run = "cargo build -p orchd-serve --bin orchd && node tools/e2e/renderer.mjs"
 # and that flag takes an argument on a Mac and not on Linux — the same trap the
 # daemon avoids by never shelling out to a GNU-only flag.
 [tasks.release]
-description = "Bump the version, wait for CI, tag, push, and wait for the release"
+description = "Bump the version, push it, wait for CI, tag, and wait for the release"
 dir = "{{config_root}}"
 run = """
 set -e
@@ -368,6 +368,7 @@ main() {
     esac
   done
 
+  named=0; [ -z "$VERSION" ] || named=1
   cur=$(sed -n 's/^version = "\\(.*\\)"$/\\1/p' Cargo.toml | head -1)
   [ -n "$cur" ] || die "no version line in Cargo.toml"
   if [ "$RETRY" = 1 ]; then
@@ -400,6 +401,12 @@ main() {
     fi
   fi
   tag="v$VERSION"
+  if [ "$RETRY$DRY$named" = 000 ]; then
+    # An attempt that stopped before its tag has left its bump on main, and bumping
+    # again would skip that number without a word. Naming a version still can.
+    [ "$(gh release view "v$cur" --json isDraft --jq .isDraft 2>/dev/null || true)" = false ] \\
+      || die "$cur is on main and GitHub shows no published release for it; run: mise run release --retry (or name the version you want)"
+  fi
   if [ "$RETRY" = 1 ]; then
     step "re-cutting $tag"
   else
@@ -436,12 +443,60 @@ main() {
   behind=$(git rev-list --count HEAD..origin/main)
   [ "$behind" = 0 ] || die "main is $behind commit(s) behind origin — pull first"
 
-  # The commit being released is HEAD, so that is the run to wait on. By sha and
-  # not by branch: `--branch main` answers about whatever main pointed at when the
-  # run started, which is the wrong question the moment two pushes land close
-  # together.
+  # **The bump goes to main before the waits, so main is free to move during them.**
+  # Pushed after them, it was refused whenever anybody had pushed in the meantime,
+  # and the waits are a quarter of an hour. It also makes the commit CI answers for
+  # the very one the tag names, rather than its parent.
+  if [ "$RETRY" = 1 ]; then
+    # Nothing to bump: the failed attempt committed these four files already,
+    # and `cur` is the version they carry.
+    step "version is already $VERSION from the failed attempt"
+  else
+    step "bumping the version"
+    # **Three files, and the crate manifests are not among them.** Every member says
+    # `version.workspace = true`, so the one literal is the root's
+    # `[workspace.package]` and cargo refuses a disagreement — which is why this no
+    # longer bumps `desktop/Cargo.toml`, and why it cannot silently miss a crate the
+    # next split adds.
+    bump Cargo.toml "version = \\"$cur\\"" "version = \\"$VERSION\\"" 1
+    bump desktop/tauri.conf.json "\\"version\\": \\"$cur\\"" "\\"version\\": \\"$VERSION\\"" 1
+    # The workspace's five members, and only those: every dependency in the lock
+    # carries its own version line, so the count is the check. It was 2 before the
+    # crate split, which is the kind of number this `bump` refuses rather than
+    # half-applies.
+    bump Cargo.lock "version = \\"$cur\\"" "version = \\"$VERSION\\"" 5
+    # **The notices carry the version too**, on the one line that names this
+    # workspace's five crates under the AGPL heading — `cargo about` writes it out of
+    # `Cargo.lock`. Left behind, `health.yml` goes red on the next push and stays
+    # red, which is the worst state for that workflow to be in: its whole job is to
+    # say "go and read an advisory", and a job that is always failing is one nobody
+    # reads. Bumped here rather than regenerated, so a release needs no `cargo
+    # about`; CI regenerates and diffs, which is what would catch a wrong guess.
+    bump THIRD-PARTY-RUST.md "$cur" "$VERSION" 1
+    if [ "$DRY" = 0 ]; then
+      step "committing and pushing the bump"
+      # **The files the bump wrote, by name, not `-A`**, so an edit made since the
+      # tree was checked clean cannot ride along into the release.
+      git add Cargo.toml Cargo.lock desktop/tauri.conf.json THIRD-PARTY-RUST.md
+      # `--no-verify`: a version bump cannot fail the hook's checks, and CI answers
+      # for this commit below, before anything is tagged.
+      git commit --no-verify -m "Release $VERSION"
+      # `--keep` refuses rather than overwrite an edit somebody has made since.
+      git push origin main || {
+        git reset --keep HEAD~1
+        die "origin refused the bump, so it is undone here; if main moved, pull and run this again"
+      }
+    fi
+  fi
+
+  # The commit being released, read once. Everything below names this sha and never
+  # HEAD or main, because both may move while CI runs. By sha and not by branch:
+  # `--branch main` answers about whatever main pointed at when the run started.
   head=$(git rev-parse HEAD)
   branch=$(git rev-parse --abbrev-ref HEAD)
+  # The bump is on main by the time CI can be red, so the way on is a retry.
+  red="fix it and push, then: mise run release --retry"
+  [ "$DRY" = 0 ] || red="fix it before releasing"
 
   # One wait, two workflows: `$1` is the file and `$2` is what the sentences call
   # it. Written as a function when the second caller arrived, rather than a second
@@ -497,13 +552,17 @@ main() {
   # opens a `.deb` in a container, installs it and starts what came out, and what
   # drives the `.app` the `.dmg` will carry — the half of a release no test suite
   # can see, and the half whose failures have reached users twice (#16, #26). It is
-  # path-filtered on `desktop/`, so an ordinary release has no run of its own.
+  # path-filtered on `desktop/`, which the bump touches, so a fresh release has its
+  # run from the push. Asking then would only start a second one, because the push's
+  # run takes a few seconds to show up in the list. A retry's fix may touch nothing
+  # there, so that one has to ask.
   #
   # Dispatched before the `check` wait rather than after it: the two workflows share
   # nothing, and waiting for one before asking for the other serialised them —
   # measured on the last three of each, 7m45s and 4m49s, so about five minutes of a
   # person watching a poll loop.
-  if [ -z "$(gh run list --workflow=bundle.yml --commit "$head" --limit 1 --json url --jq '.[].url' || true)" ]; then
+  if [ "$RETRY$DRY" != 00 ] \\
+    && [ -z "$(gh run list --workflow=bundle.yml --commit "$head" --limit 1 --json url --jq '.[].url' || true)" ]; then
     # A dispatch names a *branch*, and the wait below names a *sha*. They are the
     # same thing only while origin has this commit — otherwise the dispatched run
     # carries a different sha and the wait spins to its deadline against a run that
@@ -514,40 +573,12 @@ main() {
     gh workflow run bundle.yml --ref "$branch" >/dev/null || die "could not dispatch bundle.yml"
   fi
 
-  wait_for check.yml check "--commit $head" 1800 "fix it before tagging"
+  wait_for check.yml check "--commit $head" 1800 "$red"
   # **`health` gates a release, not a commit.** An advisory arrives without a
   # commit, so it stays out of `check`; but a red `health` that nothing waits on
   # stayed red, and a release is the moment its crates reach people.
-  wait_for health.yml health "--commit $head" 1800 "fix it before tagging, an advisory is usually cargo update -p <crate>"
-  wait_for bundle.yml bundle "--commit $head" 2700 "fix it before tagging"
-
-  if [ "$RETRY" = 1 ]; then
-    # Nothing to bump: the failed attempt committed these four files already,
-    # and `cur` is the version they carry.
-    step "version is already $VERSION from the failed attempt"
-  else
-    step "bumping the version"
-    # **Three files, and the crate manifests are not among them.** Every member says
-    # `version.workspace = true`, so the one literal is the root's
-    # `[workspace.package]` and cargo refuses a disagreement — which is why this no
-    # longer bumps `desktop/Cargo.toml`, and why it cannot silently miss a crate the
-    # next split adds.
-    bump Cargo.toml "version = \\"$cur\\"" "version = \\"$VERSION\\"" 1
-    bump desktop/tauri.conf.json "\\"version\\": \\"$cur\\"" "\\"version\\": \\"$VERSION\\"" 1
-    # The workspace's five members, and only those: every dependency in the lock
-    # carries its own version line, so the count is the check. It was 2 before the
-    # crate split, which is the kind of number this `bump` refuses rather than
-    # half-applies.
-    bump Cargo.lock "version = \\"$cur\\"" "version = \\"$VERSION\\"" 5
-    # **The notices carry the version too**, on the one line that names this
-    # workspace's five crates under the AGPL heading — `cargo about` writes it out of
-    # `Cargo.lock`. Left behind, `health.yml` goes red on the next push and stays
-    # red, which is the worst state for that workflow to be in: its whole job is to
-    # say "go and read an advisory", and a job that is always failing is one nobody
-    # reads. Bumped here rather than regenerated, so a release needs no `cargo
-    # about`; CI regenerates and diffs, which is what would catch a wrong guess.
-    bump THIRD-PARTY-RUST.md "$cur" "$VERSION" 1
-  fi
+  wait_for health.yml health "--commit $head" 1800 "$red (an advisory is usually cargo update -p <crate>)"
+  wait_for bundle.yml bundle "--commit $head" 2700 "$red"
 
   # **The notes, before the tag exists.** `generate_release_notes: true` builds
   # them from merged pull requests, and this repo has none — so every release said
@@ -572,7 +603,7 @@ main() {
   # Never fatal. A model call that is slow, offline or rate-limited must not block
   # a release, and the script already falls back to picking by path — but if even
   # that fails, the notes are dropped and GitHub's own line is what ships.
-  if node tools/release-notes.mjs "$base..HEAD" --tag "$tag" > "$notes"; then
+  if node tools/release-notes.mjs "$base..$head" --tag "$tag" > "$notes"; then
     printf '\\n%s\\n\\n' "$(cat "$notes")"
   else
     printf '  could not draft them; the release will carry the default body\\n'
@@ -585,7 +616,7 @@ main() {
     read -r answer
     case $answer in
       [Nn]*) : > "$notes"; printf '  dropped\\n' ;;
-      [Ee]*) "${EDITOR:-vi}" "$notes"; node tools/release-notes.mjs "$base..HEAD" --check "$notes" || die "the edited notes no longer cover the range" ;;
+      [Ee]*) "${EDITOR:-vi}" "$notes"; node tools/release-notes.mjs "$base..$head" --check "$notes" || die "the edited notes no longer cover the range" ;;
     esac
   fi
 
@@ -593,22 +624,13 @@ main() {
 
   if [ "$RETRY" = 1 ]; then
     step "re-tagging and pushing"
-    # The bump commit is already on main from the failed attempt and the tree is
-    # clean, so there is nothing to commit. The old tag goes from both sides first:
-    # `git tag -f` moves the local one, but a push of a moved tag is refused, and
-    # `--force` on a tag push is the habit worth not teaching.
+    # The old tag goes from both sides first: `git tag -f` moves the local one, but
+    # a push of a moved tag is refused, and `--force` on a tag push is the habit
+    # worth not teaching.
     git tag -d "$tag" 2>/dev/null || true
     git push --quiet origin ":refs/tags/$tag" 2>/dev/null || true
   else
-    step "committing, tagging and pushing"
-    # **The files the bump wrote, by name — not `-A`.** The tree is checked clean
-    # before the wait, not after it, and the wait for `check` is minutes: an edit
-    # made meanwhile went into `Release 2026.9.30` untested, because `-A` staged it.
-    git add Cargo.toml Cargo.lock desktop/tauri.conf.json THIRD-PARTY-RUST.md
-    # `--no-verify`: CI has just answered for the commit underneath this one, and a
-    # version bump cannot fail the hook's checks.
-    git commit --no-verify -m "Release $VERSION"
-    git push origin main
+    step "tagging and pushing"
   fi
   # Annotated, because the message is what the workflow publishes as the release
   # body. A lightweight tag carries none, and the release would fall back to the
@@ -618,9 +640,9 @@ main() {
     # line beginning with `#` as a comment, which silently ate the `### What
     # changed` heading and left the release body opening on a bare list. Markdown
     # headings and git comments are the same character.
-    git tag -a --cleanup=verbatim "$tag" -F "$notes"
+    git tag -a --cleanup=verbatim "$tag" -F "$notes" "$head"
   else
-    git tag "$tag"
+    git tag "$tag" "$head"
   fi
   # Read before the push, because after it there is no way to tell this release's
   # run from the one a `--retry` is replacing: both carry the tag as their branch.

@@ -297,9 +297,10 @@ check.** `kbarendrecht/apt` installs what has **already been published** — the
 right check for the index, the wrong moment for the package. This one runs before
 the tag exists, which is the whole reason it is here as well.
 
-`mise run release` now waits for `bundle` as well as `check`, and dispatches one
-when the commit has none: `bundle` is path-filtered on `desktop/`, so an ordinary
-release never built a package at all until the tag did.
+`mise run release` now waits for `bundle` as well as `check`. `bundle` is
+path-filtered on `desktop/`, so an ordinary release never built a package at all
+until the tag did; the version bump is pushed first and touches that directory, so
+it starts the run, and a `--retry` dispatches one when its commit has none.
 
 **And the same script runs again after the tag, against what was published.**
 `release.yml`'s `verify` job downloads the release's own `.deb` and hands it to

@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use when the user types /release or asks to "cut a release", "ship a version": push main to origin and run `mise run release`, which bumps the CalVer version, waits for CI, tags, and waits for the release to publish assets.
+description: Use when the user types /release or asks to "cut a release", "ship a version": push main to origin and run `mise run release`, which bumps the CalVer version, pushes it, waits for CI, tags, and waits for the release to publish assets.
 ---
 
 # Cut a release
@@ -29,27 +29,31 @@ for and why. This skill is the steps around it.
    If origin has commits this branch lacks, rebase onto `origin/main` and run
    the gates again before going on. Never merge: history stays linear.
 
-3. **Push main.** `mise run release` waits for `check` on the commit you are
-   on, and CI only runs on a pushed commit:
+3. **Push main**, so what the bump lands on is already there:
 
    ```
    git push origin main
    ```
 
-4. **Run the release** in the background. It waits for `check` to go green,
-   bumps the version from the clock, commits, tags, pushes, and waits for the
-   release workflow and its assets. That takes ten to twenty minutes:
+4. **Run the release** in the background. It bumps the version from the clock,
+   pushes that commit to main, waits for CI on it, tags it, and waits for the
+   release workflow and its assets:
 
    ```
    mise run release
    ```
 
    Use `run_in_background` and wait for the notification. Do not poll.
+   Once `Release <version>` is on main, new commits there are fine: they go into
+   the next release.
 
 5. **When it ends**, read the output:
    - green: report the version and the release URL it printed.
    - `check` red on the commit: report the failing job (`gh run view --log-failed`),
-     fix it, and start again from step 1. Nothing was tagged.
+     fix it, commit, push, and run `mise run release --retry`. Nothing was
+     tagged, but the bump is already on main.
+   - stopped after the bump was pushed: `mise run release --retry` too.
+   - origin refused the bump: main moved in between. Start again from step 1.
    - the release workflow red, or green with no assets: fix the cause, commit,
      push, and run `mise run release --retry`. That re-cuts the same version
      rather than spending a new number.
