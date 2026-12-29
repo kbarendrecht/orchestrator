@@ -394,8 +394,6 @@ pub enum Recording {
         session: String,
         /// What goes into the prompt: the transcript, or a file's path.
         text: String,
-        /// Said beside it, such as a system channel that heard nothing.
-        note: Option<String>,
     },
     Failed {
         checkout: String,
@@ -507,8 +505,7 @@ pub fn end(stop: impl FnOnce() -> Result<()>, orch: Option<PathBuf>) -> Result<(
                     Recording::Done {
                         checkout,
                         session,
-                        text: landed.text,
-                        note: landed.note,
+                        text: landed,
                     }
                 }
                 Err(e) => {
@@ -555,19 +552,14 @@ fn transcribe(orch: &Path, capture_dir: &Path, models: &Path) -> Result<Transcri
 /// becomes a wall nobody edits, so the text goes to a file instead.
 pub const PROMPT_LIMIT: usize = 1500;
 
-/// What a finished recording puts in front of you.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Landing {
-    /// What goes into the prompt: the transcript, or the quoted path of its file.
-    pub text: String,
-    /// Something to say beside it, such as a system channel that heard nothing.
-    pub note: Option<String>,
-}
-
-/// Decide where a transcript goes. Short and yours alone: the text itself. Long,
+/// What goes into the prompt for a transcript. Short and yours alone: the text itself. Long,
 /// or with the other side of a call in it: a markdown file of `me`/`others`
-/// lines in `recordings`, and the prompt gets its path.
-pub fn land(t: &Transcript, started_ms: u64, recordings: &Path) -> Result<Landing> {
+/// lines in `recordings`, and the prompt gets its quoted path.
+///
+/// **A system channel of only zeros is no news.** A refused permission records those, and
+/// so does a Mac that plays nothing. Core Audio does not say which: an app can hold its
+/// output open for hours without a sound.
+pub fn land(t: &Transcript, started_ms: u64, recordings: &Path) -> Result<String> {
     let channel = |source| t.channels.iter().find(|c| c.source == source);
     if channel(Source::Mic).is_some_and(|c| c.silent) {
         bail!(
@@ -576,14 +568,6 @@ pub fn land(t: &Transcript, started_ms: u64, recordings: &Path) -> Result<Landin
         );
     }
     let system = channel(Source::System);
-    // A refused audio-capture permission records zeros rather than failing, so
-    // this is the only place it can be noticed at all. The app leaves the channel
-    // out when nothing was playing, so zeros here had something to hear.
-    let note = system.filter(|c| c.silent).map(|_| {
-        "something was playing, but system audio recorded only silence; macOS may have refused it \
-         (System Settings › Privacy & Security › Screen & System Audio Recording)"
-            .to_string()
-    });
     let others_spoke = system.is_some_and(|c| !c.segments.is_empty());
     let lines = merge(&t.channels);
     if lines.is_empty() {
@@ -596,14 +580,11 @@ pub fn land(t: &Transcript, started_ms: u64, recordings: &Path) -> Result<Landin
             .collect::<Vec<_>>()
             .join(" ");
         if text.chars().count() <= PROMPT_LIMIT {
-            return Ok(Landing { text, note });
+            return Ok(text);
         }
     }
-    let path = write_transcript(recordings, started_ms, &lines, note.as_deref())?;
-    Ok(Landing {
-        text: format!("{} ", shell_quote(&path.to_string_lossy())),
-        note,
-    })
+    let path = write_transcript(recordings, started_ms, &lines)?;
+    Ok(format!("{} ", shell_quote(&path.to_string_lossy())))
 }
 
 /// Quoted the way the page quotes a dropped file's path, so a path with a space
@@ -643,19 +624,11 @@ fn utc(ms: u64) -> (String, String) {
 }
 
 /// Write the transcript as markdown, one `[mm:ss] me: …` line per turn.
-fn write_transcript(
-    recordings: &Path,
-    started_ms: u64,
-    lines: &[Line],
-    note: Option<&str>,
-) -> Result<PathBuf> {
+fn write_transcript(recordings: &Path, started_ms: u64, lines: &[Line]) -> Result<PathBuf> {
     std::fs::create_dir_all(recordings)
         .with_context(|| format!("creating {}", recordings.display()))?;
     let (date, time) = utc(started_ms);
     let mut body = format!("# Recording, {date} {time} UTC\n\n");
-    if let Some(note) = note {
-        body.push_str(&format!("> {note}\n\n"));
-    }
     for l in lines {
         let s = l.start_ms / 1000;
         let stamp = if s >= 3600 {
@@ -737,8 +710,8 @@ pub struct Channel {
     pub source: Source,
     pub segments: Vec<Segment>,
     /// Every sample was zero. **Not the same as quiet**: a refused audio-capture
-    /// permission records digital silence rather than failing. The app drops a
-    /// zero system channel when nothing was playing, so one that is here is suspect.
+    /// permission records digital silence rather than failing. For the mic that is
+    /// proof, and for system audio it is not ([`land`]).
     pub silent: bool,
 }
 
@@ -1062,8 +1035,7 @@ mod tests {
         let dir = scratch("short");
         let t = transcript(vec![seg(0, "Draai de tests"), seg(2000, "opnieuw.")], None);
         let landed = land(&t, 0, &dir).unwrap();
-        assert_eq!(landed.text, "Draai de tests opnieuw.");
-        assert_eq!(landed.note, None);
+        assert_eq!(landed, "Draai de tests opnieuw.");
         assert!(!dir.exists(), "no file for a short one");
     }
 
@@ -1073,7 +1045,7 @@ mod tests {
         let words = "word ".repeat(PROMPT_LIMIT / 5 + 10);
         let t = transcript(vec![seg(0, &words)], None);
         let landed = land(&t, 1_797_602_487_328, &dir).unwrap();
-        let path = landed.text.trim();
+        let path = landed.trim();
         assert!(path.ends_with("2026-12-18-1401.md"), "{path}");
         let body = std::fs::read_to_string(path).unwrap();
         assert!(
@@ -1083,7 +1055,7 @@ mod tests {
         assert!(body.contains("[00:00] me: word word"));
         // A second one in the same minute does not overwrite the first.
         let again = land(&t, 1_797_602_487_328, &dir).unwrap();
-        assert!(again.text.trim().ends_with("2026-12-18-1401-2.md"));
+        assert!(again.trim().ends_with("2026-12-18-1401-2.md"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1093,7 +1065,7 @@ mod tests {
         let others = channel(Source::System, vec![seg(65_000, "Klinkt goed.")]);
         let t = transcript(vec![seg(61_000, "Zullen we mergen?")], Some(others));
         let landed = land(&t, 0, &dir).unwrap();
-        let body = std::fs::read_to_string(landed.text.trim()).unwrap();
+        let body = std::fs::read_to_string(landed.trim()).unwrap();
         assert!(
             body.contains("[01:01] me: Zullen we mergen?\n\n[01:05] others: Klinkt goed."),
             "{body}"
@@ -1102,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_system_channel_is_said_and_a_silent_mic_refused() {
+    fn a_silent_system_channel_is_no_news_and_a_silent_mic_is_refused() {
         let dir = scratch("silent");
         let quiet = Channel {
             source: Source::System,
@@ -1111,14 +1083,7 @@ mod tests {
         };
         let t = transcript(vec![seg(0, "Hallo.")], Some(quiet));
         let landed = land(&t, 0, &dir).unwrap();
-        assert_eq!(
-            landed.text, "Hallo.",
-            "nobody else spoke, so it is a dictation"
-        );
-        assert!(landed
-            .note
-            .unwrap()
-            .contains("Screen & System Audio Recording"));
+        assert_eq!(landed, "Hallo.", "nobody else spoke, so it is a dictation");
 
         let mut deaf = transcript(vec![], None);
         deaf.channels[0].silent = true;
