@@ -61,8 +61,8 @@ pub async fn rebase(
         .await
         .ok_or_else(|| anyhow::anyhow!("unknown workspace {workspace}"))?;
 
-    // `is_clean` is a full `git status` scan on a worktree without fsmonitor, so
-    // both checks go off the runtime with the rest of this handler.
+    // `is_clean` is a full `git status` scan, so both
+    // checks go off the runtime with the rest of this handler.
     let (mid_rebase, clean, conflicted) = {
         let p = path.clone();
         crate::proc::run_blocking("checking the tree before a rebase", move || {

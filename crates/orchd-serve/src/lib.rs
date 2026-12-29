@@ -385,9 +385,7 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     // child processes, and the fix for any of them is the same fix.
     phases.mark("preflight");
 
-    // Repo config from §4. fsmonitor is deliberately main-only. Not fatal, but
-    // not silent either: a checkout without fsmonitor scans the whole tree on
-    // every status, and that is worth one line when it is the reason.
+    // Repo config from §4. Not fatal, but not silent either.
     if let Err(e) = git::configure_repo(&cfg.main_checkout) {
         tracing::warn!("could not configure the repo: {e:#}");
     }

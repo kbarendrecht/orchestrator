@@ -111,9 +111,8 @@ pub async fn tree_gate(located: &Located) -> Result<Option<Gate>> {
         _ => return Ok(None),
     };
     // Both of these read the tree from disk, and `dirty_paths` is a full
-    // `git status` — on the monorepo that is a whole-tree scan per worktree, since
-    // `configure_repo` sets fsmonitor on main only. One `spawn_blocking` for the
-    // pair rather than two, because they are asked together.
+    // `git status` — on the monorepo that is a whole-tree scan per worktree. One
+    // `spawn_blocking` for the pair rather than two, because they are asked together.
     let gate = crate::proc::run_blocking("the triage gate's git checks", move || {
         if crate::git::rebase_in_progress(&at) {
             return Ok(Some(Gate::Rebasing));

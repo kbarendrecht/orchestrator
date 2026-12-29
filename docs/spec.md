@@ -352,16 +352,14 @@ git status --porcelain=v2 --untracked-files=normal -z
 **Repo config:**
 
 ```bash
-git -C <main> config core.fsmonitor true      # main only — see below
 git config core.untrackedCache true
 git config fetch.writeCommitGraph true
 ```
 
-**fsmonitor on main only.** Each worktree with `core.fsmonitor` enabled runs its
-own daemon watching its whole tree; seven of them over a large monorepo puts the
-`fs.inotify.max_user_watches` question right back. Main is where you work
-interactively and where a snappy `git status` is felt. Worktree reconciles are
-event-driven off hooks and run at most once per 30s, so they do not need it.
+**No fsmonitor.** Worktrees share main's config, so `core.fsmonitor` cannot be set
+there for main alone: every worktree runs its own daemon watching its whole tree. On a
+Mac that is an FSEvents stream each, out of a machine-wide cap. It saves a plain
+`git status` over 24k files 17ms, so the daemon clears a `true` it finds in the repo.
 
 **No sparse-checkout.** `vendor`/`node_modules` are relative symlinks into main,
 so a worktree costs tracked files only, and the existing hooks deliberately

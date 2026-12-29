@@ -77,9 +77,8 @@ pub async fn preflight(app: &Arc<AppState>, workspace: &str) -> Result<Preflight
         },
     });
 
-    // Checks 2, 2b and 3 are a handful of git execs, and two of them walk the whole worktree —
-    // `configure_repo` sets fsmonitor on main only, so in a worktree that is a full
-    // scan. Off the runtime, and batched into one hop rather than three, because
+    // Checks 2, 2b and 3 are a handful of git execs, and two of them walk the whole worktree.
+    // Off the runtime, and batched into one hop rather than three, because
     // they are asked together and only differ in what they report.
     let (clean, stopped, branch, unpushed) = {
         let at = path.clone();

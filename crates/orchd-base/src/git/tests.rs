@@ -2588,70 +2588,26 @@ fn branch_delete_takes_a_merged_branch_and_refuses_one_with_commits() {
     assert!(!still.trim().is_empty(), "and it is still there");
 }
 
-/// `configure_repo` leaves a repo whose git cannot read `core.fsmonitor` as a
-/// boolean without one, and takes away the one an older build wrote.
-///
-/// **Asserted against this machine's git rather than a mocked version**, because
-/// the bug was never in the branching — it was in believing a value means the same
-/// thing to every git. So the test asks the same question the code does and holds
-/// the two halves to it: above 2.37 the setting is there, below it is gone, and on
-/// a git that will not say its version nothing is written.
+/// A `true` an older build wrote starts a git daemon per worktree, so it goes.
 #[test]
-fn fsmonitor_is_written_only_where_it_is_a_boolean() {
+fn configure_repo_clears_the_fsmonitor_an_older_build_wrote() {
     let repo = scratch_repo();
-    let boolean = git_version().is_some_and(|v| v >= (2, 37));
-
-    // An older build's doing: the literal this daemon used to write unconditionally.
     git(&repo, &["config", "core.fsmonitor", "true"]).unwrap();
     configure_repo(&repo).unwrap();
 
-    let after = git(&repo, &["config", "--get", "core.fsmonitor"]).map(|v| v.trim().to_string());
-    if boolean {
-        assert_eq!(
-            after.ok().as_deref(),
-            Some("true"),
-            "a git that reads it as a boolean keeps it"
-        );
-    } else {
-        assert!(
-            after.is_err(),
-            "a git that would run it as a hook must not carry it: {after:?}"
-        );
-    }
+    let after = git(&repo, &["config", "--local", "--get", "core.fsmonitor"]);
+    assert!(after.is_err(), "still set: {after:?}");
 
-    // The two that are older than the floor are set either way.
     for key in ["core.untrackedCache", "fetch.writeCommitGraph"] {
         let got = git(&repo, &["config", "--get", key]).unwrap();
-        assert_eq!(got.trim(), "true", "{key} is set on every git this runs on");
+        assert_eq!(got.trim(), "true", "{key} is set");
     }
-}
-
-/// The repair's decision, on every git rather than on this machine's.
-///
-/// **The case that matters is `(2.37+, a path)`.** It is the one that shipped
-/// wrong, and the one a development machine on 2.34 cannot reach: the arm is
-/// behind the version check, so the repo-level test beside this exercised
-/// nothing locally and was red only on a runner.
-#[test]
-fn the_fsmonitor_repair_never_writes_over_somebody_elses_hook() {
-    use super::refs::{fsmonitor_plan, Fsmonitor};
-    let theirs = Some("/usr/local/bin/rs-git-fsmonitor");
-
-    // A boolean git: ours is rewritten, an empty key is claimed, a path is not.
-    assert_eq!(fsmonitor_plan(Some("true"), true), Fsmonitor::Write);
-    assert_eq!(fsmonitor_plan(None, true), Fsmonitor::Write);
-    assert_eq!(fsmonitor_plan(theirs, true), Fsmonitor::Leave);
-
-    // An older git, where `true` would be run as a hook path and must go.
-    assert_eq!(fsmonitor_plan(Some("true"), false), Fsmonitor::Unset);
-    assert_eq!(fsmonitor_plan(None, false), Fsmonitor::Leave);
-    assert_eq!(fsmonitor_plan(theirs, false), Fsmonitor::Leave);
 }
 
 /// Somebody else's fsmonitor hook is not this daemon's to remove.
 ///
 /// The repair keys on the exact string `true` for this reason: a path there is a
-/// person's own choice, and on an old git it is also the *correct* spelling.
+/// person's own choice.
 #[test]
 fn a_real_fsmonitor_hook_survives_the_repair() {
     let repo = scratch_repo();

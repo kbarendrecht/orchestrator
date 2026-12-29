@@ -58,8 +58,7 @@ pub fn status(cwd: &Path, exclude: Option<&str>, untracked: Untracked) -> Result
 /// drawing a tree.
 ///
 /// A pathspec because the unscoped call walks the whole worktree, and a worktree
-/// is the one place that walk is never cheap: `configure_repo` sets fsmonitor on
-/// main only, so every other tree pays a full scan (§2). `file_verb` asks about a
+/// is the one place that walk is never cheap: it is a full scan (§2). `file_verb` asks about a
 /// single file per click and used to pay that.
 pub fn status_of(cwd: &Path, rel: &str) -> Result<FileSet> {
     let raw = git_raw(
