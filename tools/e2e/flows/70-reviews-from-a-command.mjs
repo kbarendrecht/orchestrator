@@ -75,8 +75,10 @@ export async function run(t) {
   await until('the next to start', async () => await open() === '2,4', { context })
   await queue([row(1), row(2), row(4, {}, MINE), row(6, {}, MINE)], blocked)
   await close(2)
-  await until('only the blocked one to be left', async () => await line() === 'Holds back, 1 review waits, it starts at 2', { context })
-  assert.equal(await open(), '4')
+  // Both in one wait: an open review is not in the count, so the line can be there
+  // before the killed session is gone.
+  await until('only the blocked one to be left', async () =>
+    await line() === 'Holds back, 1 review waits, it starts at 2' && await open() === '4', { context })
 
   // Asked again, it comes back and waits for no number.
   await queue([row(1, { requested: true, needsReReview: true })], blocked)
