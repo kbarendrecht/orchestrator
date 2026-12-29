@@ -598,6 +598,11 @@ export type ReviewBoard = { pr: number,
  */
 base: string, head: string, chapters: Array<ReviewChapter>, 
 /**
+ * You reviewed this PR before: the chapters are its open points and what changed
+ * since, and there is no intent in front of them.
+ */
+again: boolean, 
+/**
  * Every chapter is in, so what is left over is known.
  */
 complete: boolean, 
@@ -749,7 +754,11 @@ open: number,
 /**
  * The chapters and the findings are in and nothing is posted, so it is yours to read.
  */
-ready: boolean, };
+ready: boolean, 
+/**
+ * The address of the posted review, empty when the agent gave none.
+ */
+posted: string | null, };
 
 /**
  * What the review says as a whole.

@@ -175,6 +175,21 @@ pub async fn done(
     crate::api::kill_session(State(app), Path(id)).await
 }
 
+/// How long a posted review stays open: the agent hears that it went, and the page sees
+/// it posted before the session is gone.
+const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A posted review has nothing left to do, so its session closes by itself.
+fn close_soon(app: &Arc<AppState>, id: Uuid) {
+    let app = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(LINGER).await;
+        if let Err(e) = done(State(app), Path(id)).await {
+            tracing::warn!(session = %id, "could not close a posted review: {:#}", e.0);
+        }
+    });
+}
+
 /// Read the PR's diff and check what the agent says about it. Off the runtime: a
 /// `git diff` per file.
 async fn diff_of(
@@ -231,10 +246,11 @@ pub async fn agent_write(
         Write::Chapters {
             chapters: mut list,
             rest,
+            again,
             more,
             base,
         } => {
-            crate::review_tab::check_chapters(&list, &rest).map_err(said_no)?;
+            crate::review_tab::check_chapters(&list, &rest, again).map_err(said_no)?;
             let cwd = at.clone();
             list = crate::proc::run_blocking("checking a chapter's page", move || {
                 for (i, c) in list.iter_mut().enumerate() {
@@ -282,6 +298,7 @@ pub async fn agent_write(
             let count = left.map(|l| l.len());
             write(&app, id, |b| {
                 b.set_chapters(list, rest, count, commits);
+                b.again = again;
                 Ok(())
             })
             .await
@@ -318,7 +335,13 @@ pub async fn agent_write(
             }
             write(&app, id, |b| b.set_draft(draft)).await
         }
-        Write::Posted { url } => write(&app, id, |b| b.set_posted(url)).await,
+        Write::Posted { url } => {
+            let posted = write(&app, id, |b| b.set_posted(url)).await;
+            if posted.is_ok() {
+                close_soon(&app, id);
+            }
+            posted
+        }
     };
     written.map_err(said_no)?;
     app.notify().await;

@@ -32,6 +32,13 @@ check out another ref, and never post anything yourself.
 say so with `orch review say`, run `orch done`, and stop. Remember `headRefOid`; the
 walkthrough is about that commit.
 
+**Then look whether the person reviewed this PR before**: a submitted review by
+`gh api user --jq .login` among
+`gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate`. There is one: this is a second
+round, and they know the PR. Read as in [Read](#2-read), skip
+[Write the chapters](#3-write-the-chapters) and do [A second round](#a-second-round)
+instead.
+
 ## 2. Read
 
 Read the PR body, the story it links when this repo has a way to read it, and
@@ -109,6 +116,45 @@ Then send the whole list. The answer to the last call names the files with chang
 chapter. Look once whether something there has to be judged, and add only that. The rest is
 folded on the last page. Say in `rest` what it is, in one sentence.
 
+### A second round
+
+They come back for what is still open, so **there is no intent, no overview and nothing
+they saw last time**. Read their last review with its `commit_id`, every review thread
+with its replies and whether it is resolved, and the comments on the PR since then. The
+review from the arguments says how to judge an earlier thread; `/orchd:review` does under
+"Re-review". A thread that is only outdated, or a commit that says "fixed", proves
+nothing: read the code as it is now.
+
+Send the chapters with `"again": true`. Chapter 0 is then a chapter like the others:
+
+- **First one chapter per open point**: every unresolved thread of theirs, and every
+  question or reaction to them outside a thread. What the author contests or left undone
+  goes first, what is fixed goes last. The fixed ones nobody can doubt share one chapter.
+  - `title`: the point, as it stands now.
+  - `text`: what they asked, what the author answered or changed, and how the code is now.
+    450 characters at most.
+  - `check`: whether that settles it, about this code: "Does the lock around `save` cover
+    the second caller too?". Say in the text what you would do with the thread: resolve
+    it, or reply that it stands.
+  - `places`: the lines it is about as they are now. A fix that took the change out of the
+    PR leaves no lines to show; give none.
+- **Then what changed since their last review and has to be judged**, as in a first round.
+  Nothing is a normal answer. After a rebase, compare what the PR changes and not the
+  commits.
+- **Leave out** what is resolved, and an open thread of a colleague unless their decision
+  depends on it. Never draft a reply to a colleague's thread.
+- No open points and nothing to judge: one chapter that says what changed since, with a
+  check about it.
+
+[Pick the visual](#pick-the-visual) and [Send them](#send-them) go for these too, without
+`before` and `now`. When the review in the next step judges a point differently, send the
+chapters again.
+
+The points are not findings: `findings` has only what is new. What becomes of a point is a
+reply in the draft, with `resolve` when it is settled. "Not good" on a point changes that
+reply; say what it will be. GitHub takes no `Comment` of replies alone, so give such a
+draft one sentence in `body`.
+
 ## 4. Run the review
 
 Run the line from the arguments in this session, with your skill tool when it names a
@@ -172,11 +218,12 @@ gh api -X POST repos/<owner>/<repo>/pulls/<n>/reviews --input "$TMPDIR/review.js
 ```
 
   Then each reply of the draft, word for word, the way the review posts replies. Close
-  with `orch review posted --url <the address>`. When GitHub refuses, say what it said
+  with `orch review posted --url <the address>`: **that closes this session, so it is the
+last thing you do**, after every reply and resolve. When GitHub refuses, say what it said
   and show a new draft.
 
 Pressing Post is the go. The review's own steps for asking which findings go, for the
 verdict and for the go are answered by these two messages, so do not ask them again.
 
-When the person says they are finished with this PR, run `orch done`. The orchestrator
+When the person says they are finished with this PR without posting, run `orch done`. The orchestrator
 prepares the next one on that, so never run it while they are still reading.

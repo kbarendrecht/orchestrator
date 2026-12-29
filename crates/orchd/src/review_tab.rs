@@ -261,6 +261,10 @@ pub struct Board {
     pub head: String,
     #[serde(default)]
     pub chapters: Vec<Chapter>,
+    /// You reviewed this PR before: the chapters are its open points and what changed
+    /// since, and there is no intent in front of them.
+    #[serde(default)]
+    pub again: bool,
     /// Every chapter is in, so what is left over is known.
     #[serde(default)]
     pub complete: bool,
@@ -316,6 +320,8 @@ pub struct Summary {
     pub open: usize,
     /// The chapters and the findings are in and nothing is posted, so it is yours to read.
     pub ready: bool,
+    /// The address of the posted review, empty when the agent gave none.
+    pub posted: Option<String>,
 }
 
 /// What the agent writes, one of these per `orch review` call.
@@ -327,6 +333,9 @@ pub enum Write {
         chapters: Vec<Chapter>,
         #[serde(default)]
         rest: String,
+        /// See [`Board::again`].
+        #[serde(default)]
+        again: bool,
         #[serde(default)]
         more: bool,
         /// The branch the PR goes into, from its `baseRefName`.
@@ -426,7 +435,7 @@ fn intent(c: &Chapter) -> Result<(), String> {
 }
 
 /// The chapters' own rules. That their places exist is checked against the diff.
-pub fn check_chapters(chapters: &[Chapter], rest: &str) -> Result<(), String> {
+pub fn check_chapters(chapters: &[Chapter], rest: &str, again: bool) -> Result<(), String> {
     if chapters.is_empty() || chapters.len() > MAX_CHAPTERS {
         return Err(format!(
             "{} chapters; give 1 to {MAX_CHAPTERS}",
@@ -446,8 +455,11 @@ pub fn check_chapters(chapters: &[Chapter], rest: &str) -> Result<(), String> {
         if let Some(chart) = &c.chart {
             crate::refine::check_chart(chart).map_err(|e| format!("chapter {i}'s chart {e}"))?;
         }
-        if i > 0 {
-            short(&format!("chapter {i}'s text"), &c.text, MAX_STEP)?;
+        let judged = again || i > 0;
+        if judged {
+            // An open point is what you asked, what they answered and how it is now.
+            let most = if again { MAX_LEAD } else { MAX_STEP };
+            short(&format!("chapter {i}'s text"), &c.text, most)?;
             short(&format!("chapter {i}'s check"), &c.check, MAX_CHECK)?;
             if c.check.trim().is_empty() {
                 return Err(format!(
@@ -456,13 +468,15 @@ pub fn check_chapters(chapters: &[Chapter], rest: &str) -> Result<(), String> {
                 ));
             }
         }
-        if i > 0 && !(c.before.is_empty() && c.now.is_empty() && c.choices.is_empty()) {
+        if judged && !(c.before.is_empty() && c.now.is_empty() && c.choices.is_empty()) {
             return Err(format!(
-                "chapter {i} has before, now or choices; those are chapter 0's"
+                "chapter {i} has before, now or choices; those are the intent's"
             ));
         }
     }
-    intent(&chapters[0])?;
+    if !again {
+        intent(&chapters[0])?;
+    }
     text("rest", rest, false)
 }
 
@@ -479,6 +493,7 @@ impl Board {
             version: self.version,
             open: self.open().count(),
             ready: self.complete && self.findings.is_some() && self.posted.is_none(),
+            posted: self.posted.as_ref().map(|p| p.url.clone()),
         }
     }
 
@@ -644,11 +659,10 @@ impl Board {
         if self.posted.is_some() {
             return Err("this review is posted already".into());
         }
-        // GitHub refuses the other two without words of their own.
+        // GitHub refuses the other two without words of their own. A reply is no part
+        // of the review it takes, so replies alone still need them.
         let needed = verdict == Verdict::RequestChanges
-            || (verdict == Verdict::Comment
-                && draft.comments.is_empty()
-                && draft.replies.is_empty());
+            || (verdict == Verdict::Comment && draft.comments.is_empty());
         text("the review's body", &draft.body, needed)?;
         for c in &draft.comments {
             text(&format!("the comment on {}", c.path), &c.body, true)?;
@@ -865,7 +879,7 @@ mod tests {
     /// The first page is read before any code, so what makes it long is refused.
     #[test]
     fn the_intent_stays_one_short_page() {
-        let says = |c: Chapter| check_chapters(&[c], "").unwrap_err();
+        let says = |c: Chapter| check_chapters(&[c], "", false).unwrap_err();
         let choice = |detail: String| Choice {
             label: "five minutes".into(),
             detail,
@@ -873,7 +887,7 @@ mod tests {
         let mut good = chapter("why");
         (good.before, good.now) = ("fetched each time".into(), "é".repeat(MAX_SIDE));
         good.choices = vec![choice("r".repeat(MAX_REASON)); MAX_CHOICES];
-        assert_eq!(check_chapters(&[good.clone()], ""), Ok(()));
+        assert_eq!(check_chapters(&[good.clone()], "", false), Ok(()));
 
         let mut long = good.clone();
         long.text = "w".repeat(MAX_LEAD + 1);
@@ -889,13 +903,46 @@ mod tests {
         assert!(says(two).contains("more than one of"));
         let mut tour = chapter("tour");
         tour.check.clear();
-        let refused = check_chapters(&[chapter("why"), tour.clone()], "").unwrap_err();
+        let refused = check_chapters(&[chapter("why"), tour.clone()], "", false).unwrap_err();
         assert!(refused.contains("no `check`"), "{refused}");
         (tour.check, tour.text) = ("right?".into(), "w".repeat(MAX_STEP + 1));
-        let refused = check_chapters(&[chapter("why"), tour], "").unwrap_err();
+        let refused = check_chapters(&[chapter("why"), tour], "", false).unwrap_err();
         assert!(refused.contains("281 characters"), "{refused}");
-        let later = check_chapters(&[chapter("why"), good], "").unwrap_err();
-        assert!(later.contains("those are chapter 0's"), "{later}");
+        let later = check_chapters(&[chapter("why"), good], "", false).unwrap_err();
+        assert!(later.contains("those are the intent's"), "{later}");
+    }
+
+    /// A second round starts on its first open point, held to what a chapter is.
+    #[test]
+    fn a_second_round_has_no_intent() {
+        let says = |c: Chapter| check_chapters(&[c], "", true).unwrap_err();
+        assert_eq!(check_chapters(&[chapter("point")], "", true), Ok(()));
+        let mut asks_nothing = chapter("point");
+        asks_nothing.check.clear();
+        assert!(says(asks_nothing).contains("no `check`"));
+        let mut overview = chapter("point");
+        (overview.before, overview.now) = ("a".into(), "b".into());
+        assert!(says(overview).contains("those are the intent's"));
+    }
+
+    #[test]
+    fn replies_alone_are_no_review_github_takes() {
+        let mut b = reviewed();
+        let _ = b
+            .hear(Say::Finish {
+                verdict: Verdict::Comment,
+            })
+            .unwrap();
+        let mut d = draft("");
+        d.replies = vec![Reply {
+            to: "the thread about x".into(),
+            comment_id: 1,
+            body: "fixed in y".into(),
+            resolve: true,
+        }];
+        assert!(b.set_draft(d.clone()).is_err());
+        d.body = "all handled".into();
+        assert_eq!(b.set_draft(d), Ok(()));
     }
 
     fn finding(n: u32, chapter: Option<usize>) -> Finding {

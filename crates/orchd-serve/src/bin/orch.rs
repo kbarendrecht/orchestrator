@@ -409,6 +409,7 @@ file format. --file takes `-` for stdin. What is refused changes nothing.
 
 chapters  Every chapter so far, in order; a later call replaces them all.
   {"base": "main",                the PR's baseRefName
+   "again": true,                 the human reviewed this PR before: no intent, see below
    "more": true,                  others follow; leave it out on the last call
    "chapters": [{"title": "...",
      "text": "markdown",          what it does and what it causes, 280 characters
@@ -418,6 +419,8 @@ chapters  Every chapter so far, in order; a later call replaces them all.
   Chapter 0 is the intent, and short: its text is 450 characters at most. It alone also
   takes "before" and "now", 240 each, and up to 3 "choices":
      "choices": [{"label": "80 characters", "detail": "the reason, 160"}]
+  With "again" there is no intent: chapter 0 is an open point like the others, with a
+  check, a text of 450 characters at most, and none of before, now and choices.
   A chapter can have one visual under its text. Chapter 0 has before and now, or this:
      "show": ".plan/review/77/flow.html"    a diagram, drawn as `orch refine --help` says
      "chart": {"source": "...", "bars": [...]}    numbers you measured, the same as there
@@ -450,7 +453,8 @@ draft     The exact comments, for the human to read before they press Post.
 payload   The approved review as GitHub's API takes it, for `gh api --input`.
           Refused until they pressed Post on the last draft.
 
-posted    Say it is posted, with the review's address.
+posted    Say it is posted, with the review's address. This closes your session, so post
+          the replies first.
 
 What `orch wait` returns for a review:
   review · tier                   the answer to that question

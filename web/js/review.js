@@ -105,8 +105,28 @@ export function close() {
   onClose();
 }
 
+/** The reviews you pressed Post on here, until they are posted. */
+const sent = /** @type {Set<string>} */ (new Set());
+
+/** A posted review closes its own session, so what became of it is said outside the pane,
+ *  and a walk goes on with the next one. */
+function tellPosted() {
+  for (const id of sent) {
+    const s = snapshotFor(id)?.sessions.find((x) => x.id === id);
+    const url = s?.review?.posted;
+    if (!s || url == null) continue;
+    sent.delete(id);
+    const at = endpoint(id);
+    const see = () => { callOn(at, '/api/open', { url }).catch((e) => toast(reason(e), true)); };
+    toast('review posted, its session closes', false, url ? { label: 'See it', run: see } : undefined);
+    const next = snapshotFor(id)?.walk?.running && currentSession()?.id === id ? nextWalkthrough(id) : null;
+    if (next) setSelected(next.id);
+  }
+}
+
 /** Called with every snapshot. */
 export function render() {
+  tellPosted();
   const s = currentSession();
   if (state.open !== null && s?.id !== state.open) state.open = null;
   $('reviewpane').hidden = !isOpen();
@@ -163,7 +183,7 @@ function pages(/** @type {Board} */ b) {
 }
 
 const pageName = (/** @type {Board} */ b, /** @type {number} */ at) =>
-  at === finishAt(b) ? 'Finish' : at === restAt(b) ? 'Other findings' : at === 0 ? 'Intent' : b.chapters[at]?.title ?? '';
+  at === finishAt(b) ? 'Finish' : at === restAt(b) ? 'Other findings' : at === 0 && !b.again ? 'Intent' : b.chapters[at]?.title ?? '';
 
 const openQuestion = () => state.board?.questions.find((q) => !q.answer) ?? null;
 
@@ -411,7 +431,7 @@ function paint() {
   const c = b?.chapters[me.at] ?? null;
   // The words stand on the first step; after it the title is enough to know where you are.
   const brief = walk.i > 0 && !!c;
-  part('rv-say', [me.at, c, brief, !!f, me.more.has(me.at)], () => (c || f ? words(c, me.at, brief) : []));
+  part('rv-say', [me.at, c, b?.again, brief, !!f, me.more.has(me.at)], () => (c || f ? words(c, me.at, brief) : []));
   const drawnOne = walk.up === 'look' && (c?.show || c?.chart) ? c : null;
   part('rv-look', drawnOne && [s.id, b?.head, me.at, drawnOne], () => (drawnOne ? look(s, me.at, drawnOne) : []));
   const beside = b && f ? codeFor(s.id, b, me.at, f) : null;
@@ -487,11 +507,13 @@ function head(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {Return
     step.onclick = () => turnTo(at, answered?.step);
   }
   const n = b.chapters.length - 1;
+  const soFar = b.complete ? '' : ' so far';
   const cut = walk.all.filter((x) => x.startsWith('block:'));
   const found = findingsOn(b, me.at);
   const f = findingAt(b, me.at, walk.up);
   const words = [
-    me.at === 0 || me.at > n ? pageName(b, me.at) : `Chapter ${me.at} of ${n}${b.complete ? '' : ' so far'}`,
+    me.at > n || (me.at === 0 && !b.again) ? pageName(b, me.at)
+      : b.again ? `Since your last review, ${me.at + 1} of ${n + 1}${soFar}` : `Chapter ${me.at} of ${n}${soFar}`,
     f ? `finding ${found.indexOf(f) + 1} of ${found.length}` : cut.length > 1 && walk.up !== 'look' ? `code ${cut.indexOf(walk.up) + 1} of ${cut.length}` : '',
     b.complete && !b.findings ? 'the review is still running' : '',
   ];
@@ -555,7 +577,8 @@ function toAgent() {
 function words(/** @type {import('../snapshot').ReviewChapter | null} */ c, /** @type {number} */ at, /** @type {boolean} */ brief) {
   const col = el('div');
   const title = col.appendChild(el('h2', 'rv-title'));
-  if (at && c) title.appendChild(el('span', 'rv-n', String(at)));
+  const again = !!state.board?.again;
+  if (c && (at || again)) title.appendChild(el('span', 'rv-n', String(again ? at + 1 : at)));
   title.append(c?.title ?? 'Findings outside the chapters');
   if (brief) return [...col.childNodes];
   if (c?.text) {
@@ -563,7 +586,7 @@ function words(/** @type {import('../snapshot').ReviewChapter | null} */ c, /** 
     const [first = '', ...others] = c.text.split(/\n\s*\n/);
     const folded = c.text.length > LONG && others.length > 0 && !first.includes('```') && !me.more.has(at);
     const said = col.appendChild(prose(folded ? first : c.text));
-    if (!at) said.classList.add('rv-lead');
+    if (!at && !again) said.classList.add('rv-lead');
     if (folded) {
       const more = col.appendChild(el('button', 'rv-fold', 'Read more'));
       more.type = 'button';
@@ -771,7 +794,7 @@ function done(/** @type {SessionView} */ s) {
 /** The walkthrough to go on with: the one that has been ready the longest. Without one,
  *  closing lands you where closing any session does. */
 function nextWalkthrough(/** @type {string} */ id) {
-  const ready = (snapshotFor(id)?.sessions ?? []).filter((x) => x.review && x.id !== id && !isArchived(x) && !isStopped(x));
+  const ready = (snapshotFor(id)?.sessions ?? []).filter((x) => x.review && x.review.posted == null && x.id !== id && !isArchived(x) && !isStopped(x));
   // `created_ms` is an age.
   return ready.sort((x, y) => y.created_ms - x.created_ms)[0];
 }
@@ -873,14 +896,16 @@ function readBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {Ret
     });
   }
   if (c && !b.approved && !b.posted) {
-    answers.push({ label: 'Not good', tag: 'say why, and it becomes a comment', press: () => startAsking(me.at ? `Chapter ${me.at} is not good: ` : 'The approach is not good: ') });
+    answers.push(b.again
+      ? { label: 'Not good', tag: 'say why, and what goes out changes', press: () => startAsking('This is not good: ') }
+      : { label: 'Not good', tag: 'say why, and it becomes a comment', press: () => startAsking(me.at ? `Chapter ${me.at} is not good: ` : 'The approach is not good: ') });
   }
   const n = rows(code);
   if (walk.up === 'look' && n && !me.code.has(me.at) && (c?.show || c?.chart)) {
     answers.push({ label: 'Show the code', tag: `${n} lines`, press: () => { me.code.add(me.at); turnTo(me.at, 'block:0'); } });
   }
   const waits = found || to !== undefined ? '' : 'the next chapter is being written';
-  return askBox(c?.check || (me.at ? 'Is this step right?' : 'Is this the right approach?'), waits, answers, true);
+  return askBox(c?.check || (me.at || b.again ? 'Is this step right?' : 'Is this the right approach?'), waits, answers, true);
 }
 
 function findingBox(/** @type {Board} */ b, /** @type {Place} */ me, /** @type {Finding} */ f) {
@@ -906,9 +931,8 @@ function finishBox(/** @type {SessionView} */ s, /** @type {Board} */ b) {
   if (!b.findings) return [askBox('Your verdict', 'once the review is done', [], true)];
   // Only a walk has a next one to prepare.
   const walking = !!snapshotFor(s.id)?.walk?.running;
-  if (b.posted) {
-    return [askBox('Posted', '', walking ? [{ label: 'Done, prepare the next one', detail: 'Closes this session.', marked: true, press: () => done(s) }] : [], true)];
-  }
+  // The daemon closes the session by itself (`close_soon`).
+  if (b.posted) return [askBox('Posted', '', [], true)];
   if (b.approved) return [askBox('Posting…', '', [], true)];
   const leave = walking ? [{ label: 'Done without posting', detail: 'Closes this session, and nothing goes to GitHub.', press: () => done(s) }] : [];
   if (b.verdict && !state.again) {
@@ -918,7 +942,7 @@ function finishBox(/** @type {SessionView} */ s, /** @type {Board} */ b) {
     const shown = performance.now();
     return [askBox('Post these comments?', 'nothing is posted yet', [
       { label: `Post to #${b.pr}`, detail: 'Exactly what is on this page.', press: () => {
-        if (performance.now() - shown > SEEN) void once(async () => { await say({ do: 'post', rev: d.rev }); });
+        if (performance.now() - shown > SEEN) void once(async () => { if (await say({ do: 'post', rev: d.rev })) sent.add(s.id); });
       } },
       { label: 'Change the verdict', press: () => { state.again = true; paint(); } },
       ...leave,

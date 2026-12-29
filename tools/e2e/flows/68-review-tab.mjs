@@ -1,6 +1,7 @@
 // A walkthrough through the real `orch`: the session has its Review tab from the start,
 // the agent writes chapters about the PR's own diff, a message does not release its
-// question, and Post is what lets the review out, in GitHub's shape.
+// question, and Post is what lets the review out, in GitHub's shape. Posted, the session
+// closes, and a second round starts on an open point.
 //
 // It drives `orch` directly, like flow 58: what is under test is the daemon and the
 // binary agreeing.
@@ -99,7 +100,24 @@ export async function run(t) {
   orch('posted', '--url', 'https://example.com/r')
   assert.throws(() => orch('payload'), /posted already/)
   assert.equal((await mine()).review.ready, false, 'a posted review asks nothing any more')
+  assert.equal((await mine()).review.posted, 'https://example.com/r')
+  await until('a posted review to close its session', async () => !(await t.session(session)).alive)
 
-  await t.api('POST', `/api/session/${session}/review/done`)
-  await until('Done to close the session', async () => !(await t.session(session)).alive)
+  // Asked again, it is a new session on the PR's new head, and its first page is a point.
+  const again = (await t.api('POST', '/api/pr/401/review')).session
+  assert.notEqual(again, session, 'the closed review was handed back')
+  await t.settled(again)
+  const env2 = { ...env, ORCH_SESSION_ID: again, ORCH_ASK_TOKEN: t.askToken(again) }
+  const second = (body) => {
+    const at = path.join(t.root, 'again.json')
+    fs.writeFileSync(at, JSON.stringify(body))
+    return execFileSync(ORCH, ['review', 'chapters', '--file', at], { env: env2, encoding: 'utf8', stdio: 'pipe' })
+  }
+  const point = { title: 'three is still missing', text: 'You asked for it.', places: [{ path: 'counted.txt' }] }
+  assert.throws(() => second({ again: true, chapters: [point] }), /no `check`/)
+  second({ again: true, chapters: [{ ...point, check: 'is that fine?' }] })
+  const { board: round2 } = await t.api('GET', `/api/session/${again}/review`)
+  assert.equal(round2.again, true)
+  await t.api('POST', `/api/session/${again}/review/done`)
+  await until('Done to close the session', async () => !(await t.session(again)).alive)
 }

@@ -5692,7 +5692,7 @@ try {
       const s = currentSession()
       if (s?.id !== id || !s.review) return []
       const as = (/** @type {boolean} */ waiting, /** @type {boolean} */ ready) => {
-        const one = { ...s, state: { state: /** @type {const} */ ('working') }, queue: { ...s.queue, waiting }, review: { version: 1, open: 0, ready } }
+        const one = { ...s, state: { state: /** @type {const} */ ('working') }, queue: { ...s.queue, waiting }, review: { version: 1, open: 0, ready, posted: null } }
         return `${stateLabel(one)} ${dotClass(one)}`
       }
       return [as(true, true), as(false, true), as(true, false)]
@@ -5763,16 +5763,13 @@ try {
     await until('Post to reach the agent', async () => (await heard()).some((h) => h.startsWith('review-post')), { timeout: 5000 })
     const out = await t.api('GET', `/api/session/${walked}/review-payload`)
     check(out.event === 'REQUEST_CHANGES' && out.comments.length === 1 && out.body === 'Please count on.', 'what goes out is what was on screen')
-    await write({ do: 'posted', url: 'https://example.com/r' })
-    await page.waitForSelector(`${pane} .rv-link`, { timeout: 5000 })
-    // The app started again knows no page you were on, and a posted review is not a new one.
+    // The app started again knows no page you were on, and a review with a verdict is not a new one.
     const again = await browser.newPage({ viewport: { width: 1400, height: 900 } })
     await again.goto(`http://127.0.0.1:${t.port}/`)
     await again.click(`#rail .sess[data-id="${walked}"]`)
     await again.waitForSelector(`${pane}:not([hidden]) .rv-title`, { timeout: 5000 })
-    check(await again.textContent(`${pane} .rv-title`) === 'Posted', `a posted review opens at its end after a restart, got ${await again.textContent(`${pane} .rv-title`)}`)
+    check(await again.textContent(`${pane} .rv-title`) === 'Finish the review', `a review with a verdict opens at its end after a restart, got ${await again.textContent(`${pane} .rv-title`)}`)
     await again.close()
-    fs.rmSync(plans, { recursive: true })
     await page.focus(pane)
     await page.keyboard.press('Escape')
     check(await page.isHidden(pane) && await page.evaluate(() => !!document.activeElement?.closest('#termwrap .xterm')), 'Esc goes to the agent, with the keys')
@@ -5805,8 +5802,20 @@ try {
     await page.focus('#drawerbody .xterm-helper-textarea')
     await page.keyboard.press('Control+d')
     check(await page.isVisible(pane), 'and in a drawer shell it stays the EOF')
+    // A second round has no intent: its first page is a point, numbered and asked about.
+    await write({ do: 'chapters', again: true, chapters: chapters.slice(1) })
+    await page.click(`${pane} .rv-step >> nth=0`)
+    await until('the open point', async () => await title() === '1It counts to two', { timeout: 5000 })
+    check((await page.textContent(`${pane} .rv-where`))?.startsWith('Since your last review, 1 of 2') && (await page.textContent(`${pane} .rv-qname`)) === 'Is two enough?',
+      `a second round opens on a point, got ${await page.textContent(`${pane} .rv-where`)}`)
+    if (process.env.REVIEW_SHOT) await page.screenshot({ path: `${process.env.REVIEW_SHOT}-again.png` })
+    await write({ do: 'posted', url: 'https://example.com/r' })
+    await page.waitForSelector('#toaststack .toast >> text=review posted', { timeout: 5000 })
+    await until('a posted review to close its session', async () => !(await t.session(walked)).alive, { timeout: 15_000 })
+    await until('the page to go on', () => page.evaluate(async (id) => (await import('/js/core.js')).selected !== id, walked), { timeout: 5000 })
+    check(true, 'a posted review closes its session, and the page goes on')
+    fs.rmSync(plans, { recursive: true })
     await page.click(`#rail .sess[data-id="${session}"]`)
-    await t.api('POST', `/api/session/${walked}/kill`)
   }
 
   /* **The row of the session being recorded wears the mic**, beside its state and not
