@@ -507,6 +507,10 @@ pub struct SessionView {
     /// Whether this session still owes you the rest of a turn. The nudge is only
     /// true of these; every other resumed session is sitting at its prompt done.
     pub interrupted: bool,
+    /// The restart killed a shell this session was waiting on, see
+    /// `Session::shell_lost`. The restart card counts it and words it apart from a
+    /// turn cut off.
+    pub shell_lost: bool,
     /// Waiting to be respawned on the `claude` installed now — see
     /// [`Session::restart_queued`]. The row says so, because a session that
     /// restarts itself the moment you finish a turn is a surprise otherwise.
@@ -589,6 +593,7 @@ impl SessionView {
             prs: s.prs.clone(),
             prs_unlinked: s.prs_unlinked.clone(),
             interrupted: s.interrupted,
+            shell_lost: s.shell_lost,
             restart_queued: s.restart_queued,
             killed: s.killed,
             asleep: s.asleep,

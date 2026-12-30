@@ -1057,6 +1057,12 @@ prs_unlinked: Array<number>,
  */
 interrupted: boolean, 
 /**
+ * The restart killed a shell this session was waiting on, see
+ * `Session::shell_lost`. The restart card counts it and words it apart from a
+ * turn cut off.
+ */
+shell_lost: boolean, 
+/**
  * Waiting to be respawned on the `claude` installed now — see
  * [`Session::restart_queued`]. The row says so, because a session that
  * restarts itself the moment you finish a turn is a surprise otherwise.

@@ -849,6 +849,15 @@ pub struct Session {
     /// again"), so the agent knows its watcher is gone. Empty when nothing was
     /// left out, and for a record from before this existed.
     pub left_kinds: Vec<String>,
+    /// The restart that brought this session back killed a shell its agent had left
+    /// running in the background. The turn had ended, so `interrupted` is false,
+    /// and nothing would wake the agent again: Claude Code writes a notice into the
+    /// conversation and starts no turn for it.
+    ///
+    /// Set from [`Session::background_shell`] where the record is saved, and cleared
+    /// by the next turn. A dev server counts too, because the hook cannot tell one
+    /// from a test run, which is why Continue says "if you still need it".
+    pub shell_lost: bool,
     /// The idle state a respawn under the same id comes back in, instead of `Ready`.
     ///
     /// `SessionStart` turns a `Starting` record into `Ready`, which is right for a
@@ -1032,9 +1041,8 @@ pub struct Session {
     /// record, like [`Session::asleep`].
     pub killed: Option<Killed>,
     /// The last `Stop` listed a shell the agent left running in the background: a
-    /// dev server, a test watcher. `left_kinds` leaves shells out, because a
-    /// restart's Continue has nothing to say about them; a sleep has to see them,
-    /// because quitting the agent kills them. Not persisted: a resume starts none.
+    /// dev server, a test watcher. A sleep has to see them, because quitting the
+    /// agent kills them. Saved only as [`Session::shell_lost`]: a resume starts none.
     pub background_shell: bool,
     /// The file this session's agent was executed from, symlinks resolved — see
     /// [`orchd_base::pty::which`]. `None` until the pty exists.
@@ -1101,6 +1109,7 @@ impl Session {
             last_reconcile: None,
             interrupted: false,
             left_kinds: Vec::new(),
+            shell_lost: false,
             comes_back_as: None,
             had_a_turn: false,
             forked_from: None,
@@ -1192,6 +1201,12 @@ impl Session {
         self.had_a_turn && (!self.agent.names_its_own_session() || self.agent_session_id.is_some())
     }
 
+    /// Whether a restart left this session owing you something: the rest of a turn
+    /// it cut off, or the work a turn ended to wait for. What Continue reaches.
+    pub fn owes_a_continue(&self) -> bool {
+        self.interrupted || self.shell_lost
+    }
+
     pub fn set_state(&mut self, state: State) {
         // The tool a wait was on means nothing once the wait is over, however it
         // ended: a prompt typed instead of an answer would leave it to hold the
@@ -1208,6 +1223,7 @@ impl Session {
             State::Working => {
                 self.interrupted = true;
                 self.left_kinds.clear();
+                self.shell_lost = false;
                 // `Working` is only ever entered off a prompt (`UserPromptSubmit`,
                 // or the nudge that resumes a polling agent), so it is the moment a
                 // conversation stops being an empty pane. Latched, never cleared.

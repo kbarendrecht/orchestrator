@@ -433,6 +433,9 @@ struct Carried {
     /// What the last turn left out, so Continue can name it
     /// (`Session::left_kinds`). Resume only, with `interrupted`.
     left_kinds: Vec<String>,
+    /// That a restart killed its background shell (`Session::shell_lost`). Resume
+    /// only: a fork never had it running.
+    shell_lost: bool,
     /// Where the respawn stood (`Session::comes_back_as`), stamped by
     /// `relocate_session` before its kill. Resume only. Nothing else stamps it, so a
     /// resume of an archived session, and auto-resume at boot, open at `Ready`.
@@ -549,6 +552,7 @@ impl Carried {
             branch,
             interrupted,
             left_kinds,
+            shell_lost,
             comes_back_as,
             had_a_turn,
             forked_from,
@@ -609,6 +613,7 @@ impl Carried {
         Carried {
             interrupted: !fork && *interrupted,
             left_kinds: if fork { Vec::new() } else { left_kinds.clone() },
+            shell_lost: !fork && *shell_lost,
             turn: if fork { None } else { comes_back_as.clone() },
             had_a_turn: *had_a_turn,
             branch: branch.clone(),
@@ -668,6 +673,7 @@ impl Carried {
     fn apply(self, session: &mut Session) -> Option<String> {
         session.interrupted = self.interrupted;
         session.left_kinds = self.left_kinds;
+        session.shell_lost = self.shell_lost;
         session.comes_back_as = self.turn;
         session.had_a_turn = self.had_a_turn;
         session.arrival_notice = self.notice;
@@ -3321,6 +3327,7 @@ mod tests {
         let mut prev = Session::new(Uuid::new_v4(), "wt".into(), PathBuf::from("/tmp"), None);
         prev.interrupted = true;
         prev.left_kinds = vec!["monitor".into()];
+        prev.shell_lost = true;
         prev.had_a_turn = true;
         let rested = State::YourTurn {
             since: began,
@@ -3347,6 +3354,7 @@ mod tests {
         assert_eq!(branch.as_deref(), Some("feature/x"), "the branch");
         assert!(next.interrupted, "the interrupted turn");
         assert_eq!(next.left_kinds, ["monitor"], "what the turn left out");
+        assert!(next.shell_lost, "the shell the restart killed");
         assert_eq!(next.comes_back_as, Some(rested), "where the turn stood");
         assert!(next.had_a_turn, "that it is a conversation at all");
         assert_eq!(

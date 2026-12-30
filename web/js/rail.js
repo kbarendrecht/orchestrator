@@ -3388,11 +3388,11 @@ const isNudgeable = (/** @type {import('../snapshot').SessionView} */ s) =>
   // read the word as its opening instruction. The daemon skips those too, so the
   // count here is what pressing the button actually does.
   && s.has_transcript
-  // And it has to have been cut off mid-turn. `ready` alone cannot tell that
-  // from a conversation that had finished before the restart — they come back
-  // at the same empty prompt, and calling finished work "paused" was what the
-  // old bar did.
-  && s.interrupted;
+  // And the restart has to have taken something from it: the rest of a turn, or
+  // the background shell a finished turn was waiting on. `ready` alone cannot
+  // tell that from a conversation that was simply done, since they come back at
+  // the same empty prompt.
+  && (s.interrupted || s.shell_lost);
 
 /** The ids the strip was closed on: ✕ holds until a session outside them is cut
  *  off. A set that only shrank is the same restart being worked through, as each
@@ -3400,7 +3400,7 @@ const isNudgeable = (/** @type {import('../snapshot').SessionView} */ s) =>
  *  set brought the card back for every one of them. */
 let nudgeDismissed = /** @type {Set<string>} */ (new Set());
 
-/** Per checkout path, the ids the restart cut off mid-turn; see `renderNudge`. */
+/** Per checkout path, the ids the restart left owing a Continue; see `renderNudge`. */
 const restartCut = new Map();
 
 /** The pending `hidden` of a card that is folding away. */
@@ -3425,8 +3425,8 @@ function foldNudge(/** @type {boolean} */ open) {
   box.classList.toggle('shut', !open);
 }
 
-/** The strip above the sessions after a restart: how many it cut off mid-turn,
- *  and one press to send them all on.
+/** The strip above the sessions after a restart: how many it cut off mid-turn or
+ *  took a background shell from, and one press to send them all on.
  *
  *  **It used to be a menu item, and a menu nobody could open.** It lived in the
  *  checkout header's right-click menu, and a single-checkout install draws no
@@ -3481,11 +3481,16 @@ function renderNudge() {
      Continue is safe to press. */
   const mark = icon('railnudge-ic', 1.5, 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9', 'M13.5 2.5v3h-3');
   const say = el('span', 'railnudge-say', `${n} session${n === 1 ? '' : 's'} stopped by the restart`);
-  const why = el('span', 'railnudge-why', 'They were mid-turn.');
+  const stopped = by.flatMap((x) => (snapshotOf(x.c.path)?.sessions ?? []).filter((s) => x.ids.includes(s.id)));
+  const were = [
+    stopped.some((s) => s.interrupted) && 'mid-turn',
+    stopped.some((s) => !s.interrupted) && 'waiting on background work',
+  ].filter(Boolean).join(' or ');
+  const why = el('span', 'railnudge-why', `They were ${were}.`);
   const acts = el('span', 'railnudge-acts');
   const go = iconLabel('button', 'railnudge-go', 'Continue', 'M5 3.5l7 4.5-7 4.5z');
-  go.title = 'Types "continue" into each of them, and names a monitor, agent or wake-up '
-    + 'the restart stopped so it is started again; a finished turn, a question and a '
+  go.title = 'Types "continue" into each of them, and names a monitor, agent, wake-up or '
+    + 'background command the restart stopped so it is started again; a finished turn, a question and a '
     + 'permission prompt are left alone.';
   // The press is the answer, so the card goes with it: a session that does not
   // leave `ready` at once would otherwise hold it up beside a done Dismiss.

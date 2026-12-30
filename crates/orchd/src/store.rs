@@ -142,6 +142,10 @@ pub struct SessionRecord {
     /// See `Session::left_kinds`.
     #[serde(default)]
     pub left_kinds: Vec<String>,
+    /// See `Session::shell_lost`. True too for a live session with a background
+    /// shell out, since the restart that reads this record is what kills it.
+    #[serde(default)]
+    pub shell_lost: bool,
     /// Whether a turn ever started — see [`Session::had_a_turn`]. Persisted so a
     /// restart keeps the difference between an empty pane and a real conversation
     /// without re-reading every transcript. A record written before this field
@@ -216,6 +220,8 @@ impl SessionRecord {
             branch,
             interrupted,
             left_kinds,
+            shell_lost,
+            background_shell,
             had_a_turn,
             forked_from,
             pr,
@@ -259,7 +265,6 @@ impl SessionRecord {
             told: _,
             pending_prompt: _,
             restart_queued: _,
-            background_shell: _,
             agent_exe: _,
             agent_stale: _,
         } = s;
@@ -286,6 +291,7 @@ impl SessionRecord {
             prs_unlinked: prs_unlinked.clone(),
             interrupted: *interrupted,
             left_kinds: left_kinds.clone(),
+            shell_lost: *shell_lost || (state.is_live() && *background_shell),
             had_a_turn: *had_a_turn,
             branch: branch.clone(),
             arrival_notice: arrival_notice.clone(),
@@ -322,6 +328,7 @@ impl SessionRecord {
         s.prs_unlinked = self.prs_unlinked;
         s.interrupted = self.interrupted;
         s.left_kinds = self.left_kinds;
+        s.shell_lost = self.shell_lost;
         s.had_a_turn = self.had_a_turn;
         s.asleep = self.asleep;
         s.killed = self.killed;
@@ -2039,6 +2046,7 @@ mod tests {
                 prs_unlinked: Vec::new(),
                 interrupted: false,
                 left_kinds: Vec::new(),
+                shell_lost: false,
                 had_a_turn: false,
                 branch: None,
                 arrival_notice: None,
@@ -2805,6 +2813,39 @@ mod tests {
             reason: TurnReason::TurnComplete,
         });
         assert!(!SessionRecord::of(&s).restore().interrupted);
+    }
+
+    /// A finished turn that was waiting on a background shell is owed a Continue
+    /// after the restart that killed it, until the next turn. A session that was
+    /// already closed had nothing running to lose.
+    #[test]
+    fn a_shell_the_restart_killed_survives_the_record() {
+        let mut s = Session::new(
+            uuid::Uuid::new_v4(),
+            "wt".into(),
+            Path::new("/tmp").to_path_buf(),
+            None,
+        );
+        s.set_state(State::Working);
+        s.set_state(State::YourTurn {
+            since: std::time::SystemTime::now(),
+            reason: TurnReason::TurnComplete,
+        });
+        assert!(!SessionRecord::of(&s).restore().owes_a_continue());
+
+        s.background_shell = true;
+        let mut back = SessionRecord::of(&s).restore();
+        assert!(back.shell_lost && !back.interrupted);
+        assert!(back.owes_a_continue());
+        assert!(
+            SessionRecord::of(&back).restore().shell_lost,
+            "a second restart before the resume keeps it"
+        );
+        back.set_state(State::Working);
+        assert!(!back.shell_lost, "the next turn settles it");
+
+        s.set_state(State::Exited);
+        assert!(!SessionRecord::of(&s).restore().shell_lost);
     }
 
     /// The bit that separates an empty pane from a conversation: set on the first

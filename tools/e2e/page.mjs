@@ -1917,12 +1917,12 @@ try {
      A restart cannot be staged here, so the page is handed a snapshot in which
      one live session came back cut off mid-turn, which is exactly what the
      daemon reports after one. The strip must appear for it, and ✕ must hide it. */
-  const nudge = await page.evaluate(async () => {
+  const nudgeFor = (/** @type {{ interrupted: boolean, shell_lost: boolean }} */ owed, nth = 0) => page.evaluate(async ([owed, nth]) => {
     const core = await import('/js/core.js')
     const Rail = await import('/js/rail.js')
     const c = core.activeCheckout()
     const real = core.snapshotOf(c.path)
-    const one = real?.sessions.find((s) => s.alive)
+    const one = real?.sessions.filter((s) => s.alive)[nth]
     if (!real || !one) return 'no live session to mark'
     const marked = {
       ...real,
@@ -1930,7 +1930,7 @@ try {
         ...s,
         state: { state: 'your_turn', reason: 'ready', since: { secs_since_epoch: 0, nanos_since_epoch: 0 } },
         has_transcript: true,
-        interrupted: true,
+        ...owed,
       } : s)),
     }
     const bar = /** @type {HTMLElement} */ (document.getElementById('railnudge'))
@@ -1944,6 +1944,7 @@ try {
     core.receive(c, marked)
     Rail.render()
     const shown = !bar.hidden && (bar.textContent ?? '').includes('1 session stopped by the restart')
+    const why = bar.querySelector('.railnudge-why')?.textContent
     const x = /** @type {HTMLElement} */ (bar.querySelector('.railnudge-x'))
     x.click()
     // It folds away: dead to a second press at once, gone when the fold ends.
@@ -1952,10 +1953,15 @@ try {
     const closed = bar.hidden
     core.receive(c, real)
     Rail.render()
-    return JSON.stringify({ woke, shown, dead, closed })
-  })
-  check(nudge === '{"woke":false,"shown":true,"dead":true,"closed":true}',
+    return JSON.stringify({ woke, shown, why, dead, closed })
+  }, /** @type {const} */ ([owed, nth]))
+  const nudge = await nudgeFor({ interrupted: true, shell_lost: false })
+  check(nudge === '{"woke":false,"shown":true,"why":"They were mid-turn.","dead":true,"closed":true}',
     `a session a restart cut off gets the Continue card, a woken one does not, and Dismiss hides it, got ${nudge}`)
+  // Another session, since Dismiss holds for the one above.
+  const lost = await nudgeFor({ interrupted: false, shell_lost: true }, 1)
+  check(lost === '{"woke":false,"shown":true,"why":"They were waiting on background work.","dead":true,"closed":true}',
+    `a finished turn whose background shell the restart killed gets the card too, got ${lost}`)
 
   /* **A snapshot that changes nothing the add row draws keeps its button.** It
      was rebuilt on every snapshot, and WebKit sends no click when the press and

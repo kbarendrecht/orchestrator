@@ -2633,7 +2633,11 @@ pub async fn stop_process_from_session(
 /// What Continue types into a session the restart stopped: `continue`, and
 /// what to start again when the restart killed work it had out, so the agent
 /// does not have to work out that its monitor is gone.
-pub(crate) fn continue_text(kinds: &[String], not_resumed: &[String]) -> String {
+///
+/// A background shell is said apart and with a condition: it may be a dev server
+/// nobody needs back, where a monitor is always something the agent waited on.
+pub(crate) fn continue_text(kinds: &[String], not_resumed: &[String], shell_lost: bool) -> String {
+    const SHELL: &str = "your background command, so start it again if you still need it";
     /* What Claude Code itself said did not come back first, in its own words; a
     kind the hook gave is left out when one of those already names it, so an
     Artifact page's monitor is not said twice as "monitor". */
@@ -2648,12 +2652,17 @@ pub(crate) fn continue_text(kinds: &[String], not_resumed: &[String]) -> String 
     }
     let kinds = all.as_slice();
     let named = match kinds {
+        [] if shell_lost => return format!("continue: the restart stopped {SHELL}"),
         [] => return "continue".to_string(),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
     let them = if kinds.len() == 1 { "it" } else { "them" };
-    format!("continue: the restart stopped your {named}, so start {them} again")
+    let mut text = format!("continue: the restart stopped your {named}, so start {them} again");
+    if shell_lost {
+        text.push_str(&format!(". It also stopped {SHELL}"));
+    }
+    text
 }
 
 #[derive(Deserialize)]
@@ -2704,8 +2713,9 @@ pub async fn nudge_sessions(
             // interrupt — a nudge into a running turn is a stray line of input.
             // Which is why only `YourTurn` is looked at at all.
             if let crate::model::State::YourTurn { reason, .. } = &s.state {
-                // `Ready` and interrupted: relaunched with an unfinished turn
-                // behind it and never prompted since, which is the one state
+                // `Ready` and owing one: relaunched with an unfinished turn
+                // behind it, or a finished one whose background shell the restart
+                // killed, and never prompted since, which is the one state
                 // where "continue" is both true and what you meant.
                 //
                 // The word is a real instruction that lands in the transcript, so
@@ -2714,13 +2724,13 @@ pub async fn nudge_sessions(
                 // work; a thread asking you something would get a non-answer; a
                 // permission prompt or a question takes the keystroke as consent.
                 match reason {
-                    // And only one that was cut off mid-turn. A conversation that
-                    // had finished before the restart comes back at the same empty
+                    // And only one the restart took something from. A conversation
+                    // that had finished before it comes back at the same empty
                     // prompt, and "continue" there invents the next piece of work.
-                    crate::model::TurnReason::Ready if s.interrupted => targets.push((
+                    crate::model::TurnReason::Ready if s.owes_a_continue() => targets.push((
                         s.id,
                         pty,
-                        s.left_kinds.clone(),
+                        (s.left_kinds.clone(), s.shell_lost),
                         (s.cwd.clone(), s.transcript_path.clone()),
                     )),
                     // Both take a keystroke as an answer: a permission prompt as
@@ -2738,7 +2748,7 @@ pub async fn nudge_sessions(
     };
 
     let nudged: Vec<String> = targets.iter().map(|(id, ..)| id.to_string()).collect();
-    for (n, (id, pty, kinds, (cwd, recorded))) in targets.into_iter().enumerate() {
+    for (n, (id, pty, (kinds, shell_lost), (cwd, recorded))) in targets.into_iter().enumerate() {
         let asked = asked.clone();
         tokio::spawn(async move {
             // The transcript is read here, off the lock and off the runtime: what
@@ -2752,7 +2762,7 @@ pub async fn nudge_sessions(
                         })
                         .await
                         .unwrap_or_default();
-                    continue_text(&kinds, &gone)
+                    continue_text(&kinds, &gone, shell_lost)
                 }
             };
             // Staggered, the way auto-resume staggers its spawns: four agents all
@@ -4579,23 +4589,38 @@ mod tests {
     #[test]
     fn continue_names_the_work_the_restart_stopped() {
         let k = |xs: &[&str]| xs.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
-        assert_eq!(super::continue_text(&[], &[]), "continue");
+        assert_eq!(super::continue_text(&[], &[], false), "continue");
         assert_eq!(
-            super::continue_text(&k(&["monitor"]), &[]),
+            super::continue_text(&k(&["monitor"]), &[], false),
             "continue: the restart stopped your monitor, so start it again"
         );
         // What Claude Code said did not resume, in its own words, and not twice.
         assert_eq!(
-            super::continue_text(&k(&["monitor"]), &k(&["Artifact comment monitor for X"])),
+            super::continue_text(
+                &k(&["monitor"]),
+                &k(&["Artifact comment monitor for X"]),
+                false
+            ),
             "continue: the restart stopped your Artifact comment monitor for X, so start it again"
         );
         assert_eq!(
             super::continue_text(
                 &k(&["monitor", "background agent", "scheduled wake-up"]),
-                &[]
+                &[],
+                false
             ),
             "continue: the restart stopped your monitor, background agent and scheduled \
              wake-up, so start them again"
+        );
+        assert_eq!(
+            super::continue_text(&[], &[], true),
+            "continue: the restart stopped your background command, so start it again if you \
+             still need it"
+        );
+        assert_eq!(
+            super::continue_text(&k(&["monitor"]), &[], true),
+            "continue: the restart stopped your monitor, so start it again. It also stopped \
+             your background command, so start it again if you still need it"
         );
     }
 
