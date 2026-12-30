@@ -16,7 +16,7 @@
 
 </div>
 
-https://github.com/user-attachments/assets/6eae53bb-8ec9-4ca2-8950-1d4dab1a0744
+https://github.com/user-attachments/assets/0a4eeb44-020a-4195-905d-e2617eafb7d3
 
 ## What you get
 

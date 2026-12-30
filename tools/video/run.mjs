@@ -218,7 +218,15 @@ for (const { scene, start, end } of parts) {
   last = `v${n}`;
   n += 1;
 }
-run('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex', filter, '-map', `[${last}]`, '-an',
+/* **The first frame is the team, not the empty splash**, because a README shows it until
+   somebody presses play. One frame of the finished picture, laid over frame 0. */
+const cover = join(scratch, 'cover.png');
+const coverAt = (parts.find((x) => x.scene === 'team')?.start ?? 0) + 1;
+run('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex', filter, '-map', `[${last}]`,
+  '-ss', coverAt.toFixed(2), '-frames:v', '1', cover]);
+inputs.push('-i', cover);
+filter += `;[${last}][${n}:v]overlay=enable='eq(n,0)'[out]`;
+run('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex', filter, '-map', '[out]', '-an',
   '-map_chapters', '-1', '-map_metadata', '-1', '-c:v', 'libx264', '-preset', 'slow', '-crf', '21',
   '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-r', '30', out]);
 console.log(`${out}: ${(duration + HOLD).toFixed(1)} s, ${chapters.length} scenes`);
