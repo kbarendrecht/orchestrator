@@ -366,6 +366,14 @@ pub enum TurnReason {
     Interrupted,
 }
 
+/// A tool stopped at a prompt, and whose it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitedTool {
+    pub tool: String,
+    /// The subagent that called it, `None` for the session's own agent.
+    pub agent: Option<String>,
+}
+
 impl TurnReason {
     /// Whether the pane is waiting on an answer rather than on a prompt: a
     /// keystroke there is consent or a choice, and a respawn loses the question.
@@ -893,12 +901,16 @@ pub struct Session {
     /// `Inner::note_session_prs` would link them again on the next poll, so it
     /// skips these; adding one back takes it off this list.
     pub prs_unlinked: Vec<u64>,
-    /// The tool a question or a permission prompt is waiting on, read off the
-    /// prompt's own message ("… permission to use AskUserQuestion"). Only that
-    /// tool finishing lifts the wait: a tool started beside it, or a background
-    /// agent's, finishes while the question is still open. Memory only, like the
-    /// state it qualifies.
-    pub waits_on_tool: Option<String>,
+    /// The tool a question or a permission prompt is waiting on. Only that tool
+    /// finishing, or its own agent starting the next one, lifts the wait: a tool
+    /// started beside it, or another agent's, finishes while the prompt is still
+    /// open. Memory only, like the state it qualifies.
+    pub waits_on_tool: Option<WaitedTool>,
+    /// The tool that asked for permission last, from `PermissionRequest`, which
+    /// comes before the prompt's `Notification` and names what that one does not.
+    /// Not a wait by itself: another hook may approve the request. Memory only,
+    /// like `waits_on_tool`.
+    pub permission_asked: Option<WaitedTool>,
     /// The tool the session's own agent started last, from `PreToolUse`. A
     /// permission prompt arrives right after the start of the tool it is for, and
     /// this is how a question is told from a permission prompt without trusting
@@ -1097,6 +1109,7 @@ impl Session {
             prs: Vec::new(),
             prs_unlinked: Vec::new(),
             waits_on_tool: None,
+            permission_asked: None,
             last_tool: None,
             prompted_pass: None,
             spawned_by: None,

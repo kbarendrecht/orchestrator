@@ -1002,6 +1002,11 @@ fn observer_hooks() -> Router<Arc<AppState>> {
     Router::new()
         .route("/hooks/session-start", post(hooks::session_start))
         .route("/hooks/notification/:kind", post(hooks::notification))
+        .route("/hooks/permission-request", post(hooks::permission_request))
+        .route(
+            "/hooks/post-tool-use-failure",
+            post(hooks::post_tool_use_failure),
+        )
         .route("/hooks/subagent-stop", post(hooks::subagent_stop))
         .route("/hooks/stop-failure", post(hooks::stop_failure))
         .route("/hooks/session-end", post(hooks::session_end))

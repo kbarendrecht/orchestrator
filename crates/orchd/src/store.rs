@@ -247,6 +247,7 @@ impl SessionRecord {
             approval_ask: _,
             comes_back_as: _,
             waits_on_tool: _,
+            permission_asked: _,
             last_tool: _,
             prompted_pass: _,
             edit_warned: _,

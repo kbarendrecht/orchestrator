@@ -589,6 +589,7 @@ impl Carried {
             outside_ask: _,
             approval_ask: _,
             waits_on_tool: _,
+            permission_asked: _,
             last_tool: _,
             prompted_pass: _,
             edit_warned: _,

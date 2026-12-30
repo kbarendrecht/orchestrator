@@ -180,8 +180,7 @@ this file, which churned it from every build; that feature is gone.
     `permission_suggestions`. `Notification` says only "Claude needs your
     permission" with `notification_type: permission_prompt`. Both carry the same
     `prompt_id`, which is the join. So the card's text comes from
-    `PermissionRequest`, which orchd today registers for Codex, and for Claude Code
-    only on `AskUserQuestion`.
+    `PermissionRequest`, of which orchd today keeps only the tool and the agent.
   - **Allow is `1`**, with no Enter, on every menu seen: option 1 is always "Yes".
   - **The menu is not fixed.** Bash offered four options (Yes, always allow the
     directory, switch to auto mode, No) and Write three (Yes, switch to accept

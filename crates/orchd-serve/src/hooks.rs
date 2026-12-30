@@ -48,7 +48,7 @@ pub struct HookPayload {
     pub tool_name: Option<String>,
     /// Set when the hook comes from a subagent rather than the session's own
     /// agent. A subagent's tool says nothing about whether *you* are being
-    /// answered, so it may not lift an interrupt (`lift_interrupt_on_a_new_tool`).
+    /// answered, so it may not lift an interrupt (`lift_on_a_new_tool`).
     #[serde(default)]
     pub agent_id: Option<String>,
     #[serde(default)]
@@ -754,6 +754,21 @@ pub async fn post_tool_use(
     }
 }
 
+/// A tool that failed finished too, and Claude Code says so with this event
+/// instead of `PostToolUse`: a command you approved that then exits non-zero left
+/// its row on "needs permission". No inbox note here, since the next tool or the
+/// `Stop` hands it over.
+pub async fn post_tool_use_failure(
+    AxState(app): AxState<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<HookPayload>,
+) -> HookResult {
+    if let Some(id) = session_of(&headers, &payload) {
+        tokio::spawn(tool_used(app, id, payload));
+    }
+    ok()
+}
+
 async fn tool_used(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
     tokio::spawn(settle_background(app.clone(), id));
     /* A command the agent left running shows on its row until it ends, beside the
@@ -824,22 +839,21 @@ async fn tool_used(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
             // exact fault `TurnReason::Interrupted` exists to fix, reproduced through
             // a race. Only your next prompt (`UserPromptSubmit`) clears it.
             //
-            // **And only the session's own agent, finishing what the wait is
-            // about.** A question that opened beside a background agent read
-            // `working` within seconds: the agent's tools, and the finish of the
-            // tool that launched it, all arrive here while the question is still
-            // up. A subagent's tool never lifts a wait, and a question or a
-            // permission prompt that named its tool is lifted by that tool alone.
+            // **And only by finishing what the wait is about.** A question that
+            // opened beside a background agent read `working` within seconds: the
+            // agent's tools, and the finish of the tool that launched it, all
+            // arrive here while the question is still up. So a prompt whose tool
+            // is known is lifted by that tool of that agent alone, and any other
+            // wait only by the session's own agent.
             let lifts = match s.state {
                 State::YourTurn { reason, .. } if reason != TurnReason::Interrupted => {
-                    payload.agent_id.is_none()
-                        && match (&s.waits_on_tool, reason) {
-                            (
-                                Some(tool),
-                                TurnReason::AskedAQuestion | TurnReason::NeedsPermission,
-                            ) => payload.tool_name.as_deref() == Some(tool.as_str()),
-                            _ => true,
+                    match &s.waits_on_tool {
+                        Some(waited) if reason.awaits_an_answer() => {
+                            payload.tool_name.as_ref() == Some(&waited.tool)
+                                && payload.agent_id == waited.agent
                         }
+                        _ => payload.agent_id.is_none(),
+                    }
                 }
                 _ => false,
             };
@@ -892,6 +906,48 @@ fn waited_tool(message: Option<&str>) -> Option<String> {
     (!tool.is_empty()).then(|| tool.to_string())
 }
 
+/// A tool stopped at a prompt, said within a tenth of a second.
+///
+/// **Only a question becomes a wait here.** `Notification` says a prompt is open six
+/// seconds late, but this also fires for a command another hook then approves, and
+/// nothing fires when you approve one yourself, so any other tool would leave the
+/// row amber for as long as its command runs. What it asked is kept for that
+/// notification, which does not say which tool it is about.
+pub async fn permission_request(
+    AxState(app): AxState<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<HookPayload>,
+) -> HookResult {
+    let (Some(id), Some(tool)) = (session_of(&headers, &payload), payload.tool_name) else {
+        return ok();
+    };
+    let question = tool == QUESTION_TOOL;
+    let asked = WaitedTool {
+        tool,
+        agent: payload.agent_id,
+    };
+    app.with_session(id, |s| {
+        s.permission_asked = Some(asked.clone());
+        if question {
+            wait_on(s, TurnReason::AskedAQuestion, Some(asked));
+        }
+    })
+    .await;
+    if question {
+        app.notify().await;
+    }
+    ok()
+}
+
+/// Wait for `reason`, on `tool` when this prompt is the wait and not one
+/// `wait_for` left in place.
+fn wait_on(s: &mut Session, reason: TurnReason, tool: Option<WaitedTool>) {
+    s.wait_for(reason);
+    if matches!(s.state, State::YourTurn { reason: r, .. } if r == reason) {
+        s.waits_on_tool = tool;
+    }
+}
+
 pub async fn notification(
     AxState(app): AxState<Arc<AppState>>,
     AxPath(kind): AxPath<String>,
@@ -901,11 +957,6 @@ pub async fn notification(
     let Some(id) = session_of(&headers, &payload) else {
         return ok();
     };
-    /* A subagent's question waits for the late notification: only the session's own
-    agent finishing the tool lifts the wait, so this one would stay after its answer. */
-    if payload.agent_id.is_some() && payload.tool_name.as_deref() == Some(QUESTION_TOOL) {
-        return ok();
-    }
     // Logged, so the wording a prompt arrived with can be checked when the label
     // it got looks wrong.
     tracing::debug!(session = %id, %kind, message = ?payload.message, "notification");
@@ -913,22 +964,28 @@ pub async fn notification(
     app.with_session(id, |s| {
         /* **A question is known by its tool, not by its wording.** Claude Code
         sends a question as a permission prompt, and the message names the tool
-        in whatever words that version uses; `PreToolUse` names it exactly. The
-        wording is the fallback for a prompt with no tool start before it. */
-        let asking = s.last_tool.as_deref() == Some(QUESTION_TOOL);
+        in whatever words that version uses, or not at all; `PermissionRequest` and
+        `PreToolUse` name it exactly. The wording is the fallback for a prompt with
+        neither before it. */
         let (reason, tool) = match kind.as_str() {
             "agent_needs_input" => (TurnReason::AskedAQuestion, None),
-            "permission_prompt" if asking => {
-                (TurnReason::AskedAQuestion, Some(QUESTION_TOOL.to_string()))
+            "permission_prompt" => {
+                let own = |tool| WaitedTool { tool, agent: None };
+                let tool = s
+                    .permission_asked
+                    .clone()
+                    .or_else(|| s.last_tool.clone().filter(|t| t == QUESTION_TOOL).map(own))
+                    .or_else(|| waited_tool(message).map(own));
+                let reason = match &tool {
+                    Some(t) if t.tool == QUESTION_TOOL => TurnReason::AskedAQuestion,
+                    Some(_) => TurnReason::NeedsPermission,
+                    None => permission_reason(message),
+                };
+                (reason, tool)
             }
-            "permission_prompt" => (permission_reason(message), waited_tool(message)),
             _ => (TurnReason::TurnComplete, None),
         };
-        s.wait_for(reason);
-        // Only when this prompt is the wait, not one `wait_for` left in place.
-        if matches!(s.state, State::YourTurn { reason: r, .. } if r == reason) {
-            s.waits_on_tool = tool;
-        }
+        wait_on(s, reason, tool);
     })
     .await;
     app.notify().await;
@@ -1263,10 +1320,8 @@ pub async fn pre_edit(
     let Some(id) = session_of(&headers, &payload) else {
         return ok();
     };
-    // A subagent outliving your escape is still working for the turn you
-    // stopped; only the session's own agent starting a tool is a new turn.
+    lift_on_a_new_tool(&app, id, payload.agent_id.as_deref()).await;
     if payload.agent_id.is_none() {
-        lift_interrupt_on_a_new_tool(&app, id).await;
         let tool = payload.tool_name.clone();
         // A pass the agent started itself, through its `Skill` tool, counts as
         // one typed: no prompt carries it, so `prompt_observed` never sees it.
@@ -1359,20 +1414,28 @@ pub async fn pre_edit(
 /// daemon answers, so one already on its way when you pressed escape can land just
 /// after the interrupt and belong to the turn you stopped. Nobody types and sends a
 /// prompt in under a second.
-async fn lift_interrupt_on_a_new_tool(app: &Arc<AppState>, id: uuid::Uuid) {
+///
+/// A subagent outliving your escape is still working for the turn you stopped, so
+/// only the session's own agent lifts an interrupt.
+///
+/// **An answered prompt too, by the agent that was stopped at it.** Refusing a
+/// tool with a reason lets the turn go on and fires no hook, so that agent's next
+/// tool is the first word of it. The same second applies: tools called in one
+/// message start together, and one beside a question is not its answer.
+async fn lift_on_a_new_tool(app: &Arc<AppState>, id: uuid::Uuid, agent: Option<&str>) {
     {
         let mut inner = app.inner.write().await;
         let Some(s) = inner.sessions.get_mut(&id) else {
             return;
         };
-        let State::YourTurn {
-            reason: TurnReason::Interrupted,
-            since,
-        } = s.state
-        else {
+        let State::YourTurn { reason, since } = s.state else {
             return;
         };
-        if since.elapsed().unwrap_or_default() < INTERRUPT_SETTLE {
+        let over = match &s.waits_on_tool {
+            Some(waited) if reason.awaits_an_answer() => waited.agent.as_deref() == agent,
+            _ => reason == TurnReason::Interrupted && agent.is_none(),
+        };
+        if !over || since.elapsed().unwrap_or_default() < NEW_TOOL_SETTLE {
             return;
         }
         s.set_state(State::Working);
@@ -1380,8 +1443,9 @@ async fn lift_interrupt_on_a_new_tool(app: &Arc<AppState>, id: uuid::Uuid) {
     app.notify().await;
 }
 
-/// How long after an interrupt a tool start may still belong to the stopped turn.
-const INTERRUPT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long after an interrupt or a prompt a tool start may still belong to what
+/// came before it.
+const NEW_TOOL_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// `PreToolUse` for `ListAgents`: wake this project's sleeping sessions so the
 /// list has them, and name the other projects' sleepers in a line it gets beside.
@@ -1867,17 +1931,15 @@ pub fn write_settings(
             // pushes a snapshot when something actually changed, so the extra
             // events cost a lock and a comparison.
             "PostToolUse":      [entry("post-tool-use")],
+            "PostToolUseFailure": [entry("post-tool-use-failure")],
             "Notification": [
                 matched("agent_needs_input", "notification/agent_needs_input"),
                 matched("permission_prompt", "notification/permission_prompt"),
                 matched("idle_prompt",       "notification/idle_prompt"),
             ],
-            // A question the moment it is on screen: `Notification` says it six
-            // seconds later, and stays for the prompts this does not name.
-            // **Only the question tool.** This also fires for a command another hook
-            // then approves, and nothing fires when you approve one yourself, so any
-            // other tool here is a row that is amber for as long as its command runs.
-            "PermissionRequest": [matched(QUESTION_TOOL, "notification/permission_prompt")],
+            // Every tool: a question is a wait at once, and any other is remembered
+            // for the `Notification` above, which does not name it.
+            "PermissionRequest": [entry("permission-request")],
             "Stop":         [entry("stop")],
             // Routed deliberately to a handler that does nothing, so a subagent
             // finishing mid-turn can never reach the state machine (§3).
@@ -2862,6 +2924,113 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The notification does not say which tool it is about, so a permission prompt
+    /// is held to the tool and the agent that asked: nothing finishing beside it
+    /// lifts it, and that agent's next tool does when the prompt was refused.
+    #[tokio::test]
+    async fn a_permission_prompt_is_lifted_only_by_what_asked() {
+        let dir = orchd::testutil::scratch("hooks-permission-tool");
+        let app = orchd::testutil::app_at(&dir, "");
+        let id = uuid::Uuid::new_v4();
+        let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
+        s.set_state(State::Working);
+        app.inner.write().await.sessions.insert(id, s);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-orch-session", id.to_string().parse().unwrap());
+        let of = |tool: &str, agent: Option<&str>| HookPayload {
+            tool_name: Some(tool.into()),
+            agent_id: agent.map(Into::into),
+            ..HookPayload::default()
+        };
+        let reason = || async {
+            match app.inner.read().await.sessions[&id].state {
+                State::YourTurn { reason, .. } => Some(reason),
+                _ => None,
+            }
+        };
+        let asks = |tool: &'static str, agent: Option<&'static str>| {
+            let (app, headers) = (app.clone(), headers.clone());
+            async move {
+                let _ = permission_request(
+                    AxState(app.clone()),
+                    headers.clone(),
+                    Json(of(tool, agent)),
+                )
+                .await;
+                let requested =
+                    !matches!(app.inner.read().await.sessions[&id].state, State::Working);
+                let _ = notification(
+                    AxState(app),
+                    AxPath("permission_prompt".to_string()),
+                    headers,
+                    Json(HookPayload {
+                        message: Some("Claude needs your permission".into()),
+                        ..HookPayload::default()
+                    }),
+                )
+                .await;
+                requested
+            }
+        };
+        let finishes = |tool: &'static str, agent: Option<&'static str>| {
+            post_tool_use(AxState(app.clone()), headers.clone(), Json(of(tool, agent)))
+        };
+        let starts = |tool: &'static str, agent: Option<&'static str>| {
+            pre_edit(AxState(app.clone()), headers.clone(), Json(of(tool, agent)))
+        };
+        let needs = Some(TurnReason::NeedsPermission);
+
+        assert!(
+            !asks("WebFetch", None).await,
+            "the request alone is no wait"
+        );
+        assert_eq!(reason().await, needs);
+        let _ = finishes("Read", None).await;
+        assert_eq!(reason().await, needs, "a tool beside it does not lift it");
+        let _ = finishes("WebFetch", Some("a-sub")).await;
+        assert_eq!(reason().await, needs, "nor another agent's same tool");
+        let _ = finishes("WebFetch", None).await;
+        assert_eq!(reason().await, None, "its own finish does");
+
+        asks("Bash", Some("a-sub")).await;
+        let _ = finishes("Bash", None).await;
+        assert_eq!(
+            reason().await,
+            needs,
+            "a subagent's prompt is the subagent's"
+        );
+        let _ = finishes("Bash", Some("a-sub")).await;
+        assert_eq!(reason().await, None);
+
+        // Refused with a reason: no finish, only the next tool.
+        asks("Bash", None).await;
+        let _ = starts("Read", None).await;
+        assert_eq!(
+            reason().await,
+            needs,
+            "a tool called beside it starts with it"
+        );
+        app.with_session(id, |s| {
+            if let State::YourTurn { since, .. } = &mut s.state {
+                *since -= NEW_TOOL_SETTLE;
+            }
+        })
+        .await;
+        let _ = starts("Read", Some("a-sub")).await;
+        assert_eq!(reason().await, needs, "another agent starting says nothing");
+        let _ = starts("Read", None).await;
+        assert_eq!(reason().await, None, "the next tool says it was answered");
+
+        assert!(
+            asks("AskUserQuestion", Some("a-sub")).await,
+            "a question is a wait at once, whoever asks it"
+        );
+        assert_eq!(reason().await, Some(TurnReason::AskedAQuestion));
+        let _ = finishes("AskUserQuestion", Some("a-sub")).await;
+        assert_eq!(reason().await, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A question is a question whatever the prompt's wording, because the tool
     /// start before it says so; answering it lifts it, and an escape on it is an
     /// interrupt, since no hook follows a rejected question.
@@ -2909,23 +3078,6 @@ mod tests {
                 .await;
             }
         };
-
-        let _ = notification(
-            AxState(app.clone()),
-            AxPath("permission_prompt".to_string()),
-            headers.clone(),
-            Json(HookPayload {
-                tool_name: Some("AskUserQuestion".into()),
-                agent_id: Some("a-sub".into()),
-                ..HookPayload::default()
-            }),
-        )
-        .await;
-        assert_eq!(
-            reason().await,
-            None,
-            "a subagent's request waits for the notification, nothing here would lift it"
-        );
 
         ask(
             "AskUserQuestion",
@@ -3398,7 +3550,7 @@ mod tests {
 
     /// Routes one agent registers and the other does not, each with why. A route
     /// the daemon serves must be registered for both agents or be named here.
-    const ONE_AGENT: [(&str, &str); 9] = [
+    const ONE_AGENT: [(&str, &str); 11] = [
         // Codex has no `StopFailure`: a failed turn is read off its rollout
         // (`watch_turn_end`).
         ("stop-failure", "claude"),
@@ -3412,6 +3564,9 @@ mod tests {
         ("interrupt", "codex"),
         // Codex has no `Notification` event; its permission prompt arrives as
         // `PermissionRequest`, posted to `notification/permission_prompt`.
+        ("permission-request", "claude"),
+        // Not registered for Codex, which was not measured on a failed tool.
+        ("post-tool-use-failure", "claude"),
         ("notification/agent_needs_input", "claude"),
         ("notification/idle_prompt", "claude"),
         // Posted by a repo's own `worktree-edit-boundary` hook, not by either

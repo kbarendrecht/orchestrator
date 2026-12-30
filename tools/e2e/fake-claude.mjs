@@ -366,13 +366,14 @@ const started = async () => {
       const line = buf.slice(0, nl).trim()
       buf = buf.slice(nl + 1)
       /* **`ask <Tool>` is a tool stopping at its prompt, `answer <Tool>` is it
-         finishing.** No `Notification`, because Claude Code sends that one six
+         finishing and `fail <Tool>` is it failing.** No `Notification`, because Claude Code sends that one six
          seconds later: what the daemon knows before it is what a flow can see here. */
-      const [, verb, tool] = line.match(/^(ask|answer) (\w+)$/) ?? []
+      const [, verb, tool] = line.match(/^(ask|answer|fail) (\w+)$/) ?? []
       if (tool) {
-        for (const event of verb === 'ask' ? ['PreToolUse', 'PermissionRequest'] : ['PostToolUse']) {
-          await fire(event, tool)
+        const events = {
+          ask: ['PreToolUse', 'PermissionRequest'], answer: ['PostToolUse'], fail: ['PostToolUseFailure'],
         }
+        for (const event of events[verb]) await fire(event, tool)
         note(`${verb} ${tool}`)
       } else if (line) await turn(line)
     }

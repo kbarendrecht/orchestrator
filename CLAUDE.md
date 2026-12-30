@@ -245,7 +245,7 @@ the same order and the same groups.
 - The open screen merges into `config.json`, never replaces it.
 - A session's environment is not the shell's, and the gap is invisible.
 - A transcript search that reads what a tool printed answers for every conversation.
-- `PermissionRequest` says a question at once, and only a question may use it.
+- `PermissionRequest` says a prompt at once, and only a question may turn the row amber on it.
 
 ### Portability, and the processes the daemon spawns
 

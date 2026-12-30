@@ -2,6 +2,7 @@
 //
 // Claude Code sends `Notification` six seconds after a prompt opens, and the fake
 // agent never sends it here, so only `PermissionRequest` can say there is a question.
+// The notification for any other prompt does not name its tool, and that request does.
 
 import assert from 'node:assert/strict'
 import { until } from '../harness.mjs'
@@ -37,6 +38,22 @@ export async function run(t) {
     // It fires for a command another hook approves too, so it may not ask for you.
     await type('ask Bash')
     assert.equal((await state()).state, 'working', 'a permission request alone turned the row amber')
+
+    // Its notification does, and only Bash ending ends that, failed or not.
+    const notified = () => t.api('POST', '/hooks/notification/permission_prompt', {
+      session_id: session, hook_event_name: 'Notification', message: 'Claude needs your permission',
+    })
+    for (const ends of ['answer Bash', 'fail Bash']) {
+      await notified()
+      assert.equal((await state()).reason, 'needs_permission')
+      await type('answer Read')
+      // The finish is handled after its answer, so give a wrong lift time to land.
+      await new Promise((r) => setTimeout(r, 300))
+      assert.equal((await state()).reason, 'needs_permission', 'a tool beside the prompt lifted it')
+      await type(ends)
+      await becomes(`"${ends}" to put it back to work`, 'working')
+      await type('ask Bash')
+    }
     await type('answer Bash')
 
     await type('ask AskUserQuestion')
@@ -44,9 +61,7 @@ export async function run(t) {
 
     // The notification still comes, and finds the state already right.
     const { since } = await state()
-    await t.api('POST', '/hooks/notification/permission_prompt', {
-      session_id: session, hook_event_name: 'Notification', message: 'Claude needs your permission',
-    })
+    await notified()
     assert.deepEqual(await state(), { state: 'your_turn', reason: 'asked_a_question', since },
       'the late notification restarted the wait')
 
