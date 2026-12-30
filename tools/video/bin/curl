@@ -1,0 +1,3 @@
+#!/bin/sh
+# First on the demo host's PATH, because the daemon reaches GitHub through `curl`.
+exec node "$(dirname "$0")/../green-checks.mjs" "$@"

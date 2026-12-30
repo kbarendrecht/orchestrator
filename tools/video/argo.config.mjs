@@ -7,8 +7,8 @@ export default defineConfig({
   demosDir: 'demos',
   outputDir: 'videos',
   video: {
-    width: 1440,
-    height: 900,
+    width: 1920,
+    height: 1080,
     fps: 30,
     browser: 'chromium',
     captureMode: 'jpeg-stitch',
@@ -17,5 +17,5 @@ export default defineConfig({
     deviceScaleFactor: 2,
     cursorHighlight: { mode: 'click', radius: 22, opacity: 0.9 },
   },
-  export: { encoder: 'cpu', preset: 'slow', crf: 20 },
+  export: { encoder: 'cpu', preset: 'slow', crf: 14 },
 });

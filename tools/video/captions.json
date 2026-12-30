@@ -1,11 +1,10 @@
 {
-  "projects": { "text": "Several projects. Several agents. One window." },
-  "new": { "text": "Each session gets its own worktree." },
-  "work": { "text": "Agents keep working while you look away." },
-  "path": { "text": "Click a path the agent printed." },
-  "diff": { "text": "See what changed. Edit it in place.", "at": "bottom" },
-  "pr": { "text": "One press hands the review to an agent." },
-  "reviews": { "text": "Who is waiting on you, longest first." },
-  "theme": { "text": "Three themes, or your own colours." },
-  "revive": { "text": "Kill the daemon. Every session comes back." }
+  "team": { "lead": "Your agents.", "rest": "All in one window.", "speed": 1.25 },
+  "spawn": { "lead": "Claude Code.", "rest": "Or Codex.", "speed": 2 },
+  "ask": { "lead": "They work.", "rest": "You see who needs you.", "speed": 1.3 },
+  "fix": { "lead": "Checks turn red.", "rest": "An agent is on it.", "speed": 1.1 },
+  "rules": { "lead": "Set the rules once.", "rest": "They start the work.", "speed": 1.2 },
+  "review": { "lead": "Review in chapters.", "rest": "Not in files.", "speed": 1.35 },
+  "post": { "lead": "Nothing is posted", "rest": "before you say so.", "speed": 1.2 },
+  "team2": { "lead": "You decide.", "rest": "They do the rest.", "speed": 1.2 }
 }

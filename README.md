@@ -11,7 +11,7 @@ in one window.**
 [![licence](https://img.shields.io/badge/licence-AGPL--3.0--only-blue)](LICENSE)
 ![platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux-lightgrey)
 
-https://github.com/user-attachments/assets/618ec22f-d196-4a87-ac29-83e518897016
+https://github.com/user-attachments/assets/6eae53bb-8ec9-4ca2-8950-1d4dab1a0744
 
 - **Run agents side by side.** Every [Claude Code](https://www.anthropic.com/claude-code)
   or [Codex](https://developers.openai.com/codex/cli/) session gets its own copy of
@@ -21,6 +21,11 @@ https://github.com/user-attachments/assets/618ec22f-d196-4a87-ac29-83e518897016
   window.
 - **Get the PR merged.** One button has an agent fix the red checks, another has it
   work through the review comments. Nothing is posted without your go.
+- **Review in chapters.** An agent walks you through a pull request, one diagram or
+  piece of code and one question at a time. You keep or drop each finding, then post.
+  It is a preview, so switch it on in the settings.
+- **Let rules start the work.** An agent fixes your PR when its checks turn red,
+  prepares the reviews that wait on you, or starts at a time you pick.
 
 ## Install
 

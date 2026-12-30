@@ -234,56 +234,77 @@ Two things it depends on:
 ## The README video
 
 [`tools/video/run.mjs`](../tools/video/run.mjs) records one video in place of the
-GIFs: ten scenes in one take, from the desktop app's splash to a daemon killed and
-every session back. It uses [Argo](https://github.com/shreyaskarnik/argo), which
-drives the page with Playwright and adds the camera moves, and lays the captions
-from [`tools/video/captions.json`](../tools/video/captions.json) over the export.
+GIFs: one story in one take, from the desktop app's splash to a closing card. It uses
+[Argo](https://github.com/shreyaskarnik/argo), which drives the page with Playwright
+and adds the camera moves. The frame, the captions and the card go over the export.
 
 ```
-mise run video -- --port <host page port>          # target/video/orchd.mp4
-mise run video -- --port <port> --captions-only    # reword, no new take
+node tools/video/stage.mjs --port <host page port>   # before every take
+mise run video -- --port <port>                      # target/video/orchd.mp4
+mise run video -- --port <port> --captions-only      # reword or change the pace, no new take
 ```
+
+[`captions.json`](../tools/video/captions.json) holds each scene's caption and its
+`speed`, so a scene that lingers is a number to raise.
 
 **Its own install, in `tools/video/`.** Argo needs Playwright 1.59 or newer, and
 `tools/` pins 1.49.1 to the WebKit build on disk; one `node_modules` cannot hold
 both. The task also carries `conda:ffmpeg`, because Argo passes `-fps_mode`, which
-ffmpeg 4.4 — Ubuntu 22.04's — refuses. A `PATH` prefix does not do it: under
+ffmpeg 4.4, the one in Ubuntu 22.04, refuses. A `PATH` prefix does not do it: under
 `mise run`, `/usr/bin` wins.
 
 **A host with two checkouts**, in this order: the fixture clone first, a clone of
-this repository second. The first is the one with the PR, the review queue and the
-daemon that is killed; the second is where the new session is cut, and the task
-typed into it is about `web/js/theme.js`. Read the port out of the host's
-`orchd.log`, as above.
+this repository second. Beside the app you work in, it needs a port and a config
+directory of its own. Read the port out of `orchd.log` in that directory.
 
 ```
+ORCHD_HOST_PORT=0 ORCHD_CONFIG_DIR=~/.cache/orchd-video/config DISABLE_AUTOUPDATER=1 \
+PATH="$PWD/tools/video/bin:$PATH" \
 ./target/debug/orchd --host ~/development/orchd-demo/inventory-api \
                             ~/development/orchd-demo/orchestrator
 ```
 
-What the take needs before it rolls:
+What the host needs once:
 
-- **The clone of this repository cannot push.** Its `origin` is the real one, and
-  every agent on camera works in it: `git remote set-url --push origin
-  no-push-from-demo-clone` once. Pull it to current `main` too, so nothing an agent
-  shows is older than the tree.
-- **Sessions in both checkouts that have taken a turn.** Three in the first, each
-  with a small edit, and one of them ending on a reply that names
-  `src/inventory.js:<line>` — the path scene clicks it (`--path-text` to change
-  it). Two in the second. `POST /api/session/<id>/tell` seeds one without a page.
-- **Nothing extra from the last take.** Each take adds a session in the second
-  checkout and a `handle-review` run in the first; stop both, or the rail grows a
-  row per take and the review run carries on against the fixture PR.
-- **A minute between takes.** The take kills the first checkout's daemon, and the
-  host restarts a dead child once per `HEALTHY_UPTIME`.
-- `--codex` cuts the new session as Codex. It needs Codex signed in on this
-  machine and on the host's `PATH`; the agent menu exists only with two agents.
+- **Both clones cannot push.** Agents work in them on camera, and a rule starts
+  `fix-pr`: `git remote set-url --push origin no-push-from-demo-clone` in each.
+  `tools/video/stage.mjs` deletes every session and worktree it finds, so it refuses to run
+  anywhere that is not set.
+- **Codex**, signed in, on the host's `PATH`, and trusted in both clones: run `codex`
+  in each once and accept. Claude Code needs its own trust, as above.
+- **`walkthrough_preview`** on in the first checkout. The daemon reads it at start, so
+  restart the host after.
+- **Rules in the first checkout.** One that fixes your pull requests when their checks
+  turn red, because the take waits for the session it starts. The others only fill the
+  list.
+- **`tools/video/bin` first on the `PATH`**, as in the command above. See below.
+
+`tools/video/stage.mjs` does the rest: it clears the last take, starts six agents and waits until
+each has finished a turn, and has the review of the fixture PR written up to the page
+before Post. That review stays for the next take; `--new-review` writes it again. The
+take turns its pages and **never presses Post**.
+
+**The checks that turn red are staged.** PR 21 of the fixture is always red, and a rule
+starts on the change. [`tools/video/bin/curl`](../tools/video/bin/curl) stands in for
+the `curl` the daemon reaches GitHub with, and while `tools/video/.argo/checks-green`
+exists it reports that PR's checks as passed. The take removes the file. The red checks,
+the rule and the session it starts are then real, and nothing on GitHub changes. The
+take ends that session a few seconds later, once the review is open.
 
 **Two things in the page are changed, and both are the recording machine's.**
-WebGL is hidden from the page, so the terminal is drawn by xterm's DOM renderer —
-how the Linux app draws it — and the path scene can find the text. And the
-agent-upgrade bar is hidden: it says this machine's Claude Code is behind, and it
-covered the diff toolbar. The review queue is the demo data described above.
+WebGL is hidden from the page, so the terminal is drawn by xterm's DOM renderer,
+how the Linux app draws it. And the bars about the machine are hidden, a Claude Code
+that is behind or a second install: they covered the pane headers. The review queue is
+the demo data described above.
 
 **A README cannot play a video committed to the repository.** Drag the MP4 into an
-edit of `README.md` on github.com once, and use the link GitHub gives back.
+edit of `README.md` in this repository on github.com, use the link GitHub gives back,
+and leave the edit without committing. Not in a comment box somewhere else: a link can
+work for you and be a 404 for everybody who is signed out. The link itself is always a
+404 signed out, so ask for the page's version of it, which must name
+`private-user-images.githubusercontent.com`:
+
+```
+curl -s https://api.github.com/markdown \
+  -d '{"text":"<link>","mode":"gfm","context":"kbarendrecht/orchestrator"}'
+```

@@ -1,13 +1,10 @@
-// The README video: ten scenes in one take, against a running host with two
-// checkouts. `run.mjs` starts it; `docs/demo.md` says what to prepare first.
+// The README video: one story in one take. You run a team of agents and step in only
+// where one needs you. `run.mjs` starts it, after `stage.mjs` has set the stage.
 //
-// The first checkout is the one with the fixture PR (the PR pane, `Handle`, the
-// review queue, and the daemon that gets killed). The second is a clone of this
-// repo, where the new session is cut. Rows are found by block and position, never
-// by id, so the script survives a fresh set of sessions.
+// Rows are found by the names `stage.mjs` gives them, never by id, so the script
+// survives a fresh set of sessions.
 import { test, createHumanCursor } from '@argo-video/cli';
-import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 
 const env = (name: string) => {
   const v = process.env[name];
@@ -17,8 +14,28 @@ const env = (name: string) => {
 
 const BLOCK = '#rail .co-block';
 const LIVE = 'button.sess:not(.arc)[data-id]';
-const ALL = `#rail ${LIVE}`;
 type Rect = { left: number; top: number; width: number; height: number };
+
+/** The daemons, for what happens off camera: agents that are given work, or stopped. */
+type Checkout = { port: number; token: string };
+const DAEMONS = JSON.parse(env('CHECKOUTS')) as Checkout[];
+async function api(at: number, method: string, route: string, body?: unknown) {
+  const c = DAEMONS[at]!;
+  const r = await fetch(`http://127.0.0.1:${c.port}${route}`, {
+    method,
+    headers: { 'x-orch-token': c.token, origin: env('ORCHD_VIDEO_BASE'), 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${route}: ${r.status} ${await r.text()}`);
+  return r.json();
+}
+type Session = { id: string; workspace: string; state: { state: string; reason?: string } };
+const sessions = async (at: number) => (await api(at, 'GET', '/api/state')).sessions as Session[];
+async function tell(at: number, workspace: string, text: string) {
+  const s = (await sessions(at)).find((x) => x.workspace === workspace);
+  if (!s) throw new Error(`no session in ${workspace}; run stage.mjs first`);
+  await api(at, 'POST', `/api/session/${s.id}/tell`, { text });
+}
 
 test('readme', async ({ page, narration }) => {
   test.setTimeout(300_000);
@@ -29,7 +46,7 @@ test('readme', async ({ page, narration }) => {
   const beat = (ms: number) => page.waitForTimeout(ms);
   const board = `/?token=${env('HOST_TOKEN')}`;
   const first = page.locator(BLOCK).nth(0);
-  const second = page.locator(BLOCK).nth(1);
+  const row = (name: string) => page.locator(`#rail ${LIVE}`, { hasText: name }).first();
 
   const box = (sel: string): Promise<Rect | null> => page.evaluate((s) => {
     const r = [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect()).filter((x) => x.width);
@@ -55,9 +72,8 @@ test('readme', async ({ page, narration }) => {
 
   /* **Two things in the page are the recording machine's, not the product's.**
      WebGL goes, so the terminal is drawn by xterm's DOM renderer: that is how the
-     Linux app draws it anyway, and a canvas has no text for the path scene to
-     find. And the agent-upgrade bar goes: it says this machine's Claude Code is
-     behind, and it came back after the splash and sat over the diff toolbar. */
+     Linux app draws it anyway. And the bars about this machine go, a Claude Code
+     that is behind or a second install: they sat over the pane headers. */
   await page.addInitScript(() => {
     const get = HTMLCanvasElement.prototype.getContext;
     // @ts-ignore: one function standing in for every overload of getContext
@@ -66,7 +82,7 @@ test('readme', async ({ page, narration }) => {
     };
     const hide = () => {
       const s = document.createElement('style');
-      s.textContent = '#agentbar{display:none!important}';
+      s.textContent = '#agentbar,#machinebar{display:none!important}';
       document.head.append(s);
     };
     if (document.head) hide();
@@ -83,186 +99,156 @@ test('readme', async ({ page, narration }) => {
   await page.setContent('<html style="background:#101010"><body style="margin:0"></body></html>');
   await narration.startRecording(page);
 
-  // 1 — the splash types the name, then the board lands from its last frame
+  // 1. the splash, then the board, with agents already at work in two projects
   narration.mark('start');
   await page.setContent(readFileSync(env('SPLASH'), 'utf8'));
-  await beat(2300);
+  // Long enough to be at it until the last scene, and nothing they write is kept.
+  await Promise.all([
+    tell(0, 'stock-history', 'Now write tests for every function in src/inventory.js, run them, and fix what they find. Do not commit.'),
+    tell(1, 'theme-preset', 'Read all of web/js/theme.js and web/app.css, and check that every colour in Dusk has enough contrast. Do not commit.'),
+    tell(1, 'slow-tests', 'Read the tests of crates/orchd/src one file at a time, and list the ten that wait the longest. Change nothing.'),
+  ]);
+  await beat(1700);
   await page.goto(`${board}#splash`);
   await bothBlocks();
+  /* Under the splash: the board opens on the review, on its last page. Turn that back to
+     the first page and leave an agent open instead. */
+  const press = (l: ReturnType<typeof page.locator>) => l.evaluate((e) => (e as HTMLElement).click());
+  await press(row('Review #'));
+  await page.locator('#reviewpane .rv-title').waitFor({ state: 'attached' });
+  await press(page.locator('#reviewpane .rv-step').first());
+  await press(row('Why are the tests slow'));
   await page.waitForFunction(() => !document.documentElement.classList.contains('from-splash'), null, { timeout: 8000 })
     .catch(() => {});
-  await beat(900);
   const cursor = await createHumanCursor(page, { seed: 'orchd-readme', size: 26 });
 
-  // 2 — two projects in one rail; a click in the second and every pane follows
-  narration.mark('projects');
-  await beat(1200);
-  await cursor.click(second.locator(LIVE).last());
-  await beat(2600);
-  await cursor.click(first.locator(LIVE).first());
-  await beat(1800);
-
-  // 3 — a new session, in a worktree of its own
-  narration.mark('new');
-  const before = await page.locator(ALL).count();
-  // The second block's rows and its add row, as one box.
-  camera(await page.evaluate(([b, l]) => {
-    const block = document.querySelectorAll(b as string)[1];
-    const r = block ? [...block.querySelectorAll(`${l}, .addbtn`)].map((e) => e.getBoundingClientRect()) : [];
-    if (!r.length) return null;
-    const left = Math.min(...r.map((x) => x.left));
-    const top = Math.min(...r.map((x) => x.top));
-    return { left, top, width: Math.max(...r.map((x) => x.right)) - left, height: Math.max(...r.map((x) => x.bottom)) - top };
-  }, [BLOCK, LIVE]), 1.6, 4200);
-  await beat(400);
-  const add = second.locator('.addbtn').first();
-  if (process.env.CODEX === '1') {
-    // The agent menu exists only with more than one agent installed.
-    await add.click({ button: 'right' });
-    await beat(700);
-    await cursor.click(page.locator('#ctxmenu .ctxmenu-item', { hasText: /codex/i }).first());
-  } else {
-    await cursor.click(add);
-  }
-  await page.waitForFunction(([s, n]) => document.querySelectorAll(s as string).length > (n as number),
-    [ALL, before], { timeout: 10_000 }).catch(() => {});
-  await beat(3600);
-
-  // 4 — give it a task and watch it start
-  narration.mark('work');
-  await page.locator('#termwrap').click();
-  await page.keyboard.press('Control+u');
-  /* Typed at a human pace: Claude Code redraws its own composer, and faster
-     keystrokes land out of order (`tools/demo.mjs` measured that). */
-  await page.keyboard.type(env('WORK_TASK'), { delay: 75 });
+  // 2. the team: one row per agent, and each one is at something else
+  narration.mark('team');
+  // Two of them get to a question while the next scene runs.
+  await Promise.all([
+    tell(0, 'low-stock', 'Let stockReport() flag products that run low. Ask me what counts as low before you start.'),
+    tell(1, 'rail-hints', 'Show the shortcut next to + Worktree only while you hover it. Ask me how long it should stay before you start.'),
+  ]);
   await beat(300);
-  await page.keyboard.press('Enter');
-  await beat(4200);
+  camera(await box(`${BLOCK} ${LIVE}`), 1.5, 1500);
+  await beat(2300);
+  await cursor.click(row('A softer dark theme'));
+  await beat(700);
+  await cursor.click(row('Keep a stock history'));
+  await beat(700);
 
-  // 5 — a path the agent printed is a link: one click opens the file at that line
-  narration.mark('path');
-  const needle = env('PATH_TEXT');
-  /** Where `needle` is drawn, measured off the DOM renderer's text nodes. */
-  const findPath = () => page.evaluate((n) => {
-    for (const r of document.querySelectorAll('#termwrap .xterm-rows > div')) {
-      const i = (r.textContent ?? '').indexOf(n);
-      if (i < 0) continue;
-      const walker = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
-      let seen = 0;
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const len = node.textContent?.length ?? 0;
-        if (seen + len > i) {
-          const range = document.createRange();
-          range.setStart(node, i - seen + 3);
-          range.setEnd(node, i - seen + 4);
-          const b = range.getBoundingClientRect();
-          return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-        }
-        seen += len;
-      }
-    }
-    return null;
-  }, needle);
-  /* The session whose last reply names the path, looked for row by row with
-     plain clicks: the drawn cursor travels at a person's pace, and on its way
-     between rows it spent six seconds of the scene looking for something. */
-  let at = null;
-  for (let i = 0; i < (await first.locator(LIVE).count()) && !at; i += 1) {
-    await first.locator(LIVE).nth(i).click();
-    await beat(700);
-    at = await findPath();
+  // 3. two more: Claude Code from the keyboard, Codex from the menu
+  narration.mark('spawn');
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+  for (const [agent, task] of [['claude', 'add a csv export, with tests'], ['codex', 'write a readme, and run every example']]) {
+    const before = await page.locator(`#rail ${LIVE}`).count();
+    if (agent === 'codex') {
+      const add = first.locator('.addbtn').first();
+      await cursor.moveTo(add);
+      await add.click({ button: 'right' });
+      await beat(500);
+      await cursor.click(page.locator('.ctxmenu-item', { hasText: 'Codex' }).first());
+    } else await page.keyboard.press(`${mod}+n`);
+    await page.waitForFunction(([q, n]) => document.querySelectorAll(q as string).length > (n as number),
+      [`#rail ${LIVE}`, before], { timeout: 10_000 }).catch(() => console.error('no new session'));
+    // Its prompt, not just its pane: keys typed before it are lost.
+    await page.waitForFunction(() => [...document.querySelectorAll('#termwrap .xterm-rows')]
+      .some((r) => (r as HTMLElement).offsetParent && /auto mode|Ask Codex/.test(r.textContent ?? '')), null, { timeout: 10_000 })
+      .catch(() => console.error('no prompt'));
+    await beat(300);
+    await page.keyboard.type(task, { delay: 45 });
+    await beat(250);
+    await page.keyboard.press('Enter');
+    await beat(400);
   }
-  if (at) {
-    camera({ left: at.x - 220, top: at.y - 60, width: 440, height: 120 }, 1.8, 1700);
-    /* Off the row and back: xterm asks the link provider on *entering* a row, so
-       a pointer that arrives on it from the row itself is never offered a link.
-       `xterm-cursor-pointer` is xterm saying the link is there. */
-    await page.mouse.move(at.x, at.y + 120, { steps: 8 });
-    await page.mouse.move(at.x, at.y, { steps: 14 });
-    await page.waitForSelector('#termwrap .xterm-cursor-pointer', { timeout: 6000 }).catch(() => {});
-    await beat(700);
-    await page.mouse.click(at.x, at.y);
-  } else {
-    console.error(`no session in the first checkout shows ${needle}; the path scene is empty`);
+
+  // 4. two agents wait on you. Their rows say so, and one key answers each.
+  narration.mark('ask');
+  // By name, because the review's own row says question too.
+  const asking = page.locator('#rail .sess', { hasText: 'question' }).filter({ hasText: /Low stock report|Shortcut hints/ });
+  for (let i = 0; i < 60 && await asking.count() < 2; i += 1) await beat(500);
+  if (await asking.count() < 2) console.error('not both agents asked');
+  await beat(500);
+  // The one in the first project last, because the next scene is about that project's PRs.
+  for (const [name, answer] of [['Shortcut hints', '2'], ['Low stock report', '1']] as const) {
+    await cursor.click(asking.filter({ hasText: name }).first());
+    await page.waitForFunction(() => [...document.querySelectorAll('#termwrap .xterm-rows')]
+      .some((r) => (r as HTMLElement).offsetParent && /to navigate/.test(r.textContent ?? '')), null, { timeout: 6000 })
+      .catch(() => console.error('that agent asks nothing'));
+    const pane = await box('#termwrap');
+    if (pane) camera({ ...pane, top: pane.top + pane.height * 0.55, height: pane.height * 0.45 }, 1.35, 1300);
+    await beat(1900);
+    await page.keyboard.press(answer);
+    await beat(800);
   }
-  await page.locator('#fvoverlay.on').waitFor({ timeout: 5000 }).catch(() => {});
+
+  // 5. the checks of a pull request turn red, and the rule for it starts an agent. Nobody clicks.
+  const had = new Set((await sessions(0)).map((s) => s.id));
+  // Asked for before the camera is there: GitHub takes two seconds to answer.
+  rmSync(env('GREEN'), { force: true });
+  await api(0, 'POST', '/api/prs/refresh');
+  await beat(500);
+  narration.mark('fix');
+  // On the list, because the row that comes in at the top is what there is to see.
+  camera(await first.boundingBox().then((r) => r && { left: r.x, top: r.y, width: r.width, height: r.height }), 2, 4300);
+  let fixer: Session | undefined;
+  for (let i = 0; i < 40 && !fixer; i += 1) {
+    await beat(250);
+    fixer = (await sessions(0)).find((s) => !had.has(s.id));
+  }
+  if (!fixer) console.error('the rule started no session');
+  // The bolt says a rule started it, and its card says which one.
+  const started = page.locator('#rail .sess', { hasText: '#21' }).first();
+  await started.waitFor();
+  await beat(700);
+  await cursor.moveTo(started.locator('.sess-auto'));
+  await beat(1700);
+  await cursor.click(started);
+  await beat(1900);
+
+  // 6. every rule there is
+  narration.mark('rules');
+  await cursor.click(page.locator('#autobtn'));
+  await page.locator('.autorow').first().waitFor();
   await beat(2400);
-  await page.keyboard.press('Escape');
+
+  // 7. a review that was ready: a chapter with a diagram, and a finding to keep
+  narration.mark('review');
+  const pane = page.locator('#reviewpane');
+  await cursor.click(row('Review #'));
+  if (await page.locator('#autopage').isVisible()) await page.keyboard.press('Escape');
+  await pane.locator('.rv-title').waitFor();
+  /* Before it can change a thing on GitHub: seeing it start was the scene. Not sooner,
+     because ending the open session moves the page to another one, over the rules. */
+  if (fixer) await api(0, 'POST', `/api/session/${fixer.id}/kill`);
+  await beat(1300);
+  await cursor.click(pane.locator('.rv-step').nth(1));
+  await pane.locator('.rf-page.on, .rf-ln').first().waitFor().catch(() => {});
+  await beat(500);
+  camera(await box('#reviewpane .rf-page.on, #reviewpane .rv-title'), 1.35, 1500);
+  await beat(2300);
+  await page.locator('#reviewpane').focus();
+  for (let i = 0; i < 12 && !(await pane.getByText('Does this go in the review?').isVisible()); i += 1) {
+    await page.keyboard.press('ArrowRight');
+    await beat(200);
+  }
+  await beat(1100);
+  await cursor.moveTo(pane.getByText('Keep', { exact: true }).first());
   await beat(500);
 
-  // 6 — what the agent changed, as a diff you can type into
-  narration.mark('diff');
-  await cursor.click(page.locator('#filepanes .trow:not(.dir)').first());
-  await page.locator('#overlay').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-  await beat(1500);
-  await cursor.click(page.locator('#ovmode')).catch(() => {});
-  await beat(1800);
-  await cursor.click(page.locator('#ovedit')).catch(() => {});
+  // 8. the comments as they would post. The take never presses it.
+  narration.mark('post');
+  await cursor.click(pane.locator('.rv-step').last());
   await beat(2200);
-  await page.keyboard.press('Escape');
+
+  // 9. the team again, further than it was, and then the card
+  narration.mark('team2');
+  await cursor.click(row('Low stock report'));
   await beat(500);
-
-  // 7 — the PR pane: one press hands the review threads to an agent
-  narration.mark('pr');
-  const pr = await box('#prpane');
-  if (pr) camera({ left: 0, top: pr.top - 120, width: 760, height: pr.height + 120 }, 1.75, 3000);
-  await beat(800);
-  await cursor.click(page.locator('#prpane').getByText('Handle').first()).catch(() => {
-    console.error('no Handle on the PR pane; is the fixture PR open?');
-  });
-  await beat(4600);
-
-  // 8 — other people's PRs, ranked by how long they have waited on you
-  narration.mark('reviews');
-  camera(await box('#rvblock'), 1.8, 5200);
-  await beat(700);
-  const rows = page.locator('#rvlist > *');
-  for (let i = 0; i < 3; i += 1) {
-    await cursor.moveTo(rows.nth(i)).catch(() => {});
-    await beat(650);
-  }
-  await cursor.click(page.locator('#rvblock').getByText(/not reviewable/).first()).catch(() => {});
-  await beat(2200);
-
-  // 9 — themes: each preset is the whole look, applied the moment it is picked
-  narration.mark('theme');
-  // Settings opens on Theme, so the gear is the only press before the presets.
-  await cursor.click(page.locator('#gearbtn'));
-  await beat(900);
-  /* Picked by value, with no cursor on the select: a click opens the native
-     popup, which a screencast does not capture, and the first take spent its
-     action timeouts here and recorded 21 s of a dialog that never changed. */
-  for (const v of ['paper', 'orchd']) {
-    await page.locator('#thpreset').selectOption(v);
-    await beat(1700);
-  }
-  // Escape rather than the close button: the drawn cursor's trip to the far
-  // corner was six seconds of a dialog that had already made its point.
-  await page.keyboard.press('Escape');
-  await beat(700);
-
-  // 10 — the first checkout's daemon killed where it stands, and everything comes back
-  narration.mark('revive');
-  await beat(900);
-  const target = env('KILL_CHECKOUT');
-  /* Matched in here rather than by `pkill -f`, whose pattern is in its own
-     shell's argv; `tools/demo.mjs` lost a take to exactly that. The child is the
-     one with `--main <checkout>` and a `--host-origin`. */
-  const victims = execSync('ps -eo pid=,args=', { encoding: 'utf8' }).split('\n')
-    .map((l) => l.trim().match(/^(\d+)\s+(.*)$/))
-    .filter((m): m is RegExpMatchArray => !!m && m[2].includes(`--main ${target}`) && m[2].includes('--host-origin'))
-    .map((m) => Number(m[1]));
-  if (!victims.length) console.error(`no child daemon for ${target}; nothing was killed`);
-  for (const pid of victims) {
-    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
-  }
-  await beat(2000);
-  await bothBlocks().catch(() => {});
-  /* Bounded, unlike `tools/demo.mjs`'s 45 s: the rows coming back is the claim,
-     and the first take spent 45 s of frames waiting on a bar that had already
-     gone. `run.mjs` holds the last frame instead. */
-  await page.waitForFunction(() => document.querySelector('#connbar')?.hasAttribute('hidden') ?? true,
-    null, { timeout: 10_000 }).catch(() => {});
+  camera(await box(`${BLOCK} ${LIVE}`), 1.4, 1300);
+  await beat(2300);
+  narration.mark('end');
+  await page.setContent(readFileSync(env('CARD'), 'utf8'));
   await beat(3500);
-  await cursor.dispose();
+  await cursor.dispose().catch(() => {});
 });

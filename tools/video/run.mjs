@@ -2,13 +2,11 @@
 // exported by Argo, then the captions laid over the export.
 //
 //   mise run video -- --port <host page port>                 # target/video/orchd.mp4
-//   mise run video -- --port <port> --codex                   # the new session is Codex
 //   mise run video -- --port <port> --out somewhere.mp4
 //   mise run video -- --port <port> --captions-only           # re-caption the last take
 //
-// **It drives real agents**: one new session takes a turn, and `Handle` starts a
-// review run on the fixture PR. So it is a tool you point at a prepared host, not a
-// gate, and `docs/demo.md` says what to prepare.
+// **It drives real agents**, so it is a tool you point at a prepared host and not a
+// gate: `stage.mjs` sets the stage before every take, and `docs/demo.md` says the rest.
 //
 // **Captions are laid on after the export, not drawn by Argo.** Its overlays are a
 // fixed grey box, and a caption that is a separate layer can be reworded without a
@@ -84,21 +82,73 @@ function splash() {
     .replace('\0L', letters).replace('\0V', version).replace('\0W', wordmark);
 }
 
-/** Each caption as a transparent PNG, drawn in the app's own look: its mono face,
- *  the amber `>>` of the mark, a dark panel. */
-async function renderCaptions(captions) {
+const face = readFileSync(join(root, 'web/vendor/fonts/geist.woff2')).toString('base64');
+const GEIST = `@font-face{font-family:Geist;src:url(data:font/woff2;base64,${face});font-weight:100 900}`;
+
+/** The last picture: the mark, what the app is for, and how to get it. */
+function card() {
+  const mark = readFileSync(join(root, 'docs/logo-dark.svg'), 'utf8');
+  return `<!doctype html><html><head><style>${GEIST}
+html,body{margin:0;height:100%;background:#0b0b0c}
+body{display:grid;place-content:center;justify-items:center;gap:44px;font-family:Geist;color:#f3f3f1;animation:in .6s ease-out both}
+svg{width:560px;height:auto}
+h1{margin:0;font:600 66px/1.15 Geist;letter-spacing:-.03em}h1 em{font-style:normal;color:#c9a878}
+code{font:500 26px/1 ui-monospace,Menlo,monospace;color:#b9b9bf;padding:20px 28px;border-radius:12px;background:#17171a;box-shadow:0 0 0 1px #ffffff1c}
+@keyframes in{from{opacity:0;transform:translateY(10px)}}</style></head>
+<body>${mark}<h1>From prompt <em>to merged PR.</em></h1><code>brew install --cask kbarendrecht/tap/orchestrator</code></body></html>`;
+}
+
+/* The picture around the take: the app as a window on a warm glow, with a headline
+   over it. The app is 1920 wide in the take and `app.w` here. */
+const canvas = { w: 1920, h: 1230 };
+const app = { x: 60, y: 150, w: 1800, h: 1012, r: 14 };
+
+/** The backdrop with a hole where the app goes, and each caption as a transparent PNG
+ *  in the app's own interface face: what it is about in white, the rest in amber. */
+async function renderLook(captions) {
   const b = await chromium.launch();
-  const p = await b.newPage({ viewport: { width: 1440, height: 200 } });
-  for (const [scene, { text }] of Object.entries(captions)) {
-    const safe = text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-    await p.setContent(`<!doctype html><html><head>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&display=swap">
-<style>html,body{margin:0;background:transparent}
-.cap{display:inline-flex;align-items:center;gap:14px;padding:13px 22px 13px 18px;margin:8px;
-  background:rgba(13,13,15,.9);border:1px solid rgba(255,255,255,.1);border-radius:10px;
-  font:500 23px/1.2 "JetBrains Mono",ui-monospace,monospace;color:#ecebe8;white-space:nowrap}
-.cap b{color:#f2a33a;font-weight:600}</style></head>
-<body><div class="cap"><b>&gt;&gt;</b><span>${safe}</span></div></body></html>`);
+  const p = await b.newPage({ viewport: { width: canvas.w, height: canvas.h } });
+  await p.setContent(`<!doctype html><style>html,body{margin:0;background:transparent}canvas{display:block}</style>
+<canvas width="${canvas.w}" height="${canvas.h}"></canvas>`);
+  await p.evaluate(([c, a]) => {
+    const g = document.querySelector('canvas').getContext('2d');
+    g.fillStyle = '#111012';
+    g.fillRect(0, 0, c.w, c.h);
+    g.save();
+    g.translate(c.w / 2, -80);
+    g.scale(1200 / 520, 1);
+    const glow = g.createRadialGradient(0, 0, 0, 0, 0, 640);
+    glow.addColorStop(0, '#5a3d17');
+    glow.addColorStop(0.45, '#231a10');
+    glow.addColorStop(1, '#111012');
+    g.fillStyle = glow;
+    g.fillRect(-c.w, 0, c.w * 2, 720);
+    g.restore();
+    // A little noise, because a dark gradient in 8 bits shows its bands once it is compressed.
+    const px = g.getImageData(0, 0, c.w, c.h);
+    for (let i = 0; i < px.data.length; i += 4) {
+      const n = Math.random() * 4 - 2;
+      px.data[i] += n; px.data[i + 1] += n; px.data[i + 2] += n;
+    }
+    g.putImageData(px, 0, 0);
+    const box = () => { g.beginPath(); g.roundRect(a.x, a.y, a.w, a.h, a.r); };
+    g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 80; g.shadowOffsetY = 26;
+    g.fillStyle = '#000'; box(); g.fill();
+    g.shadowColor = 'transparent';
+    g.globalCompositeOperation = 'destination-out'; box(); g.fill();
+    g.globalCompositeOperation = 'source-over';
+    g.strokeStyle = 'rgba(255,255,255,.16)'; g.lineWidth = 2; box(); g.stroke();
+  }, [canvas, app]);
+  await p.locator('canvas').screenshot({ path: join(scratch, 'frame.png'), omitBackground: true });
+
+  const safe = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  for (const [scene, { lead, rest }] of Object.entries(captions)) {
+    await p.setContent(`<!doctype html><html><head><style>
+${GEIST}
+html,body{margin:0;background:transparent}
+.cap{display:inline-block;padding:10px 12px;font:600 54px/1.2 Geist;letter-spacing:-.025em;color:#f3f3f1;white-space:nowrap}
+.cap em{font-style:normal;color:#c9a878}</style></head>
+<body><div class="cap">${safe(lead)} <em>${safe(rest)}</em></div></body></html>`);
     await p.evaluate(() => document.fonts.ready);
     await p.locator('.cap').screenshot({ path: join(scratch, `cap-${scene}.png`), omitBackground: true });
   }
@@ -106,22 +156,20 @@ async function renderCaptions(captions) {
 }
 
 const captions = JSON.parse(readFileSync(join(here, 'captions.json'), 'utf8'));
-await renderCaptions(captions);
+await renderLook(captions);
 const take = join(here, 'videos/readme.mp4');
 
 if (!has('--captions-only')) {
   writeFileSync(join(scratch, 'splash.html'), splash());
+  writeFileSync(join(scratch, 'card.html'), card());
   const env = {
     ...process.env,
     ORCHD_VIDEO_BASE: base,
     HOST_TOKEN: token,
     SPLASH: join(scratch, 'splash.html'),
-    KILL_CHECKOUT: checkouts[0].path,
-    CODEX: has('--codex') ? '1' : '0',
-    // Both are about the checkouts `docs/demo.md` prepares: the reply the seeded
-    // fixture sessions end on, and a task the clone of this repo can take.
-    PATH_TEXT: flag('--path-text', 'src/inventory.js:'),
-    WORK_TASK: flag('--task', 'add a Paper Dim preset to web/js/theme.js. no tests.'),
+    CARD: join(scratch, 'card.html'),
+    GREEN: join(scratch, 'checks-green'),
+    CHECKOUTS: JSON.stringify(checkouts.map(({ port, token: t }) => ({ port, token: t }))),
   };
   run('npx', ['argo', 'record', 'readme'], { env });
   run('npx', ['argo', 'export', 'readme'], { env });
@@ -134,23 +182,39 @@ if (!existsSync(take)) die(`no take at ${take}; record one first`);
 const probe = spawnSync('ffprobe', ['-v', 'error', '-show_chapters', '-show_format', '-of', 'json', take],
   { encoding: 'utf8' });
 const { chapters, format } = JSON.parse(probe.stdout);
-const duration = Number(format.duration);
-const HOLD = 2;
-const inputs = ['-i', take];
-let filter = `[0:v]tpad=stop_mode=clone:stop_duration=${HOLD}[v0]`;
-let last = 'v0';
-let n = 1;
-for (const ch of chapters) {
+/* A scene can run faster than it was recorded (`speed` in `captions.json`): three agents
+   starting is worth seeing, and the wait for each prompt is not. */
+let at = 0;
+const parts = chapters.map((ch, i) => {
   const scene = ch.tags?.title;
+  const from = i ? Number(ch.start_time) : 0;
+  const to = i + 1 < chapters.length ? Number(chapters[i + 1].start_time) : Number(format.duration);
+  const speed = captions[scene]?.speed ?? 1;
+  const start = at;
+  at += (to - from) / speed;
+  return { scene, from, to, speed, start, end: at };
+});
+const duration = at;
+// The card at the end stands still, and the recorder writes no frames of what stands still.
+const HOLD = 2.5;
+const inputs = ['-i', take, '-loop', '1', '-framerate', '30', '-i', join(scratch, 'frame.png')];
+let filter = `[0:v]fps=30,split=${parts.length}${parts.map((_, i) => `[s${i}]`).join('')};`
+  + parts.map((x, i) => `[s${i}]trim=${x.from}:${x.to},setpts=(PTS-STARTPTS)/${x.speed}[p${i}];`).join('')
+  + `${parts.map((_, i) => `[p${i}]`).join('')}concat=n=${parts.length}[cut];[cut]fps=30,tpad=stop_mode=clone:stop_duration=${HOLD},scale=${app.w}:${app.h}:flags=lanczos,`
+  + `pad=${canvas.w}:${canvas.h}:${app.x}:${app.y}[app];[app][1:v]overlay=shortest=1[v0]`;
+let last = 'v0';
+let n = 2;
+for (const { scene, start, end } of parts) {
   const cap = captions[scene];
   if (!cap) continue;
-  const from = Number(ch.start_time) + 0.25;
-  const until = (Number(ch.end_time) >= duration - 0.05 ? duration + HOLD : Number(ch.end_time)) - 0.25;
+  const from = start + 0.25;
+  const until = end - 0.25;
   const len = until - from;
-  const y = cap.at === 'bottom' ? 'H-h-102' : '20';
   inputs.push('-loop', '1', '-t', len.toFixed(2), '-framerate', '30', '-i', join(scratch, `cap-${scene}.png`));
   filter += `;[${n}:v]format=rgba,fade=in:st=0:d=0.3:alpha=1,fade=out:st=${(len - 0.3).toFixed(2)}:d=0.3:alpha=1,`
-    + `setpts=PTS-STARTPTS+${from.toFixed(2)}/TB[c${n}];[${last}][c${n}]overlay=x=(W-w)/2:y=${y}:eof_action=pass[v${n}]`;
+    + `setpts=PTS-STARTPTS+${from.toFixed(2)}/TB[c${n}];[${last}][c${n}]overlay=x=(W-w)/2:`
+    // Up into place over a third of a second, slowing down.
+    + `y='(${app.y}-h)/2+16*pow(1-min((t-${from.toFixed(2)})/0.35,1),2)':eof_action=pass[v${n}]`;
   last = `v${n}`;
   n += 1;
 }
