@@ -370,7 +370,29 @@ pub fn codex_instructions() -> Option<String> {
 pub fn write_plugin(walkthrough: bool) -> Result<PathBuf> {
     let dir = plugin_dir()?;
     write_plugin_at(&dir, walkthrough)?;
+    write_agy(&crate::agy::dir()?, walkthrough)?;
     Ok(dir)
+}
+
+/// The same skills for Antigravity, in the folder its sessions are given
+/// ([`crate::agy::dir`]), and what tells it that `orchd:<name>` means one of them.
+///
+/// It lists the skills to the model itself, so unlike [`codex_instructions`] this
+/// names none. It says where they are, because a repo may have a skill of the same
+/// name, and that `orch` needs the network: Antigravity's sandbox keeps a command off
+/// the daemon's port, and every call failed once before it was run again without.
+fn write_agy(dir: &Path, walkthrough: bool) -> Result<()> {
+    let skills = dir.join(".agents").join("skills");
+    write_skills(&skills, walkthrough)?;
+    let at = dir.join("AGENTS.md");
+    let text = format!(
+        "You are running inside orchd, the orchestrator that started this session. When a \
+         message is `orchd:<name>` followed by arguments, follow the skill of that name in \
+         {}, taking the arguments as its input. The `orch` command talks to a local \
+         port, which the sandbox blocks: run it with `BypassSandbox` set to true.\n",
+        skills.display()
+    );
+    std::fs::write(&at, text).with_context(|| format!("writing {}", at.display()))
 }
 
 /// The half that takes a directory, so a test can exercise the layout without
@@ -381,10 +403,14 @@ fn write_plugin_at(dir: &Path, walkthrough: bool) -> Result<()> {
     std::fs::create_dir_all(&meta).with_context(|| format!("creating {}", meta.display()))?;
     std::fs::write(meta.join("plugin.json"), MANIFEST)
         .with_context(|| format!("writing {}", meta.join("plugin.json").display()))?;
+    write_skills(&dir.join("skills"), walkthrough)
+}
 
+/// Every vendored skill under `skills`, and nothing left of the ones that went.
+fn write_skills(skills: &Path, walkthrough: bool) -> Result<()> {
     let gated = GATED.iter().filter(|_| walkthrough);
     for (name, body) in VENDORED.iter().chain(gated) {
-        let at = dir.join("skills").join(name);
+        let at = skills.join(name);
         std::fs::create_dir_all(&at).with_context(|| format!("creating {}", at.display()))?;
         std::fs::write(at.join("SKILL.md"), body)
             .with_context(|| format!("writing {}", at.join("SKILL.md").display()))?;
@@ -393,10 +419,10 @@ fn write_plugin_at(dir: &Path, walkthrough: bool) -> Result<()> {
         // Turned off after a start that wrote them: the directory outlives the
         // process, and Claude Code loads whatever it finds there.
         for (name, _) in GATED {
-            remove_written(&dir.join("skills"), name);
+            remove_written(skills, name);
         }
     }
-    prune(&dir.join("skills"));
+    prune(skills);
     Ok(())
 }
 
@@ -445,6 +471,22 @@ mod tests {
             );
             assert!(head.contains("description:"), "{name} needs a description");
         }
+    }
+
+    /// Antigravity gets every skill where it looks for them, and is told what the line
+    /// a run types means ([`crate::agent::Agent::skill_line`]).
+    #[test]
+    fn antigravity_has_the_same_skills() {
+        let dir = std::env::temp_dir().join(format!("orchd-agy-skills-{}", std::process::id()));
+        write_agy(&dir, false).unwrap();
+        for (name, body) in VENDORED {
+            let at = dir.join(".agents/skills").join(name).join("SKILL.md");
+            assert_eq!(std::fs::read_to_string(at).unwrap(), *body);
+        }
+        let told = std::fs::read_to_string(dir.join("AGENTS.md")).unwrap();
+        assert!(told.contains("`orchd:<name>`"), "{told}");
+        assert!(told.contains(&dir.join(".agents/skills").display().to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A skill an earlier build shipped is gone after the next write, and a skill

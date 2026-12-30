@@ -607,6 +607,7 @@ answer, then prints `allowed` or `refused`.
 
 const HELP_GUARD: &str = "\
 orch guard push [--base <branch>] [--main <path>] [--worktrees <path>] [--ask-base]
+                [--agent agy]
 
 Not for you to call. The daemon registers this as a PreToolUse hook; it reads the
 payload on stdin and exits 2 to refuse a dangerous push, or a git command aimed
@@ -616,6 +617,8 @@ out of the area the session works in.
                       Defaults to the daemon's configured upstream ref.
   --ask-base          Ask the person before a push that writes the base branch,
                       instead of refusing it. For an agent whose hooks can ask.
+  --agent agy         Read Antigravity's payload, and refuse in its words: JSON on
+                      stdout and exit 0, because it ignores any other exit code.
   --main <path>       The main checkout. Without it both boundary rules are
                       skipped, since there is nothing to measure against.
   --worktrees <path>  Where the daemon keeps its worktrees. A session standing in
@@ -770,6 +773,7 @@ fn spec(cmd: &str) -> Option<&'static [(&'static str, Arity)]> {
             ("--ask-base", Arity::Flag),
             ("--main", Arity::Value),
             ("--worktrees", Arity::Value),
+            ("--agent", Arity::Value),
         ],
         "hook" => &[],
         "status-line" => &[],
@@ -1736,7 +1740,8 @@ fn own_status_line(payload: &Value) -> Option<String> {
 /// `orch guard push` — the `PreToolUse` hook body.
 ///
 /// Exit 2 refuses the tool call and shows stderr to the model; everything else
-/// lets it through. **Every unreadable thing here exits 0 on purpose**: a guard
+/// lets it through. Antigravity's refusal is JSON and exit 0 ([`orchd::agy::deny`]).
+/// **Every unreadable thing here exits 0 on purpose**: a guard
 /// that blocks a turn because a payload changed shape would be worse than the
 /// mistake it is watching for, and the rules it enforces are a safety net rather
 /// than a boundary (see `orchd::guard`).
@@ -1749,9 +1754,16 @@ fn guard(a: &Parsed) -> ExitCode {
     if std::io::Read::read_to_string(&mut std::io::stdin(), &mut payload).is_err() {
         return ExitCode::SUCCESS;
     }
-    let Ok(v) = serde_json::from_str::<Value>(&payload) else {
+    let Ok(mut v) = serde_json::from_str::<Value>(&payload) else {
         return ExitCode::SUCCESS;
     };
+    let agy = a.value("--agent") == Some("agy");
+    if agy {
+        let Some((_, body)) = orchd::agy::translate(&v) else {
+            return ExitCode::SUCCESS;
+        };
+        v = body;
+    }
     let tool_name = v.get("tool_name").and_then(Value::as_str).unwrap_or("");
     let command = v
         .get("tool_input")
@@ -1845,6 +1857,10 @@ fn guard(a: &Parsed) -> ExitCode {
                     "permissionDecisionReason": reason,
                 }})
             );
+            ExitCode::SUCCESS
+        }
+        Some(v) if agy => {
+            println!("{}", orchd::agy::deny(Some(v.reason())));
             ExitCode::SUCCESS
         }
         Some(v) => {

@@ -28,12 +28,13 @@ pub fn hooks_path() -> Result<PathBuf> {
 }
 
 /// Write the hooks: every event runs `command`, which reads the event off the payload
-/// ([`translate`]). Without one the file goes, and [`flags`] then refuses the spawn.
+/// ([`translate`]), and `guard` judges every command. Without `orch` there is neither,
+/// the file goes, and [`flags`] then refuses the spawn.
 ///
 /// Five seconds, as Codex's have: each is a process and a request.
-pub fn write_hooks(command: Option<&str>) -> Result<()> {
+pub fn write_hooks(commands: Option<(&str, &str)>) -> Result<()> {
     let path = hooks_path()?;
-    let Some(command) = command else {
+    let Some((command, guard)) = commands else {
         return match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
@@ -42,13 +43,14 @@ pub fn write_hooks(command: Option<&str>) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let hook = json!({ "type": "command", "command": command, "timeout": 5 });
-    let any_tool = json!([{ "matcher": "*", "hooks": [hook] }]);
+    let run = |command: &str| json!({ "type": "command", "command": command, "timeout": 5 });
+    let hook = run(command);
+    let any_tool = json!({ "matcher": "*", "hooks": [hook] });
     let hooks = json!({ "orchd": {
         "SessionStart": [hook],
         "PreInvocation": [hook],
-        "PreToolUse": any_tool,
-        "PostToolUse": any_tool,
+        "PreToolUse": [any_tool, { "matcher": "run_command", "hooks": [run(guard)] }],
+        "PostToolUse": [any_tool],
         "Stop": [hook],
     }});
     std::fs::write(&path, serde_json::to_string_pretty(&hooks)?)?;
@@ -115,7 +117,16 @@ pub fn translate(p: &Value) -> Option<(&'static str, Value)> {
 fn tool(p: &Value) -> (&str, Value) {
     let arg = |k: &str| p.pointer("/toolCall/args").and_then(|a| a.get(k)).cloned();
     match p.pointer("/toolCall/name").and_then(Value::as_str) {
-        Some("run_command") => ("Bash", json!({ "command": arg("CommandLine") })),
+        Some("run_command") => {
+            let said = arg("CommandLine");
+            let line = said.as_ref().and_then(Value::as_str).unwrap_or_default();
+            // Not every version of the tool has it, and one that does runs there.
+            let command = match arg("Cwd").as_ref().and_then(Value::as_str) {
+                Some(cwd) if !cwd.is_empty() => format!("cd {cwd} && {line}"),
+                _ => line.to_string(),
+            };
+            ("Bash", json!({ "command": command }))
+        }
         Some(name @ ("edit_file" | "write_file")) => (
             if name == "edit_file" { "Edit" } else { "Write" },
             json!({ "file_path": arg("Path") }),
@@ -130,9 +141,15 @@ fn tool(p: &Value) -> (&str, Value) {
 pub fn answer(said: &Value) -> Value {
     let out = |k: &str| said.pointer(&format!("/hookSpecificOutput/{k}"));
     if out("permissionDecision") == Some(&json!("deny")) {
-        return json!({ "decision": "deny", "reason": out("permissionDecisionReason") });
+        return deny(out("permissionDecisionReason").and_then(Value::as_str));
     }
     json!({})
+}
+
+/// A refusal of a tool call. **Printed with exit 0**: `agy` ignores a hook that exits
+/// anything else, and runs the command.
+pub fn deny(reason: Option<&str>) -> Value {
+    json!({ "decision": "deny", "reason": reason })
 }
 
 /// Whether a transcript line is a tool you said no to.
@@ -354,6 +371,12 @@ mod tests {
         assert_eq!(own["transcript_path"], "/b/main/transcript_full.jsonl");
         assert_eq!(own["tool_name"], "Bash");
         assert_eq!(own["tool_input"], json!({ "command": "ls" }));
+        let elsewhere = json!({ "toolCall": {
+            "name": "run_command",
+            "args": { "CommandLine": "git push", "Cwd": "/r/main" },
+        }});
+        let (_, there) = translate(&sent("PreToolUse", "main", elsewhere)).unwrap();
+        assert_eq!(there["tool_input"]["command"], "cd /r/main && git push");
     }
 
     #[test]

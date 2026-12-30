@@ -289,7 +289,8 @@ orchd can start and follow Antigravity's CLI (`agy`) but offers it nowhere yet
 The hooks are `.agents/hooks.json` in that folder, they see the session's
 environment, and a space in the path is fine once the command quotes it. *Kind:*
 hooks in a workspace folder are documented, `--add-dir` making one is what the
-binary did. *Breaks:* silently. The session works and the rail never moves.
+binary did. *Breaks:* silently. The session works, the rail never moves and no push
+is refused.
 
 **35. A resume stays in the folder the conversation started in.** `--conversation`
 from another worktree runs its commands in the first one, with `--add-dir` or
@@ -301,7 +302,7 @@ silently. A moved session edits the worktree it left.
 exits 2 is ignored and the command runs, and so does one answered with `ask` in
 `auto` mode, which is the default. *Kind:* the first is documented, the second is
 what the binary did. *Breaks:* a push guard written for the other two agents lets
-every push through.
+every push through. `orch guard push --agent agy` answers in the one form that works.
 
 **37. A wait is said in the terminal title and in no hook.** `⚑ 1 needs you` starts
 the title for a permission prompt and for a question alike, and goes when it is

@@ -2019,8 +2019,11 @@ pub fn write_settings(
     // guarded by different rules.
     orchd::codex::write_hooks(&codex_overrides(base_branch, main, worktrees))?;
     // And Antigravity's: one command, which finds the route itself.
-    let agy = orch_binary().map(|orch| format!("{} hook agy", sh_quote(&orch.to_string_lossy())));
-    orchd::agy::write_hooks(agy.as_deref())?;
+    let agy = orch_binary()
+        .map(|orch| format!("{} hook agy", sh_quote(&orch.to_string_lossy())))
+        .zip(push_guard_command(base_branch, main, worktrees))
+        .map(|(hook, guard)| (hook, format!("{guard} --agent agy")));
+    orchd::agy::write_hooks(agy.as_ref().map(|(h, g)| (h.as_str(), g.as_str())))?;
     Ok(path)
 }
 
