@@ -784,6 +784,34 @@ try {
     await page.keyboard.press('Escape')
     check(await hidden('#autopage'), 'Esc in the table closes the page')
 
+    /* **A session that ends is not you going somewhere**, so what lies over it stays, and
+       keeps the keyboard: the page picks another session, whose terminal is under there. */
+    for (const [button, over] of [['#autobtn', '#autopage'], ['#gearbtn', '#settings']]) {
+      const { session: ends } = await t.api('POST', '/api/worktree', { name: `ends-${over.slice(1)}` })
+      await t.settled(ends)
+      await page.click(`#rail .sess[data-id="${ends}"]`)
+      await page.waitForFunction(() => document.activeElement?.closest('#termwrap .xterm'))
+      // Not a mouse click, which Chrome gives the button the keyboard for.
+      await page.$eval(button, (b) => /** @type {HTMLElement} */ (b).click())
+      await t.api('POST', `/api/session/${ends}/kill`)
+      await page.waitForFunction((id) => {
+        const on = document.querySelector('#rail .sess[data-id][aria-current="true"]')?.getAttribute('data-id')
+        return on && on !== id
+      }, ends)
+      // The terminal takes the keyboard a frame later, or when its socket opens.
+      await page.waitForTimeout(500)
+      check(await page.isVisible(over), `${over} stays open when the session under it ends`)
+      check(!(await page.evaluate(() => !!document.activeElement?.closest('.xterm'))), 'and no terminal under it takes the keyboard')
+      if (await page.isVisible(over)) await page.keyboard.press('Escape')
+      await page.waitForFunction((sel) => document.querySelector(sel)?.hasAttribute('hidden'), over)
+      check(await page.waitForFunction(() => {
+        const on = document.activeElement?.closest('#termwrap .xterm')
+        return !!on && on.getClientRects().length > 0
+      }, null, { timeout: 3000 }).then(() => true, () => false), 'and Esc gives it to the session you are in now')
+      await t.api('POST', `/api/session/${ends}/delete`)
+    }
+    await page.click(`#rail .sess[data-id="${session}"]`)
+
     /* **A rule in another project is on the page, and stays that project's.** The page
        followed the selected session, so a rule elsewhere looked deleted. The second
        project is in the page only, and its daemon is answered here. */

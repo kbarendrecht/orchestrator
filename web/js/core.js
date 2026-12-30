@@ -2229,8 +2229,9 @@ export function returnFocus(/** @type {string} */ who, /** @type {HTMLElement | 
   const on = document.activeElement;
   if (on && on !== document.body && !(from && from.contains(on))) return;
   // Nothing to go back to leaves the keyboard in a hidden box, so it goes where
-  // typing is meant to land instead: the session's terminal (`onNoFocusBack`).
-  if (!back || !document.contains(back)) {
+  // typing is meant to land instead: the session's terminal (`onNoFocusBack`). Not
+  // drawn is nothing too: the terminal of a session that ended meanwhile is only hidden.
+  if (!back?.getClientRects().length) {
     noFocusBack?.();
     return;
   }
@@ -3202,9 +3203,11 @@ export function setLooseReviews(ids, loose) {
   } catch (e) { /* private mode: it still holds for this session */ }
 }
 
-/** The tab lying over the terminal, when one does. It has the keyboard then: given to
- *  the terminal, what you press would go to an agent you cannot see. */
-export const tabOver = () => /** @type {HTMLElement | null} */ (document.querySelector('.refinepane:not([hidden])'));
+/** What lies over the terminal, when something does: a page over the whole pane, or the
+ *  session's own tab. It has the keyboard then: given to the terminal, what you press
+ *  would go to an agent you cannot see. */
+export const tabOver = () => /** @type {HTMLElement | null} */ (
+  document.querySelector(':is(#autopage, #settings):not([hidden])') ?? document.querySelector('.refinepane:not([hidden])'));
 
 /** Is the keyboard in a text box that is not a terminal?
  *

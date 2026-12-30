@@ -2768,7 +2768,7 @@ function connect(path) {
       if (cur && !isArchived(cur)) returning = null;
       // Waiting its turn after a daemon restart reads as archived, and is not an end.
       const waits = !!cur && snap.resuming && returning === selected;
-      if (!cur || (isArchived(cur) && !waits)) setSelected(null);
+      if (!cur || (isArchived(cur) && !waits)) setSelected(null, true);
     }
 
     // Switch to a session we asked for as soon as the daemon reports it. `auto`,
@@ -2916,7 +2916,7 @@ function connectHost() {
     // A checkout that closed takes its drop with it.
     showConnBar();
     // A selection in a checkout that is gone points at nothing.
-    if (selected && !currentSession()) setSelected(null);
+    if (selected && !currentSession()) setSelected(null, true);
     connectAll();
     scheduleRender();
   };
