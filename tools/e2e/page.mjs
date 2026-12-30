@@ -4515,17 +4515,24 @@ try {
   const agentSent = () => (fs.existsSync(agentLog) ? fs.readFileSync(agentLog, 'utf8').length : -1)
   await page.mouse.move(rowed.plain.x, rowed.plain.y)
   await page.mouse.click(rowed.plain.x, rowed.plain.y)
-  let plainSent = 0
-  for (let tries = 0; tries < 20 && plainSent <= 0; tries++) {
+  /* Until the release is in as well: it is a report of its own, and one that lands
+     after the count would be charged to the click beside the path. */
+  for (let tries = 0; tries < 20 && !fs.readFileSync(agentLog, 'utf8').endsWith('m'); tries++) {
     await page.waitForTimeout(150)
-    plainSent = agentSent()
   }
+  const plainSent = agentSent()
   await page.waitForTimeout(600)
   await page.mouse.move(rowed.beside.x, rowed.beside.y)
   await page.mouse.click(rowed.beside.x, rowed.beside.y)
   await page.waitForTimeout(600)
   const besideSent = agentSent() - plainSent
   const besideOpened = await page.$eval('#fvoverlay', (o) => o.classList.contains('on')).catch(() => false)
+  // Only for the message: which file it was, and whether the pane still has the size the cells came from.
+  const besideSaw = await page.evaluate(async (id) => {
+    const core = await import('/js/core.js')
+    const entry = [...core.terms].find(([key]) => key.endsWith(`session:${id}`))?.[1]
+    return { file: document.getElementById('fvpath')?.textContent, rows: entry?.term.rows, cols: entry?.term.cols }
+  }, mouser)
   await page.mouse.move(rowed.path.x, rowed.path.y + 120)
   await page.waitForTimeout(600)
   await page.evaluate(({ x, y }) => {
@@ -4541,7 +4548,7 @@ try {
   await page.waitForTimeout(300)
   const earlySent = agentSent() - plainSent - besideSent
   check(plainSent > 0 && besideSent === 0 && !besideOpened && earlyOpened && earlySent === 0,
-    `an agent row with a path is ours, beside the path and before the underline, got ${JSON.stringify({ plainSent, besideSent, besideOpened, earlyOpened, earlySent })}`)
+    `an agent row with a path is ours, beside the path and before the underline, got ${JSON.stringify({ plainSent, besideSent, besideOpened, earlyOpened, earlySent, besideSaw, paneRows, paneCols })}`)
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('#fvoverlay.on'), null, { timeout: 5000 }).catch(() => {})
 
