@@ -185,27 +185,23 @@ impl AppState {
     /// Type everything waiting in `id`'s inbox in as one turn, if `id` can take a
     /// turn now. Called when a message arrives and when a turn ends (`Stop`).
     ///
-    /// A refusal from [`Self::type_user_turn`] (mid-turn, a permission prompt, an
-    /// open question) puts the messages back for the next `Stop`.
+    /// A session that cannot ([`pty_for_a_turn`]: mid-turn, a permission prompt, an
+    /// open question) keeps its messages for the next `Stop`. **Asked and taken under
+    /// one lock**: taken first and put back on a refusal, the inbox read empty in
+    /// between, to a snapshot and to whatever asks if a message is waiting.
     pub async fn deliver_inbox(&self, id: SessionId) -> bool {
-        let waiting = {
+        let (pty, waiting) = {
             let mut inner = self.inner.write().await;
-            match inner.sessions.get_mut(&id) {
-                Some(s) if !s.inbox.is_empty() => std::mem::take(&mut s.inbox),
-                _ => return false,
-            }
+            let Some(s) = inner.sessions.get_mut(&id).filter(|s| !s.inbox.is_empty()) else {
+                return false;
+            };
+            let Ok(pty) = pty_for_a_turn(s) else {
+                return false;
+            };
+            (pty, std::mem::take(&mut s.inbox))
         };
-        match self.type_user_turn(id, &waiting.join("\n\n")).await {
-            Ok(()) => true,
-            Err(_) => {
-                let mut inner = self.inner.write().await;
-                if let Some(s) = inner.sessions.get_mut(&id) {
-                    let newer = std::mem::replace(&mut s.inbox, waiting);
-                    s.inbox.extend(newer);
-                }
-                false
-            }
-        }
+        pty.type_and_send(waiting.join("\n\n").as_bytes());
+        true
     }
 
     /// [`Self::tell_unread`] after [`UNREAD_GRACE`], without holding the caller up.
@@ -402,14 +398,7 @@ impl AppState {
     }
 
     /// Type text at a session as an ordinary user turn, or say why a keystroke there
-    /// would mean something else.
-    ///
-    /// The three refusals are the states where the pty is listening for an answer
-    /// rather than for a prompt: mid-turn (Claude Code submits whatever is half
-    /// typed), a permission prompt (consent) and an open question (the highlighted
-    /// choice). `nudge_sessions` learned them first, the drawer's hand-off second, and
-    /// the rebase button's is the third caller — which is what made this one function
-    /// instead of three copies of the table.
+    /// would mean something else ([`pty_for_a_turn`]).
     ///
     /// **On the state, not in `api`, because it is about a session and its pty
     /// and nothing else.** It lived in `api` while only routes called it; the
@@ -422,40 +411,86 @@ impl AppState {
                 .sessions
                 .get(&id)
                 .ok_or_else(|| crate::state::no_such_session(id))?;
-            let name = s.label().unwrap_or(&s.workspace).to_string();
-            let Some(pty) = s.pty.clone().filter(|p| p.is_alive()) else {
-                anyhow::bail!("{name} is not running — resume it first");
-            };
-            match &s.state {
-                crate::model::State::Starting => {
-                    anyhow::bail!("{name} is still starting")
-                }
-                // A red build is drawn over a wait, and a question under it is
-                // still a question.
-                crate::model::State::YourTurn { reason, .. }
-                | crate::model::State::BuildFailing { covers: reason, .. } => match reason {
-                    // Both take a keystroke as an answer rather than as a prompt.
-                    crate::model::TurnReason::NeedsPermission => {
-                        anyhow::bail!("{name} is waiting on a permission prompt; answer that first")
-                    }
-                    crate::model::TurnReason::AskedAQuestion => {
-                        anyhow::bail!("{name} is asking you something; answer that first")
-                    }
-                    _ => {}
-                },
-                // Working, and everything else that is not a prompt: mid-turn.
-                other => {
-                    if other.is_busy() {
-                        anyhow::bail!("{name} is mid-turn; wait for it to finish")
-                    }
-                }
-            }
-            pty
+            pty_for_a_turn(s)?
         };
 
         // The same two-step every typed line uses: write, wait, then send. Claude
         // Code's prompt box drops a `\r` that arrives in the same breath as the text.
         pty.type_and_send(text.as_bytes());
         Ok(())
+    }
+}
+
+/// The pty of a session that can take a turn now, or why it cannot.
+///
+/// The three refusals are the states where the pty is listening for an answer
+/// rather than for a prompt: mid-turn (Claude Code submits whatever is half
+/// typed), a permission prompt (consent) and an open question (the highlighted
+/// choice). `nudge_sessions` learned them first, the drawer's hand-off second, and
+/// the rebase button's is the third caller — which is what made this one function
+/// instead of three copies of the table.
+fn pty_for_a_turn(
+    s: &crate::model::Session,
+) -> anyhow::Result<std::sync::Arc<crate::pty::PtyHandle>> {
+    let name = s.label().unwrap_or(&s.workspace).to_string();
+    let Some(pty) = s.pty.clone().filter(|p| p.is_alive()) else {
+        anyhow::bail!("{name} is not running — resume it first");
+    };
+    match &s.state {
+        crate::model::State::Starting => {
+            anyhow::bail!("{name} is still starting")
+        }
+        // A red build is drawn over a wait, and a question under it is
+        // still a question.
+        crate::model::State::YourTurn { reason, .. }
+        | crate::model::State::BuildFailing { covers: reason, .. } => match reason {
+            // Both take a keystroke as an answer rather than as a prompt.
+            crate::model::TurnReason::NeedsPermission => {
+                anyhow::bail!("{name} is waiting on a permission prompt; answer that first")
+            }
+            crate::model::TurnReason::AskedAQuestion => {
+                anyhow::bail!("{name} is asking you something; answer that first")
+            }
+            _ => {}
+        },
+        // Working, and everything else that is not a prompt: mid-turn.
+        other => {
+            if other.is_busy() {
+                anyhow::bail!("{name} is mid-turn; wait for it to finish")
+            }
+        }
+    }
+    Ok(pty)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{Session, State, MAIN};
+
+    /// A refused message never leaves the inbox. The reader queues for the lock
+    /// behind the delivery, so it looks at the first moment anybody could.
+    #[tokio::test]
+    async fn a_refused_message_is_never_seen_missing() {
+        let dir = crate::testutil::scratch("inbox-refused");
+        let app = crate::testutil::app_at(&dir, "");
+        let id = uuid::Uuid::new_v4();
+        let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
+        s.set_state(State::Working);
+        s.inbox.push("are you there?".into());
+        app.inner.write().await.sessions.insert(id, s);
+
+        let held = app.inner.read().await;
+        let (delivered, seen, ()) = tokio::join!(
+            app.deliver_inbox(id),
+            async { app.inner.read().await.sessions[&id].inbox.len() },
+            async { drop(held) },
+        );
+        assert!(!delivered, "a session mid-turn took a message");
+        assert_eq!(
+            seen, 1,
+            "the inbox read empty while the message was refused"
+        );
+        assert_eq!(app.inner.read().await.sessions[&id].inbox.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
