@@ -610,6 +610,7 @@ impl Carried {
             killed: _,
             background_shell: _,
             subagents: _,
+            stop_held: _,
             agent_exe: _,
             agent_stale: _,
         } = prev;

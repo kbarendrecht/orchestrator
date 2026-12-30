@@ -266,6 +266,7 @@ impl SessionRecord {
             pending_prompt: _,
             restart_queued: _,
             subagents: _,
+            stop_held: _,
             agent_exe: _,
             agent_stale: _,
         } = s;

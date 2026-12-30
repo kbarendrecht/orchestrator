@@ -1048,6 +1048,9 @@ pub struct Session {
     /// something still runs and not whether that is one of these, which will wake the
     /// session, or a dev server, which never does. Memory only: a resume starts none.
     pub subagents: std::collections::BTreeSet<String>,
+    /// Its last `Stop` was left as [`State::Working`] for those subagents, and it was
+    /// not woken since.
+    pub stop_held: bool,
     /// The file this session's agent was executed from, symlinks resolved — see
     /// [`orchd_base::pty::which`]. `None` until the pty exists.
     ///
@@ -1138,6 +1141,7 @@ impl Session {
             killed: None,
             background_shell: false,
             subagents: Default::default(),
+            stop_held: false,
             agent_exe: None,
             agent_stale: false,
             agent: crate::agent::Agent::Claude,

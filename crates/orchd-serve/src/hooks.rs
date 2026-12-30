@@ -548,6 +548,7 @@ async fn prompt_observed(app: Arc<AppState>, headers: HeaderMap, payload: HookPa
         let silent = app
             .with_session(id, |s| {
                 s.set_state(State::Working);
+                s.stop_held = false;
                 /* A plain prompt keeps a pass that outlives its turn: "go" is the
                 handle-review pass's own next step, not the end of it. */
                 s.prompted_pass = pass.or(s.prompted_pass.take().filter(|p| p.outlives_turn()));
@@ -1081,8 +1082,9 @@ async fn stop_observed(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
         if !running {
             s.subagents.clear();
         }
-        let waits = waits || !s.subagents.is_empty();
-        if !s.subagents.is_empty() {
+        s.stop_held = !s.subagents.is_empty();
+        let waits = waits || s.stop_held;
+        if s.stop_held {
             kinds.push("background agent".to_string());
         }
         s.left_kinds = kinds;
@@ -1187,10 +1189,44 @@ pub async fn subagent_stop(
         tracing::debug!(session = %id, "SubagentStop ignored by design");
         if let Some(agent) = &payload.agent_id {
             app.with_session(id, |s| s.subagents.remove(agent)).await;
+            tokio::spawn(settle_held_stop(app, id));
         }
     }
     ok()
 }
+
+/// End the turn whose `Stop` was held for a subagent that is gone now.
+///
+/// The session's own last `Stop` can come before its subagent's, and then no hook
+/// follows that would.
+async fn settle_held_stop(app: Arc<AppState>, id: Uuid) {
+    tokio::time::sleep(WAKE_SETTLE).await;
+    let shell = {
+        let inner = app.inner.read().await;
+        match inner.sessions.get(&id) {
+            Some(s) if s.stop_held && s.subagents.is_empty() && s.state == State::Working => {
+                s.background_shell
+            }
+            _ => return,
+        }
+    };
+    // What that `Stop` said, without the subagent.
+    let kind = "shell".to_string();
+    let payload = HookPayload {
+        background_tasks: Some(
+            shell
+                .then_some(BackgroundTask { kind })
+                .into_iter()
+                .collect(),
+        ),
+        ..Default::default()
+    };
+    stop_observed(app, id, payload).await;
+}
+
+/// How long an agent has to go on after its last subagent ended. It is woken by the
+/// answer, which is sent before that end, so this is for hooks that overtake each other.
+const WAKE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A subagent began, kept for the `Stop` that has to know ([`Session::subagents`]).
 /// No state change either, for [`subagent_stop`]'s reason. Antigravity's alone: the
@@ -3649,6 +3685,49 @@ mod tests {
             }
         ));
         assert!(app.inner.read().await.sessions[&id].background_shell);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A subagent hands its answer over and stops after that, so the session's own last
+    /// `Stop` can come first. No hook follows, and the row read `Working` for good.
+    #[tokio::test]
+    async fn an_agy_turn_that_ends_before_its_subagent_does_still_ends() {
+        let (app, dir, id, headers) = agy_mid_turn("agy-late-subagent").await;
+        let send = |event: &str, own: &str, more: serde_json::Value| {
+            let (app, h) = (AxState(app.clone()), headers.clone());
+            (app, h, Json(agy_payload(event, own, more)))
+        };
+        let busy = || serde_json::json!({ "fullyIdle": false });
+        let working = || async {
+            let inner = app.inner.read().await;
+            matches!(inner.sessions[&id].state, State::Working)
+        };
+
+        // It waits, and is woken after the subagent is gone: still the same turn.
+        let (a, h, p) = send("SessionStart", "one", busy());
+        let _ = subagent_start(a, h, p).await;
+        stop_observed(app.clone(), id, send("Stop", "main", busy()).2 .0).await;
+        let (a, h, p) = send("Stop", "one", busy());
+        let _ = subagent_stop(a, h, p).await;
+        let woken = || serde_json::json!({ "invocationNum": 0 });
+        prompt_observed(
+            app.clone(),
+            headers.clone(),
+            send("PreInvocation", "main", woken()).2 .0,
+        )
+        .await;
+        tokio::time::sleep(WAKE_SETTLE + std::time::Duration::from_millis(300)).await;
+        assert!(working().await, "a woken session is working");
+
+        // Woken before the subagent is gone, and done before it too.
+        let (a, h, p) = send("SessionStart", "two", busy());
+        let _ = subagent_start(a, h, p).await;
+        stop_observed(app.clone(), id, send("Stop", "main", busy()).2 .0).await;
+        assert!(working().await);
+        let (a, h, p) = send("Stop", "two", busy());
+        let _ = subagent_stop(a, h, p).await;
+        tokio::time::sleep(WAKE_SETTLE + std::time::Duration::from_millis(300)).await;
+        assert!(!working().await, "nothing is left to wake it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

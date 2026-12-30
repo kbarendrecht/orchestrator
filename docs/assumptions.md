@@ -316,8 +316,11 @@ you refused goes on doing so.
 `rootConversationId`.** It sends its own `SessionStart` and `Stop`, and the main
 agent sends a `Stop` with `fullyIdle: false` while it waits for one, then goes on
 under a new `PreInvocation` 0. A command left running gives the same `false` for as
-long as it runs, so orchd counts the subagents itself (`Session::subagents`). *Kind:* the fields are documented. *Breaks:* a
-subagent finishing reads as your turn, and its id as the one to resume.
+long as it runs, so orchd counts the subagents itself (`Session::subagents`). A
+subagent sends its answer before its own `Stop`, so the main agent's last `Stop` can
+come first, with nothing after it (`settle_held_stop`). *Kind:* the fields are
+documented, the order is what the binary did. *Breaks:* a subagent finishing reads as
+your turn, and its id as the one to resume.
 
 **39. A failed turn does send `Stop`, with `terminationReason: "ERROR"`, but late.**
 With the network cut mid-turn it retried for two and a half minutes first. *Kind:*
