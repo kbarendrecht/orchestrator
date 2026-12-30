@@ -1044,6 +1044,10 @@ pub struct Session {
     /// dev server, a test watcher. A sleep has to see them, because quitting the
     /// agent kills them. Saved only as [`Session::shell_lost`]: a resume starts none.
     pub background_shell: bool,
+    /// The subagents Antigravity has running, by its ids. It says at a `Stop` that
+    /// something still runs and not whether that is one of these, which will wake the
+    /// session, or a dev server, which never does. Memory only: a resume starts none.
+    pub subagents: std::collections::BTreeSet<String>,
     /// The file this session's agent was executed from, symlinks resolved — see
     /// [`orchd_base::pty::which`]. `None` until the pty exists.
     ///
@@ -1133,6 +1137,7 @@ impl Session {
             asleep: false,
             killed: None,
             background_shell: false,
+            subagents: Default::default(),
             agent_exe: None,
             agent_stale: false,
             agent: crate::agent::Agent::Claude,
@@ -1347,7 +1352,35 @@ impl Session {
             reason,
         });
     }
+
+    /// Take over what the terminal title says: the agent waits on you, or no longer
+    /// does. Answers whether that moved the state.
+    ///
+    /// The end of a wait only ends a wait. An escape has made it `Interrupted` by
+    /// then, and a turn that ended is over.
+    pub fn title_says_waiting(&mut self, waiting: bool) -> bool {
+        let waits =
+            matches!(self.state, State::YourTurn { reason, .. } if reason.awaits_an_answer());
+        if waiting == waits {
+            return false;
+        }
+        if !waiting {
+            self.set_state(State::Working);
+            return true;
+        }
+        let asking = self.last_tool.as_deref() == Some(QUESTION_TOOL);
+        self.wait_for(if asking {
+            TurnReason::AskedAQuestion
+        } else {
+            TurnReason::NeedsPermission
+        });
+        true
+    }
 }
+
+/// Claude Code's multiple-choice tool, which asks through the permission system. An
+/// `agy` question arrives under the same name ([`crate::agy::translate`]).
+pub const QUESTION_TOOL: &str = "AskUserQuestion";
 
 /// A refusal the daemon knows the *kind* of.
 ///

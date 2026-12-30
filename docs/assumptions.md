@@ -282,7 +282,7 @@ log says why at info.
 
 ## Antigravity
 
-orchd knows how to start Antigravity's CLI (`agy`) but offers it nowhere yet
+orchd can start and follow Antigravity's CLI (`agy`) but offers it nowhere yet
 (`Agent::ALL`). These are what that rests on, measured on 1.6.6 on macOS with `--no-server`, in a real pty.
 
 **34. `--add-dir` brings a folder's hooks, skills and instructions for one launch.**
@@ -305,13 +305,17 @@ every push through.
 
 **37. A wait is said in the terminal title and in no hook.** `⚑ 1 needs you` starts
 the title for a permission prompt and for a question alike, and goes when it is
-answered or escaped. Escape fires no `Stop`. *Kind:* Antigravity's behaviour.
-*Breaks:* a session waiting on you reads `Working`.
+answered or escaped. Neither an escape nor a no fires a hook, and a no is only in
+the transcript, as a last step that ends in `user denied permission`.
+`spawn::watch_waits` reads the title and `spawn::settle_a_refusal` the step. *Kind:*
+Antigravity's behaviour. *Breaks:* a session waiting on you reads `Working`, or one
+you refused goes on doing so.
 
 **38. A subagent's hooks are told apart by `conversationId`, which then differs from
 `rootConversationId`.** It sends its own `SessionStart` and `Stop`, and the main
 agent sends a `Stop` with `fullyIdle: false` while it waits for one, then goes on
-under a new `PreInvocation` 0. *Kind:* the fields are documented. *Breaks:* a
+under a new `PreInvocation` 0. A command left running gives the same `false` for as
+long as it runs, so orchd counts the subagents itself (`Session::subagents`). *Kind:* the fields are documented. *Breaks:* a
 subagent finishing reads as your turn, and its id as the one to resume.
 
 **39. A failed turn does send `Stop`, with `terminationReason: "ERROR"`, but late.**

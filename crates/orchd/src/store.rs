@@ -265,6 +265,7 @@ impl SessionRecord {
             told: _,
             pending_prompt: _,
             restart_queued: _,
+            subagents: _,
             agent_exe: _,
             agent_stale: _,
         } = s;
@@ -808,6 +809,14 @@ fn holds_a_conversation(path: &Path) -> bool {
     };
     let text = String::from_utf8_lossy(&head);
     text.contains(r#""type":"user""#) || text.contains(r#""type":"assistant""#)
+}
+
+/// Whether the last thing in an Antigravity transcript is your refusal of a tool.
+pub fn agy_was_refused(path: &Path) -> bool {
+    read_tail(path, TITLE_TAIL_BYTES).is_ok_and(|tail| {
+        let text = String::from_utf8_lossy(&tail);
+        text.lines().last().is_some_and(crate::agy::is_refusal)
+    })
 }
 
 /// Whether an Antigravity transcript holds a turn: a `USER_INPUT` step, which is what

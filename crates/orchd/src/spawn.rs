@@ -609,6 +609,7 @@ impl Carried {
             asleep: _,
             killed: _,
             background_shell: _,
+            subagents: _,
             agent_exe: _,
             agent_stale: _,
         } = prev;
@@ -2003,15 +2004,12 @@ fn agent_complaint(buf: &[u8]) -> Option<String> {
 /// one reason: `spawn_session` does `reclaim_main` between the insert and this,
 /// and that ordering is load-bearing — see the comment there.
 pub(crate) async fn started(app: &Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
-    let silent = app
-        .inner
-        .read()
-        .await
-        .sessions
-        .get(&id)
-        .is_some_and(|s| s.agent.hooks_wait_for_a_prompt());
-    if silent {
+    let agent = app.inner.read().await.sessions.get(&id).map(|s| s.agent);
+    if agent.is_some_and(|a| a.hooks_wait_for_a_prompt()) {
         watch_ready(app.clone(), id, handle.clone());
+    }
+    if agent.is_some_and(|a| a.waits_in_its_title()) {
+        watch_waits(app.clone(), id, handle.clone());
     }
     watch_session_exit(app.clone(), id, handle);
     crate::update::refresh_detached(app);
@@ -2078,6 +2076,95 @@ fn watch_ready(app: Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
         }
         app.notify().await;
     });
+}
+
+/// Follow the pane's title for an agent that says there, and nowhere else, that it
+/// waits on you ([`crate::agy::WaitTitle`]).
+///
+/// It ends with the process, since the handle held here keeps the channel open, or as
+/// soon as the record holds another pty, the rule `watch_ready` keeps.
+fn watch_waits(app: Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut out = handle.subscribe();
+        let mut title = crate::agy::WaitTitle::default();
+        // What was drawn before this subscribed is in the ring.
+        let mut said = title.read(&handle.snapshot());
+        loop {
+            if let Some(waiting) = said {
+                let mut inner = app.inner.write().await;
+                let Some(s) = inner.sessions.get_mut(&id) else {
+                    return;
+                };
+                if !s.pty.as_ref().is_some_and(|p| Arc::ptr_eq(p, &handle)) {
+                    return;
+                }
+                let moved = s.title_says_waiting(waiting);
+                drop(inner);
+                if moved {
+                    app.notify().await;
+                    if !waiting {
+                        tokio::spawn(settle_a_refusal(app.clone(), id));
+                    }
+                }
+            }
+            said = tokio::select! {
+                _ = handle.wait() => return,
+                got = out.recv() => match got {
+                    Ok(bytes) => title.read(&bytes),
+                    // Fell behind, so the title may have gone by: the ring has it.
+                    Err(RecvError::Lagged(_)) => {
+                        title = Default::default();
+                        title.read(&handle.snapshot())
+                    }
+                    Err(RecvError::Closed) => return,
+                },
+            };
+        }
+    });
+}
+
+/// How long after an Antigravity wait ended its transcript is asked whether it was a no.
+const REFUSAL_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// End the turn when the answer to an Antigravity permission prompt was no.
+///
+/// The title reads the same for a yes and a no, and a no fires no hook, so the row
+/// would read `Working` until the next prompt. The transcript has it
+/// ([`crate::agy::is_refusal`]). Read for a moment only: any other answer is followed
+/// by hooks.
+async fn settle_a_refusal(app: Arc<AppState>, id: SessionId) {
+    let began = std::time::Instant::now();
+    while began.elapsed() < REFUSAL_WITHIN {
+        let path = {
+            let inner = app.inner.read().await;
+            match inner.sessions.get(&id) {
+                Some(s) if matches!(s.state, State::Working) => s.transcript_path.clone(),
+                _ => return,
+            }
+        };
+        let Some(path) = path else { return };
+        let no =
+            crate::proc::run_blocking("reading the answer to a permission prompt", move || {
+                crate::store::agy_was_refused(&path)
+            })
+            .await
+            .unwrap_or(false);
+        if no {
+            app.with_session(id, |s| {
+                if matches!(s.state, State::Working) {
+                    s.wait_for(TurnReason::Interrupted);
+                }
+            })
+            .await;
+            app.notify().await;
+            // No `Stop` will hand these over, as after an escape.
+            app.deliver_inbox(id).await;
+            app.tell_unread_soon(id);
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
 }
 
 /// The one observer of a session's pty exit: it settles the record and dispatches
@@ -3275,6 +3362,78 @@ mod tests {
             inner.agent_error
         );
         drop(inner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Antigravity's wait is followed off the pane itself, and a watcher whose pty the
+    /// session no longer holds says nothing about it.
+    #[tokio::test]
+    async fn a_title_that_asks_for_you_is_a_wait() {
+        use crate::pty::PtyHandle;
+
+        let (app, dir) = crate::testutil::app("title-wait");
+        // `cat` gives back what the test writes, which stands for the agent drawing.
+        let pane = || {
+            let raw = "stty raw -echo; echo up; exec cat";
+            let cmd = ["sh", "-c", raw].map(str::to_string);
+            PtyHandle::spawn(&cmd, &dir, &[], &[], (24, 80)).unwrap()
+        };
+        let (old, new) = (pane(), pane());
+        let id = Uuid::new_v4();
+        let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
+        s.agent = crate::agent::Agent::Agy;
+        s.set_state(State::Working);
+        s.pty = Some(new.handle.clone());
+        app.inner.write().await.sessions.insert(id, s);
+        for p in [&old, &new] {
+            // Raw before anything is written, or the terminal echoes it changed.
+            while p.handle.snapshot().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            watch_waits(app.clone(), id, p.handle.clone());
+        }
+        let waits = || async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            app.inner.read().await.sessions[&id].state.clone()
+        };
+        let up = "\x1b]2;⚑ 1 needs you · Antigravity CLI\x07".as_bytes();
+
+        old.handle.write(up).unwrap();
+        assert!(matches!(waits().await, State::Working), "not its pane");
+
+        let (a, b) = up.split_at(9);
+        new.handle.write(a).unwrap();
+        assert!(matches!(waits().await, State::Working), "half a title");
+        new.handle.write(b).unwrap();
+        assert!(matches!(
+            waits().await,
+            State::YourTurn {
+                reason: TurnReason::NeedsPermission,
+                ..
+            }
+        ));
+        new.handle.write(b"\x1b]2;\x07").unwrap();
+        assert!(matches!(waits().await, State::Working), "a yes");
+
+        // A no looks the same in the pane.
+        let transcript = dir.join("transcript_full.jsonl");
+        let step = r#"{"status":"ERROR","error":"user denied permission to run command"}"#;
+        std::fs::write(&transcript, format!("{{}}\n{step}\n")).unwrap();
+        app.with_session(id, |s| s.transcript_path = Some(transcript))
+            .await;
+        new.handle.write(up).unwrap();
+        waits().await;
+        new.handle.write(b"\x1b]2;\x07").unwrap();
+        assert!(matches!(
+            waits().await,
+            State::YourTurn {
+                reason: TurnReason::Interrupted,
+                ..
+            }
+        ));
+        for p in [old, new] {
+            let _ = p.handle.kill();
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

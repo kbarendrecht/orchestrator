@@ -1007,6 +1007,7 @@ fn observer_hooks() -> Router<Arc<AppState>> {
             "/hooks/post-tool-use-failure",
             post(hooks::post_tool_use_failure),
         )
+        .route("/hooks/subagent-start", post(hooks::subagent_start))
         .route("/hooks/subagent-stop", post(hooks::subagent_stop))
         .route("/hooks/stop-failure", post(hooks::stop_failure))
         .route("/hooks/session-end", post(hooks::session_end))

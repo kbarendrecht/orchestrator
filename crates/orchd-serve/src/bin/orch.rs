@@ -636,7 +636,8 @@ orch hook <route>
 
 Not for you to call. The daemon registers this as each of a Codex session's hooks:
 it posts the payload on stdin to the daemon's `/hooks/<route>` and prints the
-answer, if there is one, for Codex to read. Always exits 0.
+answer, if there is one, for Codex to read. `orch hook agy` is Antigravity's, for
+every event: the payload says which, and so which route. Always exits 0.
 ";
 
 const HELP_STATUS_LINE: &str = "\
@@ -1584,11 +1585,16 @@ fn open_project(a: &Parsed) -> ExitCode {
 /// hook's definition and runs only one whose hash it was told to trust, so a
 /// session id in the argv would be a new hash, and a new trust, per session.
 ///
+/// **`orch hook agy` is Antigravity's**, whose payloads and answers are its own:
+/// [`orchd::agy::translate`] finds the route and the body, and
+/// [`orchd::agy::answer`] turns the daemon's answer back.
+///
 /// An observer like the rest: a missing variable, a dead daemon and a refusal all
 /// exit 0 with nothing printed, because a hook that fails would fail the turn.
 fn hook(a: &Parsed) -> ExitCode {
     use std::io::{Read, Write};
-    let route = &a.words[0];
+    let agy = a.words[0] == "agy";
+    let mut route = a.words[0].as_str();
     // A route, never a URL fragment: this goes into a URL unescaped.
     if !route
         .chars()
@@ -1603,6 +1609,16 @@ fn hook(a: &Parsed) -> ExitCode {
     let mut payload = Vec::new();
     if std::io::stdin().read_to_end(&mut payload).is_err() {
         return ExitCode::SUCCESS;
+    }
+    if agy {
+        let Some((to, body)) = serde_json::from_slice::<Value>(&payload)
+            .ok()
+            .and_then(|v| orchd::agy::translate(&v))
+        else {
+            return ExitCode::SUCCESS;
+        };
+        route = to;
+        payload = body.to_string().into_bytes();
     }
     let child = std::process::Command::new("curl")
         .args([
@@ -1635,8 +1651,11 @@ fn hook(a: &Parsed) -> ExitCode {
     let Ok(out) = child.wait_with_output() else {
         return ExitCode::SUCCESS;
     };
-    let body = String::from_utf8_lossy(&out.stdout);
-    let body = body.trim();
+    let mut body = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if agy {
+        let said = serde_json::from_str(&body).unwrap_or(Value::Null);
+        body = orchd::agy::answer(&said).to_string();
+    }
     // `{}` is every observer's answer, and it says nothing to Codex either.
     if out.status.success() && !body.is_empty() && body != "{}" {
         println!("{body}");

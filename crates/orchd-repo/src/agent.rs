@@ -124,6 +124,12 @@ impl Agent {
         matches!(self, Agent::Codex | Agent::Agy)
     }
 
+    /// Whether the agent says it waits on you in the terminal title rather than in a
+    /// hook ([`crate::agy::WaitTitle`]).
+    pub fn waits_in_its_title(self) -> bool {
+        matches!(self, Agent::Agy)
+    }
+
     /// Whether a conversation can be continued in another folder than its own.
     ///
     /// Antigravity's cannot: a resume started in another worktree goes on working in

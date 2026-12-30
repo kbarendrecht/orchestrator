@@ -848,6 +848,8 @@ async fn tool_used(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
             let lifts = match s.state {
                 State::YourTurn { reason, .. } if reason != TurnReason::Interrupted => {
                     match &s.waits_on_tool {
+                        // One said in the title ends there too (`spawn::watch_waits`).
+                        _ if reason.awaits_an_answer() && s.agent.waits_in_its_title() => false,
                         Some(waited) if reason.awaits_an_answer() => {
                             payload.tool_name.as_ref() == Some(&waited.tool)
                                 && payload.agent_id == waited.agent
@@ -881,9 +883,6 @@ async fn tool_used(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
         app.notify().await;
     }
 }
-
-/// Claude Code's multiple-choice tool, which asks through the permission system.
-const QUESTION_TOOL: &str = "AskUserQuestion";
 
 /// Which of the two a `permission_prompt` really is, read off its wording.
 ///
@@ -1067,13 +1066,25 @@ async fn stop_observed(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
 
     // Recorded before the state moves, and whatever the state does: a `Stop` that
     // stays `Working` for its agents has left those agents out too.
-    let (kinds, waits) = (left_kinds(&payload), waits_on_agents(&payload));
+    let (mut kinds, waits) = (left_kinds(&payload), waits_on_agents(&payload));
     let shell = payload
         .background_tasks
         .iter()
         .flatten()
         .any(|t| t.kind == "shell");
+    // Antigravity says only that something runs (`Session::subagents`).
+    let running = payload
+        .background_tasks
+        .as_ref()
+        .is_some_and(|t| !t.is_empty());
     app.with_session(id, |s| {
+        if !running {
+            s.subagents.clear();
+        }
+        let waits = waits || !s.subagents.is_empty();
+        if !s.subagents.is_empty() {
+            kinds.push("background agent".to_string());
+        }
         s.left_kinds = kinds;
         s.background_shell = shell;
         // Still `Working`: its own agents will wake it, and the turn is not yours yet.
@@ -1161,19 +1172,36 @@ async fn refresh_title(app: &Arc<AppState>, id: Uuid) {
     .await;
 }
 
-/// **Explicit no-op.**
+/// **Explicit no-op, as far as the state goes.**
 ///
 /// A `Task` call finishing mid-turn would flip the session to ochre while the
 /// main agent is still working, poisoning the one metric the rail exists for
 /// (§3). This handler exists so that routing a `SubagentStop` here is a
 /// deliberate decision rather than an accident of matcher configuration.
 pub async fn subagent_stop(
-    AxState(_app): AxState<Arc<AppState>>,
+    AxState(app): AxState<Arc<AppState>>,
     headers: HeaderMap,
     Json(payload): Json<HookPayload>,
 ) -> HookResult {
     if let Some(id) = session_of(&headers, &payload) {
         tracing::debug!(session = %id, "SubagentStop ignored by design");
+        if let Some(agent) = &payload.agent_id {
+            app.with_session(id, |s| s.subagents.remove(agent)).await;
+        }
+    }
+    ok()
+}
+
+/// A subagent began, kept for the `Stop` that has to know ([`Session::subagents`]).
+/// No state change either, for [`subagent_stop`]'s reason. Antigravity's alone: the
+/// others list their agents on the `Stop` itself.
+pub async fn subagent_start(
+    AxState(app): AxState<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<HookPayload>,
+) -> HookResult {
+    if let (Some(id), Some(agent)) = (session_of(&headers, &payload), payload.agent_id) {
+        app.with_session(id, |s| s.subagents.insert(agent)).await;
     }
     ok()
 }
@@ -1990,6 +2018,9 @@ pub fn write_settings(
     // Codex's twin, on the same restart boundary, so the two agents are never
     // guarded by different rules.
     orchd::codex::write_hooks(&codex_overrides(base_branch, main, worktrees))?;
+    // And Antigravity's: one command, which finds the route itself.
+    let agy = orch_binary().map(|orch| format!("{} hook agy", sh_quote(&orch.to_string_lossy())));
+    orchd::agy::write_hooks(agy.as_deref())?;
     Ok(path)
 }
 
@@ -3548,44 +3579,186 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Routes one agent registers and the other does not, each with why. A route
-    /// the daemon serves must be registered for both agents or be named here.
-    const ONE_AGENT: [(&str, &str); 11] = [
+    /// An `agy` session in a scratch folder that is mid-turn, and what sends it one of
+    /// `agy`'s own payloads.
+    async fn agy_mid_turn(tag: &str) -> (Arc<AppState>, PathBuf, Uuid, HeaderMap) {
+        let (app, dir) = orchd::testutil::app(tag);
+        let id = Uuid::new_v4();
+        let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
+        s.agent = orchd::agent::Agent::Agy;
+        s.set_state(State::Working);
+        app.inner.write().await.sessions.insert(id, s);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-orch-session", id.to_string().parse().unwrap());
+        (app, dir, id, headers)
+    }
+
+    fn agy_payload(event: &str, own: &str, more: serde_json::Value) -> HookPayload {
+        let mut v = serde_json::json!({
+            "hookEventName": event,
+            "conversationId": own,
+            "rootConversationId": "main",
+            "transcriptPath": format!("/b/{own}/transcript_full.jsonl"),
+        });
+        v.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let (_, body) = orchd::agy::translate(&v).expect("the daemon has a route for it");
+        serde_json::from_value(body).expect("the daemon can read it")
+    }
+
+    /// Antigravity says only that something still runs. A subagent will wake the
+    /// session, so it is still working; a command left running may never end.
+    #[tokio::test]
+    async fn an_agy_turn_goes_on_for_a_subagent_and_not_for_a_dev_server() {
+        let (app, dir, id, headers) = agy_mid_turn("agy-subagent").await;
+        let send = |event: &str, own: &str, idle: bool| {
+            let more = serde_json::json!({ "fullyIdle": idle });
+            let (app, h) = (AxState(app.clone()), headers.clone());
+            (app, h, Json(agy_payload(event, own, more)))
+        };
+        let state = || async {
+            let inner = app.inner.read().await;
+            let s = &inner.sessions[&id];
+            (s.state.clone(), s.agent_session_id.clone())
+        };
+
+        let (a, h, p) = send("SessionStart", "sub", true);
+        let _ = subagent_start(a, h, p).await;
+        let (_, _, Json(p)) = send("Stop", "main", false);
+        stop_observed(app.clone(), id, p).await;
+        assert!(matches!(state().await.0, State::Working));
+
+        let (a, h, p) = send("Stop", "sub", true);
+        let _ = subagent_stop(a, h, p).await;
+        let (now, learned) = state().await;
+        assert!(matches!(now, State::Working), "its end is not the turn's");
+        assert_eq!(learned.as_deref(), Some("main"), "nor its id the session's");
+
+        // What still runs now is no subagent.
+        let (_, _, Json(p)) = send("Stop", "main", false);
+        stop_observed(app.clone(), id, p).await;
+        assert!(matches!(
+            state().await.0,
+            State::YourTurn {
+                reason: TurnReason::TurnComplete,
+                ..
+            }
+        ));
+        assert!(app.inner.read().await.sessions[&id].background_shell);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Both of its editing tools, and in its own words, or the refusal is ignored.
+    #[tokio::test]
+    async fn agy_is_warned_about_a_file_you_rewrote() {
+        let (app, dir, _, headers) = agy_mid_turn("agy-stale").await;
+        for tool in ["edit_file", "write_file"] {
+            let file = dir.join(tool);
+            std::fs::write(&file, "yours").unwrap();
+            app.record_human_edit(file.clone()).await;
+            let edit = || {
+                let call = serde_json::json!({
+                    "toolCall": { "name": tool, "args": { "Path": file } }
+                });
+                let p = agy_payload("PreToolUse", "main", call);
+                pre_edit(AxState(app.clone()), headers.clone(), Json(p))
+            };
+            let said = orchd::agy::answer(&edit().await.1 .0);
+            assert_eq!(said["decision"], "deny", "{tool}");
+            assert!(said["reason"].as_str().unwrap().contains("STALE BUFFER"));
+            let retry = orchd::agy::answer(&edit().await.1 .0);
+            assert_eq!(retry, serde_json::json!({}), "and the retry goes through");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Its wait begins and ends in the title. A tool that finishes beside an open
+    /// question ends nothing, and an escape is not an answer.
+    #[tokio::test]
+    async fn an_agy_wait_is_ended_by_its_title_or_an_escape() {
+        let (app, dir, id, headers) = agy_mid_turn("agy-wait").await;
+        let call = |tool: &str| serde_json::json!({ "toolCall": { "name": tool } });
+        let title = |waiting: bool| {
+            let app = app.clone();
+            async move {
+                app.with_session(id, |s| s.title_says_waiting(waiting))
+                    .await
+            }
+        };
+        let reason = || async {
+            match app.inner.read().await.sessions[&id].state {
+                State::YourTurn { reason, .. } => Some(reason),
+                _ => None,
+            }
+        };
+        let asked = agy_payload("PreToolUse", "main", call("ask_question"));
+        let _ = pre_edit(AxState(app.clone()), headers.clone(), Json(asked)).await;
+        title(true).await;
+        assert_eq!(reason().await, Some(TurnReason::AskedAQuestion));
+        let done = agy_payload("PostToolUse", "main", call("read_file"));
+        tool_used(app.clone(), id, done).await;
+        assert_eq!(reason().await, Some(TurnReason::AskedAQuestion));
+        title(false).await;
+        assert_eq!(reason().await, None, "answered, so it works again");
+
+        let run = agy_payload("PreToolUse", "main", call("run_command"));
+        let _ = pre_edit(AxState(app.clone()), headers.clone(), Json(run)).await;
+        title(true).await;
+        assert_eq!(reason().await, Some(TurnReason::NeedsPermission));
+        crate::ws::note_interrupt(&app, id).await;
+        title(false).await;
+        assert_eq!(reason().await, Some(TurnReason::Interrupted));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Routes not every agent registers, with who does and why. A route the daemon
+    /// serves must be registered for all of them or be named here.
+    const NOT_ALL: [(&str, &[&str]); 14] = [
         // Codex has no `StopFailure`: a failed turn is read off its rollout
         // (`watch_turn_end`).
-        ("stop-failure", "claude"),
-        // Codex has no `ListAgents` tool to wake sleeping sessions for.
-        ("list-agents", "claude"),
+        ("stop-failure", &["claude", "agy"]),
+        // Codex has no `ListAgents` tool to wake sleeping sessions for, and Antigravity's
+        // lists its own subagents.
+        ("list-agents", &["claude"]),
         // Nor `SendMessage`.
-        ("send-message", "claude"),
-        // Called by another project's daemon, not by either agent.
-        ("wake-by-name", "neither"),
-        // Claude Code never says it was interrupted (`ws::note_interrupt`).
-        ("interrupt", "codex"),
+        ("send-message", &["claude"]),
+        // Called by another project's daemon, not by an agent.
+        ("wake-by-name", &[]),
+        // Neither of the others says it was interrupted (`ws::note_interrupt`).
+        ("interrupt", &["codex"]),
+        // Nor that the process ended, and Antigravity does not either: the pty does
+        // (`spawn::watch_session_exit`).
+        ("session-end", &["claude", "codex"]),
+        // The others list their agents on the `Stop` itself.
+        ("subagent-start", &["agy"]),
         // Codex has no `Notification` event; its permission prompt arrives as
         // `PermissionRequest`, posted to `notification/permission_prompt`.
-        ("permission-request", "claude"),
-        // Not registered for Codex, which was not measured on a failed tool.
-        ("post-tool-use-failure", "claude"),
-        ("notification/agent_needs_input", "claude"),
-        ("notification/idle_prompt", "claude"),
-        // Posted by a repo's own `worktree-edit-boundary` hook, not by either
-        // agent's daemon-written settings.
-        ("boundary-block", "neither"),
+        ("permission-request", &["claude"]),
+        // Not registered for Codex, which was not measured on a failed tool, and
+        // Antigravity has one event for both.
+        ("post-tool-use-failure", &["claude"]),
+        ("notification/agent_needs_input", &["claude"]),
+        ("notification/idle_prompt", &["claude"]),
+        // Antigravity has neither: it waits in the title (`spawn::watch_waits`).
+        ("notification/permission_prompt", &["claude", "codex"]),
+        // Posted by a repo's own `worktree-edit-boundary` hook, not by an agent's
+        // daemon-written settings.
+        ("boundary-block", &[]),
         // Posted by `orch status-line`, which Claude's settings name as the status
         // line and not as a hook. Codex writes its usage in its rollout.
-        ("status-line", "neither"),
+        ("status-line", &[]),
     ];
 
-    /// **The two hook lists stay in step.** Claude Code's settings and Codex's
-    /// `-c` overrides are built separately, and a route added to one was simply
+    /// **The hook lists stay in step.** Claude Code's settings, Codex's `-c`
+    /// overrides and Antigravity's translation are built separately, and a route added to one was simply
     /// missing from the other, with nothing to say so: the only symptom is an
     /// agent whose rail stops following one kind of event. So every route the
-    /// router serves is registered for both, or for one with its reason in
-    /// [`ONE_AGENT`]; and every route either list registers is one the router
+    /// router serves is registered for all, or for some with the reason in
+    /// [`NOT_ALL`]; and every route any list registers is one the router
     /// serves, which catches a misspelt route that would answer 404 in silence.
     #[test]
-    fn the_two_agents_register_the_same_hooks_or_say_why_not() {
+    fn the_agents_register_the_same_hooks_or_say_why_not() {
         use std::collections::BTreeSet;
         let routes = |text: &str, marker: &str| -> BTreeSet<String> {
             text.match_indices(marker)
@@ -3613,6 +3786,29 @@ mod tests {
             "orch hook ",
         );
         let _ = std::fs::remove_dir_all(&dir);
+        // Its one command names no route, so ask what each payload becomes.
+        let agy: BTreeSet<String> = [
+            "SessionStart",
+            "PreInvocation",
+            "PreToolUse",
+            "PostToolUse",
+            "Stop",
+        ]
+        .iter()
+        .flat_map(|event| ["main", "sub"].map(|own| (event, own)))
+        .flat_map(|(event, own)| ["DONE", "ERROR"].map(|why| (event, own, why)))
+        .filter_map(|(event, own, why)| {
+            orchd::agy::translate(&serde_json::json!({
+                "hookEventName": event,
+                "conversationId": own,
+                "rootConversationId": "main",
+                "invocationNum": 0,
+                "terminationReason": why,
+            }))
+        })
+        .map(|(route, _)| route.to_string())
+        .collect();
+        let lists = [("claude", &claude), ("codex", &codex), ("agy", &agy)];
 
         // A concrete route matches a served one, `:kind` standing for any segment.
         let serves = |route: &str| {
@@ -3621,7 +3817,7 @@ mod tests {
                 s.len() == r.len() && s.iter().zip(&r).all(|(a, b)| a.starts_with(':') || a == b)
             })
         };
-        for r in claude.iter().chain(&codex) {
+        for r in lists.iter().flat_map(|(_, l)| *l) {
             assert!(
                 serves(r),
                 "`{r}` is registered but the router serves no such hook"
@@ -3632,29 +3828,27 @@ mod tests {
             .filter(|s| !s.contains(':'))
             .cloned()
             .chain(
-                claude
+                lists
                     .iter()
-                    .chain(&codex)
+                    .flat_map(|(_, l)| *l)
                     .filter(|r| !served.contains(*r))
                     .cloned(),
             )
             .collect();
         for r in &concrete {
-            let said = ONE_AGENT
+            let has: Vec<&str> = lists
+                .iter()
+                .filter(|(_, l)| l.contains(r))
+                .map(|(who, _)| *who)
+                .collect();
+            let expected = NOT_ALL
                 .iter()
                 .find(|(route, _)| route == r)
-                .map(|(_, who)| *who);
-            let has = (claude.contains(r), codex.contains(r));
-            let expected = match said {
-                None => (true, true),
-                Some("claude") => (true, false),
-                Some("codex") => (false, true),
-                Some(_) => (false, false),
-            };
+                .map_or(vec!["claude", "codex", "agy"], |(_, who)| who.to_vec());
             assert_eq!(
                 has, expected,
-                "`{r}`: (claude, codex) register it as {has:?}; add it to the other list, \
-                 or name it in ONE_AGENT with why"
+                "`{r}` is registered for {has:?}; add it to the other lists, \
+                 or name it in NOT_ALL with why"
             );
         }
     }
