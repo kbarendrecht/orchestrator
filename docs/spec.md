@@ -289,6 +289,7 @@ watch per workspace on `.git/HEAD`; no tree walks. No PR is a normal state.
 | `SessionStart` | — | bind `claude_session_id`, `cwd`; return `sessionTitle` |
 | `UserPromptSubmit` | — | → `Working` |
 | `PostToolUse` | `Edit\|Write` | mark path dirty (see `.plan/` note, §4) |
+| `PermissionRequest` | `AskUserQuestion` | → `YourTurn { AskedAQuestion }`, six seconds before its `Notification` |
 | `Notification` | `agent_needs_input` | → `YourTurn { AskedAQuestion }` |
 | `Notification` | `permission_prompt` | → `YourTurn { NeedsPermission }` — rare under auto-accept |
 | `Notification` | `idle_prompt` | → `YourTurn { TurnComplete }` |

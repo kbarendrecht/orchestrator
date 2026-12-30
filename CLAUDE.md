@@ -75,7 +75,7 @@ mise run paint-check                # which panes rebuild while agents work
 mise run hover-check                # does a hovered row survive a rebuild
 mise run types                      # regenerate the four generated .d.ts, in the one safe order
 mise run notices                    # regenerate THIRD-PARTY-RUST.md
-mise run e2e                        # 70 flows against a real daemon
+mise run e2e                        # 71 flows against a real daemon
 mise run deflake                    # each flow 8x, to name the flaky ones
 cargo run -p orchestrator-desktop   # the app, daemon embedded in-process
 mise run shot                       # screenshot the running SPA (drives Chrome)
@@ -245,6 +245,7 @@ the same order and the same groups.
 - The open screen merges into `config.json`, never replaces it.
 - A session's environment is not the shell's, and the gap is invisible.
 - A transcript search that reads what a tool printed answers for every conversation.
+- `PermissionRequest` says a question at once, and only a question may use it.
 
 ### Portability, and the processes the daemon spawns
 

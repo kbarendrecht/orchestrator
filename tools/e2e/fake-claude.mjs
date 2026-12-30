@@ -163,11 +163,12 @@ const settings = settingsPath && fs.existsSync(settingsPath)
   ? JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
   : { hooks: {} }
 
-const payload = () => JSON.stringify({
+const payload = (extra) => JSON.stringify({
   session_id: sessionId,
   transcript_path: transcript,
   cwd,
   hook_event_name: 'E2E',
+  ...extra,
 })
 
 /** Fire every hook configured for an event, in the form the settings file says.
@@ -182,15 +183,18 @@ const payload = () => JSON.stringify({
  *
  *  Failures are still swallowed: a hook is an observer, and a dead daemon must
  *  not take the session down with it. */
-async function fire(event) {
+async function fire(event, tool) {
+  const body = payload(tool && { tool_name: tool })
   for (const group of settings.hooks?.[event] ?? []) {
+    // A tool event reaches only the groups whose matcher names the tool.
+    if (tool && group.matcher && !group.matcher.split('|').includes(tool)) continue
     for (const hook of group.hooks ?? []) {
       try {
         if (hook.type === 'command') {
           // `SessionStart` is a shell string on purpose — it is how that one hook
           // gets a pipe and a `|| true`. Running it through a shell is what makes
           // an unquoted config path split, so this is the arm that would catch it.
-          spawnSync('sh', ['-c', hook.command], { input: payload(), encoding: 'utf8' })
+          spawnSync('sh', ['-c', hook.command], { input: body, encoding: 'utf8' })
         } else if (hook.type === 'http') {
           const headers = { 'content-type': 'application/json' }
           for (const [k, v] of Object.entries(hook.headers ?? {})) {
@@ -198,7 +202,7 @@ async function fire(event) {
             // own environment — correlation is by header, never by cwd or pid.
             headers[k] = v.startsWith('$') ? (process.env[v.slice(1)] ?? '') : v
           }
-          await fetch(hook.url, { method: 'POST', headers, body: payload() })
+          await fetch(hook.url, { method: 'POST', headers, body })
         }
       } catch { /* an observer that cannot observe is still not a failure */ }
     }
@@ -361,7 +365,16 @@ const started = async () => {
     while ((nl = buf.search(/[\r\n]/)) >= 0) {
       const line = buf.slice(0, nl).trim()
       buf = buf.slice(nl + 1)
-      if (line) await turn(line)
+      /* **`ask <Tool>` is a tool stopping at its prompt, `answer <Tool>` is it
+         finishing.** No `Notification`, because Claude Code sends that one six
+         seconds later: what the daemon knows before it is what a flow can see here. */
+      const [, verb, tool] = line.match(/^(ask|answer) (\w+)$/) ?? []
+      if (tool) {
+        for (const event of verb === 'ask' ? ['PreToolUse', 'PermissionRequest'] : ['PostToolUse']) {
+          await fire(event, tool)
+        }
+        note(`${verb} ${tool}`)
+      } else if (line) await turn(line)
     }
   })
 }

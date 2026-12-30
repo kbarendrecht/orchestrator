@@ -901,6 +901,11 @@ pub async fn notification(
     let Some(id) = session_of(&headers, &payload) else {
         return ok();
     };
+    /* A subagent's question waits for the late notification: only the session's own
+    agent finishing the tool lifts the wait, so this one would stay after its answer. */
+    if payload.agent_id.is_some() && payload.tool_name.as_deref() == Some(QUESTION_TOOL) {
+        return ok();
+    }
     // Logged, so the wording a prompt arrived with can be checked when the label
     // it got looks wrong.
     tracing::debug!(session = %id, %kind, message = ?payload.message, "notification");
@@ -1867,6 +1872,12 @@ pub fn write_settings(
                 matched("permission_prompt", "notification/permission_prompt"),
                 matched("idle_prompt",       "notification/idle_prompt"),
             ],
+            // A question the moment it is on screen: `Notification` says it six
+            // seconds later, and stays for the prompts this does not name.
+            // **Only the question tool.** This also fires for a command another hook
+            // then approves, and nothing fires when you approve one yourself, so any
+            // other tool here is a row that is amber for as long as its command runs.
+            "PermissionRequest": [matched(QUESTION_TOOL, "notification/permission_prompt")],
             "Stop":         [entry("stop")],
             // Routed deliberately to a handler that does nothing, so a subagent
             // finishing mid-turn can never reach the state machine (§3).
@@ -2898,6 +2909,23 @@ mod tests {
                 .await;
             }
         };
+
+        let _ = notification(
+            AxState(app.clone()),
+            AxPath("permission_prompt".to_string()),
+            headers.clone(),
+            Json(HookPayload {
+                tool_name: Some("AskUserQuestion".into()),
+                agent_id: Some("a-sub".into()),
+                ..HookPayload::default()
+            }),
+        )
+        .await;
+        assert_eq!(
+            reason().await,
+            None,
+            "a subagent's request waits for the notification, nothing here would lift it"
+        );
 
         ask(
             "AskUserQuestion",

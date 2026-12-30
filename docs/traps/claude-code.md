@@ -215,3 +215,17 @@ checkout; the page debounces 250ms on top, because the names have already
 answered by then and this is the half that opens files. `tools/e2e/flows/33-archive-search.mjs`
 holds both halves of the archive — a conversation the daemon finished and one it
 never started — and that a live session is not in either.
+
+## `PermissionRequest` says a question at once, and only a question may use it.
+`Notification` with `permission_prompt` arrives six seconds after the prompt is on
+screen, so a question sat in the rail as `working` for that long. `PermissionRequest`
+arrives 30 to 100 ms after `PreToolUse` (Claude Code 2.1.358), so the daemon registers
+it for `AskUserQuestion`, and the notification stays as the safety net.
+**Not `PreToolUse`**: it also fires for a question another hook then denies, which
+nobody ever sees. `PermissionRequest` does not.
+**Not for other tools**: it fires for a command another `PermissionRequest` hook
+approves by itself, and no notification follows that one. Nor does any hook fire when
+you approve a prompt: a command that ran 9 seconds said nothing until its
+`PostToolUse`. Either way the row would be amber for as long as the command runs,
+with nobody needed. A question has no such gap, because its answer is its finish. An
+allow rule and auto mode fired no `PermissionRequest` in the commands tried.
