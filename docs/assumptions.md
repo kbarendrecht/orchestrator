@@ -282,8 +282,8 @@ log says why at info.
 
 ## Antigravity
 
-orchd can start and follow Antigravity's CLI (`agy`) but offers it nowhere yet
-(`Agent::ALL`). These are what that rests on, measured on 1.6.6 on macOS with `--no-server`, in a real pty.
+What orchd rests on in Antigravity's CLI (`agy`), measured on 1.6.6 on macOS with
+`--no-server`, in a real pty.
 
 **34. `--add-dir` brings a folder's hooks, skills and instructions for one launch.**
 The hooks are `.agents/hooks.json` in that folder, they see the session's

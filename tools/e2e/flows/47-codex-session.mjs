@@ -23,9 +23,10 @@ export async function run(t) {
   // The probe runs off the boot path, so the second agent appears a moment in.
   const s0 = await until('the board to find both agents', async () => {
     const s = await t.state()
-    return s.agents.length === 2 ? s : null
+    return s.agents.includes('codex') ? s : null
   })
-  assert.deepEqual(s0.agents, ['claude', 'codex'])
+  // Not the whole list: an `agy` on this machine's own PATH is found as well.
+  assert.deepEqual(s0.agents.slice(0, 2), ['claude', 'codex'])
   assert.equal(s0.default_agent, 'claude', 'nothing picked yet means Claude Code')
 
   // Picked, so remembered.

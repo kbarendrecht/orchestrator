@@ -250,6 +250,7 @@ export async function sandbox({
   autoResume = false,
   processes = [],
   codex = false,
+  agy = false,
   noRemote = false,
   // A Shortcut tracker, answered by the `curl` shim from `setStories`.
   tracker = false,
@@ -322,6 +323,11 @@ export async function sandbox({
     const cx = path.join(dirs.bin, 'codex')
     fs.writeFileSync(cx, `#!/bin/sh\nexec node ${path.join(here, 'fake-codex.mjs')} "$@"\n`)
     fs.chmodSync(cx, 0o755)
+  }
+  if (agy) {
+    const ag = path.join(dirs.bin, 'agy')
+    fs.writeFileSync(ag, `#!/bin/sh\nexec node ${path.join(here, 'fake-agy.mjs')} "$@"\n`)
+    fs.chmodSync(ag, 0o755)
   }
 
   // The GitHub shim, only for a flow that asked for a repo. It has to sit beside

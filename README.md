@@ -27,8 +27,9 @@ https://github.com/user-attachments/assets/0a4eeb44-020a-4195-905d-e2617eafb7d3
 
 ### See who needs you
 
-Every [Claude Code](https://www.anthropic.com/claude-code) or
-[Codex](https://developers.openai.com/codex/cli/) agent is one row: working, or waiting
+Every [Claude Code](https://www.anthropic.com/claude-code),
+[Codex](https://developers.openai.com/codex/cli/) or
+[Antigravity](https://antigravity.google/) agent is one row: working, or waiting
 for you. Each has its own copy of your repo (a git worktree), so they never touch each
 other's files.
 
@@ -72,8 +73,8 @@ brew install --cask kbarendrecht/tap/orchestrator   # macOS, Apple Silicon
 mise use -g github:kbarendrecht/orchestrator        # macOS or Linux
 ```
 
-You need Claude Code or Codex, plus git and `gh`. The apt repository, the downloads
-and the details are in [docs/install.md](docs/install.md).
+You need Claude Code, Codex or Antigravity's `agy`, plus git and `gh`. The apt
+repository, the downloads and the details are in [docs/install.md](docs/install.md).
 
 ## Start
 

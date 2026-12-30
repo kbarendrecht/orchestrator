@@ -1295,6 +1295,10 @@ impl Action {
         if let Some(labels) = &self.labels {
             return labels.check(when);
         }
+        // Nobody is there to answer what `agy` asks before it starts in a new folder.
+        if self.agent == Agent::Agy {
+            return Err("a rule cannot start Antigravity; choose Claude or Codex".into());
+        }
         self.launch().check(self.agent)?;
         let text = if self.skill.is_some() {
             &self.args
@@ -3303,6 +3307,7 @@ mod tests {
         assert!(why(&|r| r.when[0].off = true).contains("trigger"));
         assert!(why(&|r| r.name = " ".into()).contains("name"));
         assert!(why(&|r| r.action.agent = Agent::Codex).contains("Claude"));
+        assert!(why(&|r| r.action.agent = Agent::Agy).contains("Antigravity"));
         assert!(why(&|r| r.action.args = "{story}".into()).contains("{pr}"));
         assert!(why(&|r| r.action.skill = Some("a b".into())).contains("skill name"));
         assert!(why(&|r| r.action.skill = Some("orchd:refine".into())).contains("refine"));

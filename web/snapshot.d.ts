@@ -1107,6 +1107,11 @@ conversation_id: string | null,
  */
 can_rewind: boolean, 
 /**
+ * The same for a fork ([`Session::may_fork`]) and for a swap or a move
+ * ([`Session::can_move`]).
+ */
+can_fork: boolean, can_move: boolean, 
+/**
  * The agent's background commands still running, which the row draws beside
  * the workspace's own processes ([`Session::background`]).
  */

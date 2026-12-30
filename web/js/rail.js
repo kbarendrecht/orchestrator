@@ -2523,7 +2523,7 @@ function archivedMenu(/** @type {import('../snapshot').SessionView} */ s) {
     ['rename', null, () => renameSession(s)],
     // Not gated on `resumable` the way opening it is: a fork cuts its own
     // worktree, so a conversation whose branch is gone can still be branched off.
-    ['fork', null, s.has_transcript && agentHere(s) ? () => forkSession(s) : null],
+    ['fork', null, s.can_fork && s.has_transcript && agentHere(s) ? () => forkSession(s) : null],
     ['copy', null, [
       copyRow('name', s.agent_name),
       copyRow('branch', sessionBranch(s)),
@@ -2926,7 +2926,7 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
   // A worktree Claude Code has not named yet has no path to swap. The session
   // carries which checkout it is in, so a row in a checkout you are not looking
   // at still acts on its own daemon.
-  const moveDo = inMain
+  const moveDo = !s.can_move ? null : inMain
     ? () => moveOutOfMain(s)
     : pending(s) ? null : () => swapWithMain(s.workspace, s);
   // The header's ✕ only ever closes the selected session, so closing any other
@@ -2936,7 +2936,7 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
     // Only a worktree row has these; `fillSessions` works them out per build.
     ...groupMenu(s),
     // Nothing to branch off until the conversation has had a turn.
-    ['fork', null, s.has_transcript && agentHere(s) ? () => forkSession(s) : null],
+    ['fork', null, s.can_fork && s.has_transcript && agentHere(s) ? () => forkSession(s) : null],
     // The agent's own picker, reached rather than rebuilt — Claude Code's, the one
     // agent that has one the daemon can open. Greyed in the states
     // where the daemon refuses it — mid-turn an escape interrupts the turn, and at

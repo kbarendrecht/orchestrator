@@ -539,6 +539,10 @@ pub struct SessionView {
     /// Whether the rail may offer rewind ([`crate::agent::Agent::can_rewind`]).
     /// The daemon refuses on the same answer; this only decides the menu.
     pub can_rewind: bool,
+    /// The same for a fork ([`Session::may_fork`]) and for a swap or a move
+    /// ([`Session::can_move`]).
+    pub can_fork: bool,
+    pub can_move: bool,
     /// The agent's background commands still running, which the row draws beside
     /// the workspace's own processes ([`Session::background`]).
     pub background: Vec<crate::model::BackgroundTask>,
@@ -602,6 +606,8 @@ impl SessionView {
             agent: s.agent,
             conversation_id: s.conversation_id(),
             can_rewind: s.agent.can_rewind(),
+            can_fork: s.agent.can_fork(),
+            can_move: s.can_move(),
             background: s.background.clone(),
         }
     }

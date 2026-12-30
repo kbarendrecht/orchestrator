@@ -84,11 +84,8 @@ pub enum Start<'a> {
 }
 
 impl Agent {
-    /// The ones a checkout is searched for, in the order a menu lists them.
-    ///
-    /// Antigravity is not among them, so no checkout has it and every start of one
-    /// is refused ([`Agent::Agy`]'s hooks and push guard come first).
-    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Codex];
+    /// In the order a menu lists them.
+    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Agy];
 
     /// The binary, as a `PATH` lookup. The e2e fakes rely on that: each stands in
     /// for its agent by being first on the `PATH` under this name.

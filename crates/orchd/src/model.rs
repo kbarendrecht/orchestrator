@@ -1212,6 +1212,11 @@ impl Session {
         self.interrupted || self.shell_lost
     }
 
+    /// Whether this session can go on in another folder at all, for the menu.
+    pub fn can_move(&self) -> bool {
+        self.agent.resumes_anywhere() || !self.has_conversation()
+    }
+
     /// Refuse to go on with this conversation in `dest` when its agent would work
     /// somewhere else ([`Agent::resumes_anywhere`]).
     ///
@@ -1221,7 +1226,7 @@ impl Session {
     ///
     /// [`Agent::resumes_anywhere`]: crate::agent::Agent::resumes_anywhere
     pub fn may_continue_in(&self, dest: &std::path::Path) -> Result<(), Refusal> {
-        if self.agent.resumes_anywhere() || !self.has_conversation() || self.cwd == dest {
+        if self.can_move() || self.cwd == dest {
             return Ok(());
         }
         Err(Refusal::Busy(format!(

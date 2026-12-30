@@ -1,7 +1,7 @@
 # Working in this repo
 
-`orchd` is a Rust daemon plus a vanilla-JS SPA that hosts several Claude Code and
-Codex sessions over one monorepo. **README.md** is what it does;
+`orchd` is a Rust daemon plus a vanilla-JS SPA that hosts several Claude Code, Codex
+and Antigravity sessions over one monorepo. **README.md** is what it does;
 **docs/architecture.md** has the architecture and the module map; **TODO.md** has
 what is open. Read it before proposing work: several obvious
 ideas are already in there, with what has been tried and why the shape is what it
@@ -75,7 +75,7 @@ mise run paint-check                # which panes rebuild while agents work
 mise run hover-check                # does a hovered row survive a rebuild
 mise run types                      # regenerate the four generated .d.ts, in the one safe order
 mise run notices                    # regenerate THIRD-PARTY-RUST.md
-mise run e2e                        # 72 flows against a real daemon
+mise run e2e                        # 73 flows against a real daemon
 mise run deflake                    # each flow 8x, to name the flaky ones
 cargo run -p orchestrator-desktop   # the app, daemon embedded in-process
 mise run shot                       # screenshot the running SPA (drives Chrome)
@@ -246,6 +246,7 @@ the same order and the same groups.
 - A session's environment is not the shell's, and the gap is invisible.
 - A transcript search that reads what a tool printed answers for every conversation.
 - `PermissionRequest` says a prompt at once, and only a question may turn the row amber on it.
+- Antigravity resumes a conversation in the folder it began in, wherever you start it.
 
 ### Portability, and the processes the daemon spawns
 

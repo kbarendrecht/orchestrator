@@ -235,3 +235,16 @@ beside the prompt put the row back to `working`, and a subagent's prompt was nev
 lifted by the subagent. A wait held to one tool needs every way out of it: a failed
 command fires `PostToolUseFailure` and no `PostToolUse`, and a refusal with a reason
 fires nothing, so that agent's next tool start ends the wait as well.
+
+## Antigravity resumes a conversation in the folder it began in, wherever you start it.
+`agy --conversation <id>` started in another worktree says nothing and goes on editing
+the first one. A swap or a move is a resume in another folder, so it would have looked
+like it worked: the row moves, the pane opens, and the changes land in the tree the
+session left. Neither `--add-dir` nor `--new-project` changes it (1.6.6).
+So `Agent::resumes_anywhere` says no and `Session::may_continue_in` refuses the move
+before git runs. **By folder and not by the kind of move**, because a restart is a
+relocation too, to where the session already is. A stopped session is left behind when
+its branch goes (`carry_record`), since refusing the move for one nobody has open would
+only be in the way. The rest of what sets it apart is in `docs/assumptions.md`, under
+Antigravity: its waits are in the title, a no is only in its transcript, and a hook
+that refuses has to exit 0.

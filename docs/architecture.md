@@ -17,13 +17,13 @@ where a session's state comes from. [README.md](../README.md) is what it does;
   exactness is the point. Claude Code is told the daemon's id with `--session-id`,
   so one value correlates the row and the hooks. Codex names its own conversation
   and takes no id, so the daemon learns that name from the first hook and keeps it
-  beside its own (`agent.rs`).
+  beside its own (`agent.rs`). Antigravity is the same.
 - **Hooks drive the state.** The agent's hooks (`SessionStart`, `PostToolUse`,
   `Stop`, `SessionEnd`, …) POST to the daemon, which is how a row knows whether it
-  is working or waiting. One set of handlers serves both agents, because Codex
-  adopted Claude Code's payloads; only the delivery differs. Claude Code reads a
-  settings file the daemon writes, which *merges* with the repo's own, so your
-  project hooks keep firing. Codex takes the same hooks as `-c` overrides per
+  is working or waiting. One set of handlers serves every agent: Codex
+  adopted Claude Code's payloads, and Antigravity's are translated (`agy.rs`).
+  Claude Code reads a settings file the daemon writes, which *merges* with the
+  repo's own, so your project hooks keep firing. Codex takes the same hooks as `-c` overrides per
   invocation, and runs each one only when it is trusted by hash (`codex.rs`).
 - **Worktrees.** The daemon makes the tree, at whatever layout your repo uses: it
   asks your repo's `WorktreeCreate` hook first and adopts what that hook made, cuts
@@ -120,6 +120,7 @@ crates/orchd-repo/    one checkout, described. No session state lives here.
                   shortcut.rs, the one tracker the daemon can read itself
   skills.rs       the vendored skills in skills/: a plugin dir for Claude Code's
                   --plugin-dir, the same set as instructions for Codex
+                  and in Antigravity's folder
   reviews.rs      review queue: the built-in GitHub search, or reviews_command
   env_source.rs   where a session's own variables come from: mise or direnv, per spawn
   migrate.rs      repairs a config this build could not otherwise read
