@@ -167,8 +167,9 @@ this file, which churned it from every build; that feature is gone.
     `orchd.answer` (an ask-box option, with text when the option is `free`),
     `orchd.choose` (an option of Claude's own question),
     `orchd.permit` (allow or deny, with an optional reason), `orchd.send` (a
-    line to a session that is not blocked), `orchd.fixPr`, and `orchd.subscribe`
-    (the browser's push subscription).
+    line to a session that is not blocked), `orchd.thread` and `orchd.draft`
+    (below), `orchd.fixPr`, and `orchd.subscribe` (the browser's push
+    subscription).
   - **A line sent to a blocked session is refused, and the phone is told why.**
     Text typed into a permission prompt or the ask box answers it — Herdr's rule,
     for Herdr's reason.
@@ -178,6 +179,59 @@ this file, which churned it from every build; that feature is gone.
     the two measured sections below.
   - A Web Push from the host when a session goes blocked or done.
   - The PWA: link to an account (or create one), the inbox, the cards.
+
+  **Several devices on one session (asked for 2026-12-30).** Pick a session up on
+  any device where another one left it, and see what the others sent. "Device" is
+  the desktop page, a phone, or a browser on another computer, all on one account
+  of one person; the session stays on its host and never moves. Several *people*
+  is not designed: an account is one master secret, so sharing it shares
+  everything.
+  - **The host is the only copy.** Every device draws what the host says, so there
+    is nothing to merge. Conversation text and drafts travel by RPC only, which
+    the relay passes on and does not store; the machine's state holds the revision
+    number and nothing else.
+  - **The conversation is on the phone**, which reverses "not the transcript".
+    `orchd.thread` gives a page of it: your prompts and the agent's words in full,
+    a tool call as one line, a tool's output only when asked for. Measured over 25
+    transcripts of this repo: the largest is 57 MB and holds 237 KB of what was
+    said, so text alone fits the 1 MB message and tool output never would. It
+    grows per finished block, not per word. `Stop`'s `last_assistant_message`
+    carries the final answer, because read at `Stop` the file did not have it yet.
+  - **A prompt says which device sent it.** Claude Code's transcript cannot: a line
+    the daemon types reads `promptSource: typed` like any other. The host knows
+    what it typed for whom, and matches it to the `prompt` that
+    `UserPromptSubmit` brings back. What waits in the inbox carries its device too,
+    so every device shows the same queue and can take a line back out of it.
+  - **A half-typed line is shared.** The host holds one draft per session (text,
+    device, revision); an edit against an old revision is refused and the newer
+    text shown. The desktop's half lives in Claude Code's own prompt box, which
+    only the screen parser can read: the phone shows it with "Continue here", and
+    the pane offers the phone's the same way. **Never moved without that press**, or
+    two devices fight over one box.
+  - **What a prompt box will not give up**: a paste of many lines is drawn as
+    `[Pasted text #1 +30 lines]`, so its text is not on the screen, and a long
+    line's wrap cannot always be told from a line break. The first is shown and
+    not offered; the second needs a fixture before it is trusted.
+  - **A line sent while another device has a draft joins it**, measured on 2.1.355:
+    `half typed draft` in the box plus a sent `reply only: ok` was submitted as
+    `half typed draftreply only: ok`. That is there today, for `/tell` and every
+    other line the daemon types. The way out is Claude Code's stash: `Ctrl+S`, the
+    line, `Enter`, and the draft was back in the box at once, with only the line
+    submitted. `Ctrl+S` on an empty box brings a stash *back*, so it is pressed
+    only when the parser sees text there. Codex and agy are not measured.
+  - **One writer per pty.** `type_and_send` queues the text, a pause and the return
+    as three writes, so two devices at once can interleave. It becomes one unit.
+  - **The first answer wins, and the second is told so.** `api::answer` refuses an
+    unknown question and not an answered one, so a late press overwrites the first
+    while the agent has not read it. Refused by name instead, and the card on every
+    other device closes saying where it was answered.
+  - **Who is here** is said in the session's header, never as a badge or a toast:
+    it waits on nobody (`CLAUDE.md`, "Only what waits on you"). A push goes to no
+    device while one of them has that session in front.
+  - **An open conversation needs a faster signal than the revision number**, which
+    is a database write. The relay lets any socket register a method, so each
+    device registers `<device id>:orchd.changed` and the host calls it. Read in
+    `rpcHandler.ts`, not run yet.
 
   **The first screen (brief confirmed 2026-11-13).** Operate, not persuade: you
   arrive from a push with ten seconds, and success is an agent unblocked in two
@@ -191,7 +245,8 @@ this file, which churned it from every build; that feature is gone.
     line each, folded when there are many), then PR rows. A row is the badge, the
     name, the state, the age, and one line of context — the question, or the last
     line of the agent's answer.
-  - **A row opens in place into a card**; no pages. Controls sit in the lower half
+  - **A row opens in place into a card**, and the card opens the conversation, the
+    one page there is, with the shared composer under it. Controls sit in the lower half
     where a thumb reaches, at least 44px. Four cards: a *question* (its detail
     folded, the options as full-width buttons with their `sub` lines, a `free`
     option opening a field above the keyboard); *Claude's own question*
@@ -207,8 +262,7 @@ this file, which churned it from every build; that feature is gone.
     pending until the host confirms, and handed back to the card on an error so
     it is never lost. Ranges: up to about 30 sessions over one to four
     checkouts; a question can be long and carry a diff.
-  - **Not on it**: the transcript, the terminal, the diff, starting a session,
-    images.
+  - **Not on it**: the terminal, the diff, starting a session, images.
   - The PWA holds the master secret, so it is static, carries no third-party
     script, and ships a strict CSP. Dark theme only.
 
@@ -301,27 +355,33 @@ this file, which churned it from every build; that feature is gone.
      the prompt is answered (no menu). None are kept yet. The trust prompt of a
      new directory now has "No, exit" selected, so Enter alone quits.
   3. **Two child routes, `permit` and `choose`**, which check the menu on screen
-     before they send a key. Sending a line needs nothing new: `/tell` queues for
-     a working session, wakes a sleeping one, and `type_user_turn` already refuses
-     a blocked one by name.
-  4. **The host's inbox**: the `/ws/events` clients, the fold over every
+     before they send a key. `/tell` already queues for a working session and wakes
+     a sleeping one, and `type_user_turn` refuses a blocked one by name; what it
+     gains is the stash around a draft, one write per line, and the refusal of a
+     second answer. Those three are faults on the desktop alone, so they come first
+     and need no phone.
+  4. **The conversation, the draft and the sender**, as child routes: a page of
+     the transcript, the shared draft, and which device sent each prompt. The
+     desktop page is their first client, so two browser windows on one `orchd
+     --host` prove this with no relay.
+  5. **The host's inbox**: the `/ws/events` clients, the fold over every
      checkout, and the router from checkout path to child. Testable with no
      relay, over two checkouts on `orchd --host`.
-  5. **The relay client in Rust**, in the host: v2 pairing with a QR in the
+  6. **The relay client in Rust**, in the host: v2 pairing with a QR in the
      window, its own key in the root config dir, one machine, the RPC methods,
      the revision number. The keys port from `packages/happy-android/crypto/`,
      whose `TsVectorsTest.kt` checks against the TypeScript, and the framing from
      `packages/happy-server-rs/src/{engine,sio}.rs`, both MIT.
      Only a handful of Socket.IO events is needed. Tested against a real
      `happy-server-self-host` on loopback, not only a fake.
-  6. **The PWA**, to the brief above: the mockup first, shown as an artifact,
+  7. **The PWA**, to the brief above: the mockup first, shown as an artifact,
      because the person this is for reads it on a phone. Static files, on an
      origin of their own rather than the relay's, where Happy's old web client is.
-  7. **Web Push from the host**, on blocked and on done, not while the PWA is in
-     front. iOS allows it only for a PWA on the home screen.
+  8. **Web Push from the host**, on blocked and on done, not while any device has
+     that session in front. iOS allows it only for a PWA on the home screen.
 
   Dropped from the order: mirroring sessions into the Happy app. The PWA replaces
-  that app for this, and the mirror would send whole transcripts for nothing. The
+  that app for this, and the mirror would store every conversation on the relay. The
   Happy app will still list the host as a machine, and starting a session there
   will fail, because orchd registers no such method.
 
