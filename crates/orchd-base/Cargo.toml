@@ -40,11 +40,15 @@ uuid = { version = "1", features = ["v4", "serde"] }
 # dev-dependency it exists only while *this* crate's own tests build — and
 # `orchd`'s tests build this one as an ordinary dependency, so the `TS` derives
 # would vanish exactly when `orchd`'s own generated types need them.
-ts-rs = { version = "12.0.1", features = ["uuid-impl"], optional = true }
+#
+# `no-serde-warnings`, here and in the other three crates, because `ts-rs` warns on
+# every build about `alias` and `deserialize_with`. Both only change what is read, and
+# the generated types describe what is written.
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"], optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
-ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"] }
 
 [features]
 # The scratch-directory and git fixtures, and the `TS` derives that go with them.

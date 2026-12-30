@@ -37,7 +37,7 @@ orchd = { path = "../orchd" }
 # `host::Checkout` is generated into `web/serve.d.ts`. Optional for the reason the
 # other two crates give: as a dev-dependency the derive is invisible to anything
 # that builds this crate as a dependency.
-ts-rs = { version = "12.0.1", features = ["uuid-impl"], optional = true }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"], optional = true }
 axum = { version = "0.7", features = ["ws", "macros"] }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -64,7 +64,7 @@ orchd = { path = "../orchd", features = ["test-util"] }
 orchd-base = { path = "../orchd-base", features = ["test-util"] }
 # Also a dev-dependency: `cfg(test)` is true for this crate's own tests while the
 # feature is not, so the optional copy above is not linked then.
-ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"] }
 # Driving the bootstrap router in-process (`oneshot`) so its contract is tested
 # without binding a port or a browser.
 tower = { version = "0.5", features = ["util"] }

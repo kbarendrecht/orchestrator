@@ -33,7 +33,7 @@ orchd-repo = { path = "../orchd-repo" }
 # Generates `web/snapshot.d.ts`. Optional rather than a dev-dependency, for the
 # reason `orchd-base` gives: as a dev-dependency the derives exist only while this
 # crate's own tests build.
-ts-rs = { version = "12.0.1", features = ["uuid-impl"], optional = true }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"], optional = true }
 axum = { version = "0.7", features = ["ws", "macros"] }
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
@@ -61,7 +61,7 @@ orchd-repo = { path = "../orchd-repo", features = ["test-util"] }
 # feature is not, so the optional copy above is not linked then. Without this,
 # `cargo test -p orchd` alone fails to build while `--workspace` succeeds, because
 # a sibling's dev-dependency turns the feature on in the unified graph.
-ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"] }
 # Driving the bootstrap router in-process (`oneshot`) so its contract is tested
 # without binding a port or a browser.
 tower = { version = "0.5", features = ["util"] }

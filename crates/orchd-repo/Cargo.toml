@@ -27,7 +27,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 # `forge` and `patch` generate types into `web/repo.d.ts`. Optional for the reason
 # the other crates give: as a dev-dependency the derives are invisible to anything
 # that builds this crate as a dependency.
-ts-rs = { version = "12.0.1", features = ["uuid-impl"], optional = true }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"], optional = true }
 # ripgrep's engine, linked rather than packaged. Measured on the 18,924-file
 # monorepo this daemon is developed against: `git grep` 549ms, `git grep
 # --untracked` 606ms, ripgrep's own binary 25ms, these crates in-process 28ms.
@@ -54,7 +54,7 @@ tree-sitter-go = "0.25.0"
 orchd-base = { path = "../orchd-base", features = ["test-util"] }
 # Also a dev-dependency: `cfg(test)` is true for this crate's own tests while the
 # feature is not, so the optional copy above is not linked then.
-ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"] }
 
 [features]
 # The forge fixtures (`pr`, `comment`, `thread`), and the `TS` derives with them.

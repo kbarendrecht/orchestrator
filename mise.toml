@@ -167,10 +167,14 @@ git diff --stat web/base.d.ts web/repo.d.ts web/serve.d.ts web/snapshot.d.ts
 # answers whether `docs/assumptions.md` keeps the format its own header demands —
 # four of its twenty-seven entries had dropped the `*Breaks:*` half, which that
 # header calls "the only reason to write the list".
+#
+# `orchd-serve` is documented on its own: its binary and the `orchd` library share a
+# name, so one `cargo doc` writes both to the same page and warns about it.
 description = "Check the doc comments' links, the prose's paths, and the two prose files with a format"
 dir = "{{config_root}}"
 run = """
-RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --document-private-items
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --exclude orchd-serve --no-deps --document-private-items
+RUSTDOCFLAGS='-D warnings' cargo doc -p orchd-serve --no-deps --document-private-items
 node tools/check-assumptions.mjs
 node tools/check-doc-paths.mjs
 node tools/check-traps.mjs
