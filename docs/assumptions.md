@@ -280,6 +280,54 @@ Shortcut and Settings has none. Measured against the monorepo's workspace.
 *Kind:* Shortcut's API. *Breaks:* quietly. `sc-` refs stay plain text, and the boot
 log says why at info.
 
+## Antigravity
+
+orchd does not start Antigravity's CLI (`agy`) yet. These are what doing so would
+rest on, measured on 1.6.6 on macOS with `--no-server`, in a real pty.
+
+**34. `--add-dir` brings a folder's hooks, skills and instructions for one launch.**
+The hooks are `.agents/hooks.json` in that folder, they see the session's
+environment, and a space in the path is fine once the command quotes it. *Kind:*
+hooks in a workspace folder are documented, `--add-dir` making one is what the
+binary did. *Breaks:* silently. The session works and the rail never moves.
+
+**35. A resume stays in the folder the conversation started in.** `--conversation`
+from another worktree runs its commands in the first one, with `--add-dir` or
+`--new-project` as much as without. *Kind:* Antigravity's behaviour. *Breaks:*
+silently. A moved session edits the worktree it left.
+
+**36. Only a hook that exits 0 with `{"decision":"deny"}` stops a tool.** One that
+exits 2 is ignored and the command runs, and so does one answered with `ask` in
+`auto` mode, which is the default. *Kind:* the first is documented, the second is
+what the binary did. *Breaks:* a push guard written for the other two agents lets
+every push through.
+
+**37. A wait is said in the terminal title and in no hook.** `⚑ 1 needs you` starts
+the title for a permission prompt and for a question alike, and goes when it is
+answered or escaped. Escape fires no `Stop`. *Kind:* Antigravity's behaviour.
+*Breaks:* a session waiting on you reads `Working`.
+
+**38. A subagent's hooks are told apart by `conversationId`, which then differs from
+`rootConversationId`.** It sends its own `SessionStart` and `Stop`, and the main
+agent sends a `Stop` with `fullyIdle: false` while it waits for one, then goes on
+under a new `PreInvocation` 0. *Kind:* the fields are documented. *Breaks:* a
+subagent finishing reads as your turn, and its id as the one to resume.
+
+**39. A failed turn does send `Stop`, with `terminationReason: "ERROR"`, but late.**
+With the network cut mid-turn it retried for two and a half minutes first. *Kind:*
+the reason is documented, the wait is what the binary did. *Breaks:* nothing. It
+reads `Working` while it retries, which it is.
+
+**40. `trustedWorkspaces` in `--settings` replaces the saved list for that launch.**
+Trust does not reach the folders under a trusted one either, so each worktree asks.
+And answering that prompt writes the list the launch was given into the user's own
+settings. *Kind:* Antigravity's behaviour. *Breaks:* a launch that names only its
+worktree asks again about a folder the user already trusted.
+
+**41. It replaces its own binary unless `AGY_CLI_DISABLE_AUTO_UPDATE` is `true`.**
+Versions before the fix ignored any other value. *Kind:* Antigravity's behaviour.
+*Breaks:* mise goes on naming the version it installed while another one runs.
+
 ## What this repo happens to do, and another will not
 
 Named separately because these look structural and are not: worktrees under
