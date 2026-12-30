@@ -156,8 +156,10 @@ async fn relocate(
         let mut inner = app.inner.write().await;
         // Before the kill below: a restart or a swap of a session whose agent has
         // gone from the PATH would otherwise close it and then fail to start it.
+        // And one whose agent would go on working where it was.
         if let Some(s) = inner.sessions.get(&id) {
             inner.installed(s.agent)?;
+            s.may_continue_in(&dest_path)?;
         }
         let s = inner
             .sessions
@@ -830,6 +832,14 @@ async fn spawn_session_with_id(
             let fork = matches!(source, Source::Fork(_));
             let inner = app.inner.read().await;
             let prev = inner.sessions.get(&prev);
+            // Every resume and fork passes here, whatever asked for it.
+            if let Some(s) = prev {
+                if fork {
+                    s.may_fork()?;
+                } else {
+                    s.may_continue_in(&path)?;
+                }
+            }
             // A resume of an id this daemon has no record of: an outside
             // conversation being adopted (`api::resume_external`).
             (Carried::from(prev, fork), !fork && prev.is_none())
@@ -986,7 +996,15 @@ async fn spawn_session_with_id(
     // Read per spawn on purpose (`env_source`), and it is a bounded run of mise
     // or direnv in a fresh worktree, so it is a cold one.
     phases.mark("env");
-    let cmd = agent_argv(&mut session, source, &path, &env, &unset).await?;
+    let cmd = agent_argv(
+        &mut session,
+        source,
+        &app.cfg.main_checkout,
+        &path,
+        &env,
+        &unset,
+    )
+    .await?;
     let spawned = insert_and_spawn(app, id, session, &cmd, &path, &env, &unset).await?;
     phases.mark("pty");
     // The claim belongs to the record, so it is settled once the record is in.
@@ -1121,6 +1139,12 @@ pub async fn spawn_worktree_session_with(
     launch: crate::agent::Launch,
     prompt: Option<String>,
 ) -> Result<SessionId> {
+    // Before a tree is cut for it.
+    if let Some(parent) = fork {
+        if let Some(s) = app.inner.read().await.sessions.get(&parent) {
+            s.may_fork()?;
+        }
+    }
     if let Some(name) = name {
         validate_worktree_name(name)?;
 
@@ -1411,7 +1435,15 @@ pub async fn spawn_worktree_session_with(
     // Before the pty, as in `spawn_session_with_id`.
     session.pending_prompt = prompt;
     let begin = fork.map_or(Source::New(agent), Source::Fork);
-    let cmd = agent_argv(&mut session, begin, &spawn_cwd, &env, &unset).await?;
+    let cmd = agent_argv(
+        &mut session,
+        begin,
+        &app.cfg.main_checkout,
+        &spawn_cwd,
+        &env,
+        &unset,
+    )
+    .await?;
     let spawned = insert_and_spawn(app, id, session, &cmd, &spawn_cwd, &env, &unset).await?;
 
     started(app, id, spawned.handle).await;
@@ -1514,6 +1546,7 @@ pub(crate) fn run_env(
 async fn agent_argv(
     session: &mut Session,
     begin: Source,
+    main: &Path,
     cwd: &Path,
     env: &[(String, String)],
     unset: &[&'static str],
@@ -1541,9 +1574,10 @@ async fn agent_argv(
         None
     };
     let flags = {
-        let (at, env, unset) = (cwd.to_path_buf(), env.to_vec(), unset.to_vec());
+        let (main, at) = (main.to_path_buf(), cwd.to_path_buf());
+        let (env, unset) = (env.to_vec(), unset.to_vec());
         crate::proc::run_blocking("reading the agent's flags", move || {
-            crate::launch::session_flags(agent, &at, &env, &unset)
+            crate::launch::session_flags(agent, &main, &at, &env, &unset)
         })
         .await??
     };
@@ -1634,7 +1668,15 @@ pub(crate) async fn spawn_run(
     // vendored skills, and those are per *invocation*, so a run that built its own
     // argv would be the one session on the board without them.
     let fresh = Source::New(session.agent);
-    let cmd = agent_argv(&mut session, fresh, &path, &env, &unset).await?;
+    let cmd = agent_argv(
+        &mut session,
+        fresh,
+        &app.cfg.main_checkout,
+        &path,
+        &env,
+        &unset,
+    )
+    .await?;
     let spawned = insert_and_spawn(app, id, session, &cmd, &path, &env, &unset).await?;
 
     started(app, id, spawned.handle).await;
@@ -2528,6 +2570,60 @@ mod tests {
             app.inner.read().await.sessions[&id].state.is_live(),
             "refused before anything was stopped"
         );
+    }
+
+    /// An Antigravity conversation is resumed in its own folder or not at all, and a
+    /// restart is a resume in its own folder.
+    #[tokio::test]
+    async fn an_agy_conversation_restarts_but_neither_moves_nor_forks() {
+        let (app, dir) = crate::testutil::app("agy-stays");
+        let id = Uuid::new_v4();
+        app.register_worktree("wt", dir.join("wt"), None).await;
+        {
+            let mut inner = app.inner.write().await;
+            inner.agents = vec![crate::agent::Agent::Agy];
+            let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
+            s.agent = crate::agent::Agent::Agy;
+            s.had_a_turn = true;
+            s.agent_session_id = Some(Uuid::new_v4().to_string());
+            s.set_state(State::YourTurn {
+                since: std::time::SystemTime::now(),
+                reason: TurnReason::TurnComplete,
+            });
+            inner.sessions.insert(id, s);
+        }
+        let grace = std::time::Duration::from_millis(10);
+        let said = |e: anyhow::Error| format!("{e:#}");
+        const STAYS: &str = "only continue in the folder it started in";
+
+        let Err(moved) = relocate_session(&app, id, "wt", grace).await else {
+            panic!("a move was not refused");
+        };
+        let msg = said(moved);
+        assert!(msg.contains(STAYS), "{msg}");
+        assert!(
+            app.inner.read().await.sessions[&id].state.is_live(),
+            "refused before anything was stopped"
+        );
+        let resumed = spawn_session(&app, "wt", None, Source::Resume(id)).await;
+        let msg = said(resumed.expect_err("a resume elsewhere"));
+        assert!(msg.contains(STAYS), "{msg}");
+
+        let forked =
+            spawn_worktree_session(&app, Some("agy-fork"), crate::agent::Agent::Agy, Some(id))
+                .await;
+        let msg = said(forked.expect_err("a fork"));
+        assert!(msg.contains("cannot fork"), "{msg}");
+        assert!(
+            !app.cfg.worktree_path("agy-fork").exists(),
+            "refused before a tree was cut"
+        );
+
+        // The restart gets past the check, to the hooks a test has not written.
+        let restarted = spawn_session(&app, MAIN, None, Source::Resume(id)).await;
+        let msg = said(restarted.expect_err("no hooks"));
+        assert!(msg.contains("hooks were never written"), "{msg}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A per-PR run rebases onto the PR's own base, not the daemon's global one.

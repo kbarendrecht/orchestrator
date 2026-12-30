@@ -350,6 +350,13 @@ pub(crate) async fn carry_record(
     let src_cwd = {
         let inner = app.inner.read().await;
         match inner.sessions.get(&id) {
+            /* **One whose agent cannot follow stays behind**, with the record saying
+            where: moved here, it would be resumed in a tree its agent never touches.
+            A swap and a move out refuse a live one; a stopped one is no reason to. */
+            Some(s) if s.may_continue_in(dest_path).is_err() => {
+                tracing::info!(session = %id, "{} stays in {}, it cannot resume elsewhere", s.agent, s.cwd.display());
+                return;
+            }
             Some(s) => s.cwd.clone(),
             None => return,
         }

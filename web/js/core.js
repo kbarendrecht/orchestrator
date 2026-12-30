@@ -2111,7 +2111,7 @@ async function copyFrom(/** @type {HTMLElement} */ item, /** @type {string} */ t
 }
 
 /** What a menu calls an agent, and the pane header beside the session's name. */
-export const AGENT_LABEL = /** @type {Record<import('../repo').Agent, string>} */ ({ claude: 'Claude Code', codex: 'Codex' });
+export const AGENT_LABEL = /** @type {Record<import('../repo').Agent, string>} */ ({ claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' });
 
 /** What a menu calls the forge: "open on GitHub". Keyed on the kind, so a second
  *  forge is a line here rather than a word to find in every menu. */

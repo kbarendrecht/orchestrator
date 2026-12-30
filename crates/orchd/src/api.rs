@@ -1235,7 +1235,9 @@ const CODEX_WAIT_SECS: u64 = 20;
 /// its call ([`CODEX_WAIT_SECS`] says why the two differ).
 fn inbox_wait(agent: crate::agent::Agent) -> (u64, bool) {
     match agent {
-        crate::agent::Agent::Codex => (CODEX_WAIT_SECS, true),
+        // Antigravity's own limit is not measured, and this answer is right for a
+        // short one and only slower for a long one.
+        crate::agent::Agent::Codex | crate::agent::Agent::Agy => (CODEX_WAIT_SECS, true),
         crate::agent::Agent::Claude => (WAIT_SECS, false),
     }
 }
@@ -3013,6 +3015,7 @@ pub async fn fork_session(
             .ok_or_else(|| crate::state::no_such_session(id))?;
         // Before the worktree is cut, which `spawn_session` asking would be after.
         inner.installed(s.agent)?;
+        s.may_fork()?;
         (s.has_conversation(), s.agent)
     };
     // Refuse before a worktree is cut, not after the fork dies in it. A fork

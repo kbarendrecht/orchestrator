@@ -781,6 +781,9 @@ pub fn has_conversation(id: uuid::Uuid, cwd: &Path, recorded: Option<&Path>) -> 
     if crate::codex::rollout_id(&path).is_some() {
         return rollout_has_turn(&path);
     }
+    if crate::agy::conversation_id(&path).is_some() {
+        return agy_has_turn(&path);
+    }
     let Ok(head) = read_head(&path, FIRST_TURN_BYTES) else {
         return false;
     };
@@ -797,11 +800,23 @@ fn holds_a_conversation(path: &Path) -> bool {
     if crate::codex::rollout_id(path).is_some() {
         return rollout_has_turn(path);
     }
+    if crate::agy::conversation_id(path).is_some() {
+        return agy_has_turn(path);
+    }
     let Ok(head) = read_head(path, FIRST_TURN_BYTES) else {
         return true;
     };
     let text = String::from_utf8_lossy(&head);
     text.contains(r#""type":"user""#) || text.contains(r#""type":"assistant""#)
+}
+
+/// Whether an Antigravity transcript holds a turn: a `USER_INPUT` step, which is what
+/// it opens with. A file that cannot be read counts as holding one, since both
+/// callers may delete what does not.
+fn agy_has_turn(path: &Path) -> bool {
+    read_head(path, FIRST_TURN_BYTES).map_or(true, |head| {
+        String::from_utf8_lossy(&head).contains(r#""type":"USER_INPUT""#)
+    })
 }
 
 /// Whether a Codex rollout holds a turn: a `task_started` line, which opens each.
@@ -2289,6 +2304,28 @@ mod tests {
             .unwrap()
             .contains("Rebase onto develop"));
         assert!(super::has_conversation(id, &dir, Some(&rollout)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An Antigravity transcript with a prompt in it is a conversation. Read as Claude
+    /// Code's it was empty, and an empty session is forgotten when it ends, with its
+    /// transcript.
+    #[test]
+    fn an_agy_transcript_is_a_conversation_once_something_was_asked() {
+        let dir = std::env::temp_dir().join(format!("orchd-agy-{}", std::process::id()));
+        let id = uuid::Uuid::new_v4();
+        let logs = dir.join(format!("brain/{id}/.system_generated/logs"));
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("transcript_full.jsonl");
+        std::fs::write(&path, "").unwrap();
+        assert!(!super::has_conversation(id, &dir, Some(&path)));
+        std::fs::write(
+            &path,
+            r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"hi"}"#,
+        )
+        .unwrap();
+        assert!(super::has_conversation(id, &dir, Some(&path)));
+        assert!(super::holds_a_conversation(&path));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

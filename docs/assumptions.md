@@ -282,8 +282,8 @@ log says why at info.
 
 ## Antigravity
 
-orchd does not start Antigravity's CLI (`agy`) yet. These are what doing so would
-rest on, measured on 1.6.6 on macOS with `--no-server`, in a real pty.
+orchd knows how to start Antigravity's CLI (`agy`) but offers it nowhere yet
+(`Agent::ALL`). These are what that rests on, measured on 1.6.6 on macOS with `--no-server`, in a real pty.
 
 **34. `--add-dir` brings a folder's hooks, skills and instructions for one launch.**
 The hooks are `.agents/hooks.json` in that folder, they see the session's
@@ -293,7 +293,8 @@ binary did. *Breaks:* silently. The session works and the rail never moves.
 
 **35. A resume stays in the folder the conversation started in.** `--conversation`
 from another worktree runs its commands in the first one, with `--add-dir` or
-`--new-project` as much as without. *Kind:* Antigravity's behaviour. *Breaks:*
+`--new-project` as much as without. `Session::may_continue_in` refuses the move,
+and `carry_record` leaves a stopped one where it is. *Kind:* Antigravity's behaviour. *Breaks:*
 silently. A moved session edits the worktree it left.
 
 **36. Only a hook that exits 0 with `{"decision":"deny"}` stops a tool.** One that
@@ -321,11 +322,12 @@ reads `Working` while it retries, which it is.
 **40. `trustedWorkspaces` in `--settings` replaces the saved list for that launch.**
 Trust does not reach the folders under a trusted one either, so each worktree asks.
 And answering that prompt writes the list the launch was given into the user's own
-settings. *Kind:* Antigravity's behaviour. *Breaks:* a launch that names only its
+settings. `agy::trust` passes the whole list plus the worktree, once the main
+checkout is on it. *Kind:* Antigravity's behaviour. *Breaks:* a launch that names only its
 worktree asks again about a folder the user already trusted.
 
 **41. It replaces its own binary unless `AGY_CLI_DISABLE_AUTO_UPDATE` is `true`.**
-Versions before the fix ignored any other value. *Kind:* Antigravity's behaviour.
+`launch::session_env` sets it, and versions before 1.6.6 ignore any other value. *Kind:* Antigravity's behaviour.
 *Breaks:* mise goes on naming the version it installed while another one runs.
 
 ## What this repo happens to do, and another will not

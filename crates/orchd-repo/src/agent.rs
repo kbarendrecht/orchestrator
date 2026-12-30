@@ -1,12 +1,12 @@
 //! Which coding agent a session runs, and how each one is started.
 //!
-//! **A closed set, so an enum and not a trait.** Every difference between the two
+//! **A closed set, so an enum and not a trait.** Every difference between them
 //! is a fact about a program somebody else ships, and a `match` per fact keeps
-//! each one next to its twin, where a third agent would have to answer it too.
-//! What is the same for both stays where it was: the pty, the state machine, the
+//! each one next to its twins, where the next agent has to answer it too.
+//! What is the same for all stays where it was: the pty, the state machine, the
 //! hook routes. The hooks are the one place the two meet halfway: Codex adopted
 //! Claude Code's payloads and its `PreToolUse` answer, so one set of handlers
-//! serves both and only the delivery differs.
+//! serves both and only the delivery differs. Antigravity has payloads of its own.
 //!
 //! The daemon's session id is its own. For Claude Code it is also the agent's,
 //! because `--session-id` lets the daemon choose, until `/clear` moves the pane to
@@ -29,6 +29,8 @@ pub enum Agent {
     #[default]
     Claude,
     Codex,
+    /// Antigravity's CLI, called what its binary is.
+    Agy,
 }
 
 /// The model and effort a session was asked to run on, `None` for the agent's
@@ -82,7 +84,10 @@ pub enum Start<'a> {
 }
 
 impl Agent {
-    /// In the order a menu lists them.
+    /// The ones a checkout is searched for, in the order a menu lists them.
+    ///
+    /// Antigravity is not among them, so no checkout has it and every start of one
+    /// is refused ([`Agent::Agy`]'s hooks and push guard come first).
     pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
     /// The binary, as a `PATH` lookup. The e2e fakes rely on that: each stands in
@@ -91,6 +96,7 @@ impl Agent {
         match self {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
+            Agent::Agy => "agy",
         }
     }
 
@@ -102,9 +108,10 @@ impl Agent {
     /// nothing fired until a prompt was sent), so two things follow: a first
     /// prompt known at spawn goes on the command line, which both `codex [PROMPT]`
     /// and `codex resume <id> [PROMPT]` submit on arrival, and readiness is read
-    /// off the pty rather than off a hook.
+    /// off the pty rather than off a hook. Antigravity is the same, with its first
+    /// prompt behind a flag.
     pub fn hooks_wait_for_a_prompt(self) -> bool {
-        matches!(self, Agent::Codex)
+        matches!(self, Agent::Codex | Agent::Agy)
     }
 
     /// Whether the agent picks its conversation's id itself.
@@ -112,9 +119,25 @@ impl Agent {
     /// Claude Code takes the daemon's (`--session-id`) and finds its transcript
     /// from it. Codex picks its own and takes none, so the daemon learns the id and
     /// the rollout from the first hook that carries them, and has to carry both
-    /// itself until then.
+    /// itself until then. Antigravity is as Codex here.
     pub fn names_its_own_session(self) -> bool {
-        matches!(self, Agent::Codex)
+        matches!(self, Agent::Codex | Agent::Agy)
+    }
+
+    /// Whether a conversation can be continued in another folder than its own.
+    ///
+    /// Antigravity's cannot: a resume started in another worktree goes on working in
+    /// the first one, and says nothing about it. So its session stays where it is,
+    /// and whatever would move one is refused
+    /// (`Session::may_continue_in`).
+    pub fn resumes_anywhere(self) -> bool {
+        !matches!(self, Agent::Agy)
+    }
+
+    /// Whether the daemon can start a fork of a conversation. Antigravity has one
+    /// only as a command typed in its pane.
+    pub fn can_fork(self) -> bool {
+        !matches!(self, Agent::Agy)
     }
 
     /// Whether a turn that fails says so only in the transcript.
@@ -149,7 +172,7 @@ impl Agent {
     pub fn skill_line(self, skill: &str, args: &str) -> String {
         let line = match self {
             Agent::Claude => format!("/orchd:{skill}"),
-            Agent::Codex => format!("orchd:{skill}"),
+            Agent::Codex | Agent::Agy => format!("orchd:{skill}"),
         };
         if args.is_empty() {
             line
@@ -162,12 +185,13 @@ impl Agent {
     /// `flags`, and the first prompt when [`Self::hooks_wait_for_a_prompt`].
     ///
     /// `id` is the daemon's id, which Claude Code is told to use; Codex ignores it.
-    /// The effort levels each agent accepts. Claude Code's from `claude --help`;
-    /// Codex's are its `model_reasoning_effort` values.
+    /// The effort levels each agent accepts. Claude Code's from `claude --help` and
+    /// Antigravity's from `agy --help`; Codex's are its `model_reasoning_effort` values.
     pub fn efforts(self) -> &'static [&'static str] {
         match self {
             Agent::Claude => &["low", "medium", "high", "xhigh", "max"],
             Agent::Codex => &["minimal", "low", "medium", "high", "xhigh"],
+            Agent::Agy => &["none", "low", "medium", "high", "xhigh", "max"],
         }
     }
 
@@ -180,7 +204,7 @@ impl Agent {
         if let Some(m) = &launch.model {
             out.extend([
                 match self {
-                    Agent::Claude => "--model",
+                    Agent::Claude | Agent::Agy => "--model",
                     Agent::Codex => "-m",
                 }
                 .to_string(),
@@ -189,7 +213,7 @@ impl Agent {
         }
         if let Some(e) = &launch.effort {
             match self {
-                Agent::Claude => out.extend(["--effort".to_string(), e.clone()]),
+                Agent::Claude | Agent::Agy => out.extend(["--effort".to_string(), e.clone()]),
                 Agent::Codex => {
                     out.extend(["-c".to_string(), format!("model_reasoning_effort=\"{e}\"")])
                 }
@@ -242,6 +266,20 @@ impl Agent {
                     cmd.extend(rest.into_iter().map(str::to_string));
                 }
             }
+            Agent::Agy => {
+                cmd.extend(flags);
+                // A fork never gets here: `can_fork` is asked first, and going on
+                // with the parent's id instead would put two panes on one
+                // conversation.
+                if let Start::Resume(prev) = start {
+                    cmd.extend(["--conversation".into(), prev.to_string()]);
+                }
+                // One word with `=`, so a prompt that starts with a dash is a prompt
+                // and not an option.
+                if let Some(p) = prompt {
+                    cmd.push(format!("--prompt-interactive={p}"));
+                }
+            }
         }
         cmd
     }
@@ -252,6 +290,7 @@ impl std::fmt::Display for Agent {
         f.write_str(match self {
             Agent::Claude => "Claude Code",
             Agent::Codex => "Codex",
+            Agent::Agy => "Antigravity",
         })
     }
 }
@@ -367,6 +406,19 @@ mod tests {
         assert_eq!(
             Agent::Codex.argv(id, Start::Fork("01a1"), flags(), None),
             ["codex", "fork", "-x", "--", "01a1"]
+        );
+    }
+
+    #[test]
+    fn agy_resumes_by_flag_and_its_prompt_is_one_word() {
+        let id = uuid::Uuid::nil();
+        assert_eq!(
+            Agent::Agy.argv(id, Start::New, flags(), Some("-p looks like a flag")),
+            ["agy", "-x", "--prompt-interactive=-p looks like a flag"]
+        );
+        assert_eq!(
+            Agent::Agy.argv(id, Start::Resume("01a1"), flags(), None),
+            ["agy", "-x", "--conversation", "01a1"]
         );
     }
 

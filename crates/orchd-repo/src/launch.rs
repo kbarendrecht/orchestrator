@@ -60,6 +60,10 @@ pub fn session_env(
         "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE".to_string(),
         "1".to_string(),
     ));
+    // For whichever agent this is, and one run by hand inside it: an agent that
+    // replaces its own binary leaves mise naming a version that is gone.
+    let (key, value) = crate::agy::NO_SELF_UPDATE;
+    set.push((key.to_string(), value.to_string()));
     set.push(("ORCH_SESSION_ID".to_string(), id.to_string()));
     if let Some(t) = ask_token {
         set.push(("ORCH_ASK_TOKEN".to_string(), t.to_string()));
@@ -105,7 +109,8 @@ pub fn session_env(
 
 /// The argv every spawned agent carries whatever the run is: for Claude Code the
 /// daemon's hook settings and the plugin dir its vendored skills live in, for
-/// Codex the same two as `-c` overrides ([`crate::codex::flags`]).
+/// Codex the same two as `-c` overrides ([`crate::codex::flags`]), and for
+/// Antigravity one folder that holds both ([`crate::agy::flags`]).
 ///
 /// The pair beside [`session_env`], and here for the same reason. Both halves are
 /// per *process*, not per conversation — a resume that omits either gets a session
@@ -119,9 +124,11 @@ pub fn session_env(
 ///
 /// **Blocking for Codex**, which is asked for its hook hashes the first time a
 /// binary is seen, so callers reach this off the runtime. `cwd`, `env` and
-/// `unset` are the session's, for that reason too.
+/// `unset` are the session's, for that reason too. `main` is the checkout whose
+/// trust Antigravity's worktrees follow.
 pub fn session_flags(
     agent: crate::agent::Agent,
+    main: &Path,
     cwd: &Path,
     env: &[(String, String)],
     unset: &[&str],
@@ -138,6 +145,7 @@ pub fn session_flags(
             Ok(v)
         }
         crate::agent::Agent::Codex => crate::codex::flags(cwd, env, unset),
+        crate::agent::Agent::Agy => crate::agy::flags(cwd, main),
     }
 }
 

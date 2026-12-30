@@ -1207,6 +1207,36 @@ impl Session {
         self.interrupted || self.shell_lost
     }
 
+    /// Refuse to go on with this conversation in `dest` when its agent would work
+    /// somewhere else ([`Agent::resumes_anywhere`]).
+    ///
+    /// **By folder and not by the kind of move**, because a restart is a relocation
+    /// to where the session already is. One with nothing said in it is started
+    /// afresh at the far end, so it may go anywhere.
+    ///
+    /// [`Agent::resumes_anywhere`]: crate::agent::Agent::resumes_anywhere
+    pub fn may_continue_in(&self, dest: &std::path::Path) -> Result<(), Refusal> {
+        if self.agent.resumes_anywhere() || !self.has_conversation() || self.cwd == dest {
+            return Ok(());
+        }
+        Err(Refusal::Busy(format!(
+            "{} can only continue in the folder it started in, so {} cannot move",
+            self.agent,
+            self.label().unwrap_or("this session")
+        )))
+    }
+
+    /// Refuse a fork the agent has no way to start.
+    pub fn may_fork(&self) -> Result<(), Refusal> {
+        if self.agent.can_fork() {
+            return Ok(());
+        }
+        Err(Refusal::Busy(format!(
+            "{} cannot fork a conversation from outside its pane",
+            self.agent
+        )))
+    }
+
     pub fn set_state(&mut self, state: State) {
         // The tool a wait was on means nothing once the wait is over, however it
         // ended: a prompt typed instead of an answer would leave it to hold the

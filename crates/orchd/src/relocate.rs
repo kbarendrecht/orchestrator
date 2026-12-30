@@ -206,6 +206,16 @@ async fn swap_with_main_inner(
         Ok(ids) => ids,
         Err(why) => refuse!("{why}"),
     };
+    // Asked of everyone who travels, before the branches do: found out halfway it is
+    // a swap to undo.
+    {
+        let inner = app.inner.read().await;
+        for (ids, dest) in [(&outgoing, &tree), (&incoming, &main)] {
+            for s in ids.iter().filter_map(|id| inner.sessions.get(id)) {
+                s.may_continue_in(dest)?;
+            }
+        }
+    }
     // Counted here because the loops below consume the vectors, and the log at the
     // end is the only place this number is ever read.
     let carried_records = outgoing_records.len() + incoming_records.len();
@@ -510,6 +520,17 @@ pub async fn move_out_of_main(
         }
         with_state
     };
+    // Before the tree is cut, and for the pressed row when it is stopped too. No tree
+    // is main, so any path that is not main asks the question.
+    {
+        let inner = app.inner.read().await;
+        let elsewhere = app.cfg.worktree_path("moved");
+        for sid in travelling.iter().map(|(sid, _)| sid).chain([&id]) {
+            if let Some(s) = inner.sessions.get(sid) {
+                s.may_continue_in(&elsewhere)?;
+            }
+        }
+    }
 
     let main = app.cfg.main_checkout.clone();
     let out = crate::carry::move_out(&app, &held, None).await?;
@@ -1125,6 +1146,82 @@ mod tests {
             panic!("back out of main: {:#}", e.0);
         }
         assert_eq!(branches(), ("develop".into(), "story".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An Antigravity conversation goes on in the folder it started in whatever folder
+    /// it is resumed in, so neither move may take it along. Refused before git runs:
+    /// the branches stand where they did and the session was never stopped.
+    #[tokio::test]
+    async fn a_session_that_cannot_resume_elsewhere_stops_a_swap_and_a_move_out() {
+        use crate::model::{Session, State as S, TurnReason};
+
+        let dir = crate::testutil::scratch("agy-moves");
+        let git = |at: &std::path::Path, args: &[&str]| crate::testutil::git(at, args);
+        git(&dir, &["init", "-q", "-b", "develop"]);
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "a"];
+        git(&dir, &[&id[..], &commit[..]].concat());
+        git(&dir, &["switch", "-q", "-c", "in-main"]);
+        let wt = dir.join("wt");
+        let at = wt.to_string_lossy();
+        git(&dir, &["worktree", "add", "-q", "-b", "story", &at]);
+
+        let app = crate::testutil::app_at(&dir, r#""upstream_ref":"upstream/develop""#);
+        app.register_worktree("wt", wt.clone(), Some("story".into()))
+            .await;
+        let agy = |ws: &str, cwd: &std::path::Path, branch: &str| {
+            let mut s = Session::new(Uuid::new_v4(), ws.into(), cwd.to_path_buf(), None);
+            s.agent = crate::agent::Agent::Agy;
+            s.agent_session_id = Some(Uuid::new_v4().to_string());
+            s.had_a_turn = true;
+            s.branch = Some(branch.into());
+            s.set_state(S::YourTurn {
+                since: std::time::SystemTime::now(),
+                reason: TurnReason::TurnComplete,
+            });
+            s
+        };
+        let (inside, outside) = (agy("wt", &wt, "story"), agy(MAIN, &dir, "in-main"));
+        let (inside_id, outside_id) = (inside.id, outside.id);
+        let stood = || {
+            (
+                crate::git::current_branch(&dir).unwrap(),
+                crate::git::current_branch(&wt).unwrap(),
+            )
+        };
+
+        app.inner.write().await.sessions.insert(inside_id, inside);
+        let err = swap_with_main_inner(app.clone(), "wt".into(), Some(inside_id))
+            .await
+            .expect_err("into main");
+        let msg = format!("{:#}", err.0);
+        assert!(msg.contains("only continue in the folder"), "{msg}");
+
+        app.inner.write().await.sessions.remove(&inside_id);
+        app.inner.write().await.sessions.insert(outside_id, outside);
+        let err = swap_with_main_inner(app.clone(), "wt".into(), None)
+            .await
+            .expect_err("out of main, by a swap");
+        assert!(format!("{:#}", err.0).contains("only continue in the folder"));
+        let err = move_out_of_main(State(app.clone()), Path(outside_id))
+            .await
+            .expect_err("out of main, by a move");
+        assert!(format!("{:#}", err.0).contains("only continue in the folder"));
+
+        assert_eq!(stood(), ("in-main".into(), "story".into()));
+        assert!(app.inner.read().await.sessions[&outside_id].state.is_live());
+
+        // Stopped, it is left where it is rather than being in anybody's way.
+        if let Some(s) = app.inner.write().await.sessions.get_mut(&outside_id) {
+            s.set_state(S::Archived { resumable: true });
+        }
+        carry_record(&app, outside_id, "wt", &wt, "in-main").await;
+        let inner = app.inner.read().await;
+        let s = &inner.sessions[&outside_id];
+        assert_eq!((s.workspace.as_str(), &s.cwd), (MAIN, &dir));
+        assert!(s.arrival_notice.is_none(), "it went nowhere");
+        drop(inner);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
