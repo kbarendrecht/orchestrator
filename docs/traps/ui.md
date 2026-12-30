@@ -215,6 +215,15 @@ backslash. A top folder with a space (`/My Files/x`) reads as a slash command in
 an agent pane, quoted or not. A path whose first half ends within a cell of
 the edge loses its space in the join (`continues`) and is not found.
 
+**A `! command` in the middle of a sentence ends where its colour does.** Claude
+Code draws the backticks away, so "To watch it, type ! open a.mp4." says nowhere
+that the command starts at the bang, and the path in it was the link instead. The
+click runs it, so taking the rest of the line is not a guess to make: of the
+commands agents wrote mid-line, about half had prose behind them. Recorded in a
+pty, inline code is one foreground colour from the bang to its last character, so
+`logicalLine` keeps each character's colour and `commandsIn` takes the run. Agent
+panes only, and a bang with no colour of its own falls back to the line form.
+
 **A click on a link is kept from the program, because xterm would send it to both.**
 With mouse reporting on, xterm reports a click to whatever asked for `?1000h` *and*
 opens the link; only Shift (Option on macOS) withholds the report, and on macOS

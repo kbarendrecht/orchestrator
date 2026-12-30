@@ -229,6 +229,34 @@ check(cmds('- ! make test') === 'make test', 'after a bullet')
 check(cmds('! cd ..') === 'cd ..', 'a command that ends in dots keeps them')
 check(cmds('Note: nothing to run!') === '', 'a colon with no bang after it is prose')
 
+/* Mid-sentence, only the colour of inline code says where a command ends. The
+   backticks below stand for that colour, and are gone from the text, as recorded
+   from Claude Code. */
+const coloured = (md) => {
+  const ink = []
+  let text = ''
+  let code = false
+  for (const ch of md) {
+    if (ch === '`') { code = !code; continue }
+    text += ch
+    ink.push(code ? 0xb1b9f9 : null)
+  }
+  return linksIn(text, { ink }).filter((h) => h.kind !== 'git')
+    .map((h) => `${h.kind}:${text.slice(h.start, h.end)}`).join(' | ')
+}
+check(coloured('To watch it, type `! open target/video/orchd.mp4`.') === 'cmd:! open target/video/orchd.mp4',
+  'a coloured command mid-sentence wins from the path inside it')
+check(coloured('Run `! docker start opensearch` when you need search.') === 'cmd:! docker start opensearch',
+  'and stops where the colour does, before the prose')
+check(coloured('this session: `! mise run sso`. It runs in the worktree.') === 'cmd:! mise run sso',
+  'after a colon too')
+check(coloured('Use `! mise run sso`, `! npm ci`.') === 'cmd:! mise run sso | cmd:! npm ci', 'two on one line are two')
+check(!coloured('The `!important` rule and `!event.ctrlKey`').includes('cmd:'), 'a negation in code is not a command')
+check(coloured('then `if ! grep x` fails') === '', 'nor a bang inside the code')
+check(coloured('then type ! open it') === '', 'nor one mid-sentence with no colour')
+check(coloured('`! for bash mode`') === '', 'nor the footer hint when it is coloured')
+check(coloured('`!` git status') === 'cmd:! git status', 'a bang coloured alone leaves the line rule')
+
 /* A slash command is a candidate only where the caller asks (an agent's pane), and
    the daemon then says which ones the session can run. */
 const slashes = (text, slash = true) => linksIn(text, { slash }).filter((h) => h.kind === 'slash').map((h) => h.name).join(' | ')

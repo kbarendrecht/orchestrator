@@ -285,9 +285,18 @@ const LINE_COMMAND = /^([\s⏺●]*(?:(?:\d+\.|[-*])\s+)?|[^\n]*?:\s+(?=!\s))(!\
  *  space ("1. Log in again: ! aws sso login"), which is how an agent introduces
  *  one mid-line.
  *
+ *  **Anywhere in a sentence when the colour marks it.** "To watch it, type ! open
+ *  a.mp4." has a command the line form cannot take, because nothing in the text
+ *  says where it ends and a click runs it. Claude Code draws inline code in one
+ *  colour, so a run of it that starts at the bang is the command, whole and
+ *  without the prose behind it. The space after the bang is required there, so
+ *  `!important` and `!event.ctrlKey` stay code.
+ *
  *  @param {string} text
+ *  @param {(number | null)[]} [ink] each character's own colour, null for the
+ *         terminal's default
  *  @returns {{ kind: 'cmd', start: number, end: number, cmd: string }[]} */
-export function commandsIn(text) {
+export function commandsIn(text, ink = []) {
   /** @type {{ kind: 'cmd', start: number, end: number, cmd: string }[]} */
   const out = [];
   for (const m of text.matchAll(/`!\s?([^`]+)`/g)) {
@@ -295,6 +304,18 @@ export function commandsIn(text) {
     if (!cmd) continue;
     const start = m.index ?? 0;
     out.push({ kind: 'cmd', start, end: start + m[0].length, cmd });
+  }
+  for (const m of text.matchAll(/!\s(?=[\w./~$-])/g)) {
+    const start = m.index ?? 0;
+    const colour = ink[start] ?? null;
+    if (colour === null || ink[start - 1] === colour) continue;
+    let end = start;
+    while (end < text.length && ink[end] === colour) end++;
+    const run = text.slice(start, end).trimEnd();
+    const cmd = run.slice(m[0].length);
+    // A bang coloured on its own is a highlighted operator, not inline code.
+    if (!cmd || /^for bash mode\b/.test(cmd)) continue;
+    out.push({ kind: 'cmd', start, end: start + run.length, cmd });
   }
   if (out.length) return out;
   const line = LINE_COMMAND.exec(text);
@@ -345,9 +366,11 @@ export function slashCommandsIn(text) {
  *  is then not a path link there; it is rare in prose, and `/tmp/x` still is one.
  *
  *  @param {string} text
- *  @param {{ story?: string | null, slash?: boolean, spaced?: boolean }} [opts] the
- *    story ref prefix, see [`refsIn`]; whether slash commands are candidates; and
- *    whether [`spacedPathsIn`] is, which overlap their pieces until [`settle`]
+ *  @param {{ story?: string | null, slash?: boolean, spaced?: boolean,
+ *            ink?: (number | null)[] }} [opts] the
+ *    story ref prefix, see [`refsIn`]; whether slash commands are candidates;
+ *    whether [`spacedPathsIn`] is, which overlap their pieces until [`settle`];
+ *    and the text's colours, see [`commandsIn`]
  *  @returns {({ kind: 'path', start: number, end: number, path: string, line: number,
  *               last: number, col: number, spaced?: boolean }
  *           | { kind: 'url', start: number, end: number, url: string, bare?: boolean }
@@ -360,7 +383,7 @@ export function linksIn(text, opts = {}) {
   /** @typedef {{ start: number, end: number }} Span */
   const free = (/** @type {Span[]} */ taken) => (/** @type {Span} */ p) =>
     !taken.some((u) => p.start < u.end && u.start < p.end);
-  const cmds = commandsIn(text);
+  const cmds = commandsIn(text, opts.ink);
   const urls = urlsIn(text).filter(free(cmds));
   const slashes = opts.slash ? slashCommandsIn(text).filter(free([...cmds, ...urls])) : [];
   const first = [...cmds, ...urls, ...slashes];

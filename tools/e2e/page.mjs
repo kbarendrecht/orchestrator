@@ -4573,6 +4573,26 @@ try {
   if (!escClosed) await page.keyboard.press('Escape')
   fs.rmSync(spacedDir, { recursive: true, force: true })
 
+  /* **A `! command` mid-sentence ends where its colour does**, over a wrap too.
+     The click runs it, so what is sent is the whole assertion: the prose behind
+     it must not go along. Caught at the route, so nothing runs. */
+  /** @type {string[]} */
+  const ranCommands = []
+  await page.route(`**/api/session/${mouser}/tell`, (r) => {
+    ranCommands.push(r.request().postDataJSON()?.text)
+    return r.fulfill({ json: {} })
+  })
+  for (const [row, col] of [[7, 5], [6, paneCols - 8]]) {
+    const at = await cellOf(row, col)
+    await page.mouse.move(at.x, at.y)
+    await page.waitForTimeout(600)
+    await page.mouse.click(at.x, at.y)
+    await page.waitForTimeout(300)
+  }
+  await page.unroute(`**/api/session/${mouser}/tell`)
+  check(ranCommands.length === 2 && ranCommands.every((c) => c === '! open out/clip.mp4 --args'),
+    `a coloured ! command in a sentence runs whole and without the prose, from either row, got ${JSON.stringify(ranCommands)}`)
+
   /* **A drag from that row selects**, because those are the rows people copy
      from, and the selection is the pane's own: the agent still sees nothing, so
      it has no press on a path to answer with a pane of its own. */

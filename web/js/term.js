@@ -324,13 +324,13 @@ function linkPaths(term, checkout, target) {
   const agent = target.startsWith('session:');
   /** What the matcher finds on a logical line, before anyone is asked whether it
    *  exists. One rule for the provider and for the press `claim` takes.
-   *  @param {string} text */
-  const matched = (text) => {
+   *  @param {NonNullable<ReturnType<typeof logicalLine>>} line */
+  const matched = ({ text, ink }) => {
     /* The story prefix is this pane's checkout's: two projects can track
        their work in two places, and a ref means what its own repo says. */
     const story = snapshotOf(checkout.path)?.story_prefix ?? null;
     // A slash command is a skill only to an agent, and a click has to be able to type it.
-    return linksIn(text, { story, slash: agent && !!commandClick, spaced: !!pathCheck })
+    return linksIn(text, { story, slash: agent && !!commandClick, spaced: !!pathCheck, ink: agent ? ink : [] })
       .filter((h) => (h.kind !== 'path' || pathClick) && (h.kind !== 'cmd' || commandClick));
   };
   /* **A click on a link is ours, and the program in the pty never sees it.**
@@ -368,7 +368,7 @@ function linkPaths(term, checkout, target) {
   const claim = (/** @type {MouseEvent} */ e) => {
     const spot = term.element && cellUnder(term, term.element, e, agent);
     if (!spot) return null;
-    const paths = matched(spot.found.text).flatMap((h) => (h.kind === 'path' ? [h] : []));
+    const paths = matched(spot.found).flatMap((h) => (h.kind === 'path' ? [h] : []));
     if (!paths.length) return null;
     // More than one where a path may have a space in it: the joined path and its piece.
     const under = paths.filter((h) => spot.at >= h.start && spot.at < h.end);
@@ -516,7 +516,7 @@ function linkPaths(term, checkout, target) {
       /* A path needs somewhere to open, and that is wired at boot; a URL needs only
          the daemon. So the gate is per hit rather than over the whole provider —
          it used to return nothing at all, which would now cost the URLs too. */
-      const hits = matched(text);
+      const hits = matched(found);
       /* A bare host is asked about as a file too, and a file of that name wins:
          `notes.io` in the workspace is the file, not a website. */
       const asked = hits.filter((h) => h.kind === 'path' || (h.kind === 'url' && h.bare && pathClick));
@@ -617,6 +617,10 @@ function logicalLine(term, y, agent) {
   /** Where each character of `text` sits, 1-based, so an offset never has to be
    *  divided back into a row and a column. */
   const map = [];
+  /** Each character's own colour, null for the default: how inline code still
+   *  shows once Claude Code has drawn its backticks away (`commandsIn`).
+   *  @type {(number | null)[]} */
+  const ink = [];
   const cellOf = buf.getNullCell ? buf.getNullCell() : null;
   for (let row = from; ; row++) {
     const line = buf.getLine(row - 1);
@@ -633,8 +637,10 @@ function logicalLine(term, y, agent) {
       const width = got ? got.getWidth() : 1;
       if (width === 0) continue;
       const piece = chars || ' ';
+      // The mode with it, because palette colour 5 and rgb 0,0,5 are both 5.
+      const colour = !got || got.isFgDefault() ? null : got.getFgColorMode() + got.getFgColor();
       text += piece;
-      for (let k = 0; k < piece.length; k++) map.push({ x: x + 1, y: row });
+      for (let k = 0; k < piece.length; k++) { map.push({ x: x + 1, y: row }); ink.push(colour); }
     }
     /* A row the next one joins by a real line break gives back its margin, or the
        one blank cell the prompt echo stops short of the edge by splits the word.
@@ -643,11 +649,12 @@ function logicalLine(term, y, agent) {
     if (!buf.getLine(row)?.isWrapped && joins(row + 1) >= 0) {
       let blanks = 0;
       let gap = null;
-      while (text.endsWith(' ') && map.at(-1)?.y === row) { text = text.slice(0, -1); gap = map.pop(); blanks++; }
-      if (blanks > 1 && gap) { text += ' '; map.push(gap); }
+      while (text.endsWith(' ') && map.at(-1)?.y === row) { text = text.slice(0, -1); gap = map.pop(); ink.pop(); blanks++; }
+      // The space takes the colour before it, or a command would end at the wrap.
+      if (blanks > 1 && gap) { text += ' '; map.push(gap); ink.push(ink.at(-1) ?? null); }
     }
   }
-  return text.trim() ? { text, from, map } : null;
+  return text.trim() ? { text, from, map, ink } : null;
 }
 
 /** Attach to a pty, replaying the daemon's buffer first.

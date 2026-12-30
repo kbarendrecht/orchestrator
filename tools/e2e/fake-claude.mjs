@@ -336,7 +336,8 @@ const started = async () => {
        so the test can find them by cell: a macOS agent pane is a canvas, with no
        text in the DOM to measure.
        A path in `<file>.path` is printed below them, broken at its space the way
-       Claude Code wraps a word: a real line break and an indent. */
+       Claude Code wraps a word: a real line break and an indent. Under it a
+       `! command` in the middle of a sentence, wrapped the same way. */
     const asked = buf.match(/^mouse (\S+)[\r\n]/)
     if (asked) {
       buf = ''
@@ -349,6 +350,10 @@ const started = async () => {
         const [head, tail] = fs.readFileSync(`${mouseLog}.path`, 'utf8').split(' ')
         const lead = 'wrote '.padEnd(process.stdout.columns - head.length - 5)
         process.stdout.write(`${lead}${head}\r\n  ${tail}\r\n`)
+        // Inline code as Claude Code draws it: a colour, no backticks, wrapped at a space.
+        const [ink, plain] = ['\x1b[38;2;177;185;249m', '\x1b[39m']
+        const said = 'To watch it, type '.padEnd(process.stdout.columns - '! open out/clip.mp4'.length - 4)
+        process.stdout.write(`\r\n${said}${ink}! open out/clip.mp4${plain}\r\n  ${ink}--args${plain} and wait.\r\n`)
       }
       return
     }
