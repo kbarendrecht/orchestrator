@@ -2928,7 +2928,7 @@ pub async fn nudge_sessions(
             // being typed into on the same tick is four prompt boxes competing for
             // the same instant, and one of them swallowed the return.
             tokio::time::sleep(std::time::Duration::from_millis(250 * n as u64)).await;
-            pty.type_and_send(text.as_bytes());
+            crate::state::send_line(&pty, &text);
         });
     }
     Ok(Json(json!({ "nudged": nudged, "held": held })))

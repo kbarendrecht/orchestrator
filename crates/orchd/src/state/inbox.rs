@@ -17,6 +17,7 @@ const UNREAD_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 const UNREAD: &str = "orchd: what was sent to you in the app is waiting. \
                       Run `orch wait` to read it.";
 
+use super::send_line;
 use crate::sender::{self, Waiting};
 
 impl AppState {
@@ -182,7 +183,7 @@ impl AppState {
             sender::keep(&mut s.sent, &waiting);
             (pty, waiting)
         };
-        pty.type_and_send(sender::together(&waiting).as_bytes());
+        send_line(&pty, &sender::together(&waiting));
         Ok(())
     }
 
@@ -206,7 +207,7 @@ impl AppState {
             sender::keep(&mut s.sent, &waiting);
             (pty, waiting)
         };
-        pty.type_and_send(sender::together(&waiting).as_bytes());
+        send_line(&pty, &sender::together(&waiting));
         true
     }
 
@@ -429,7 +430,7 @@ impl AppState {
 
         // The same two-step every typed line uses: write, wait, then send. Claude
         // Code's prompt box drops a `\r` that arrives in the same breath as the text.
-        pty.type_and_send(line.text.as_bytes());
+        send_line(&pty, &line.text);
         Ok(())
     }
 

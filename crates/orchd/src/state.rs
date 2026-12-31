@@ -20,6 +20,7 @@ mod stack;
 mod view;
 
 pub use inbox::*;
+pub use keys::send_line;
 pub use main_claim::*;
 pub use stack::*;
 pub use view::*;

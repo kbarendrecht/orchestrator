@@ -10,13 +10,65 @@
 use super::{no_such_session, AppState};
 use crate::model::{Refusal, Session, SessionId, State};
 use crate::osc::{BlockedOn, Status};
+use crate::pty::PtyHandle;
 use anyhow::{bail, Result};
+use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
 /// How long an agent gets to say it took the key. Measured under 0.1s for Claude Code
 /// 2.1.355, Codex and Antigravity, so this is for a machine under load.
 const TAKEN: Duration = Duration::from_secs(3);
+
+/// How long after a line was typed an agent that reports its state has begun on it.
+/// Measured at 0.7s with the gap before the return in it, and 1.0s right after a start.
+const BEGUN: Duration = Duration::from_secs(3);
+/// How long an agent that has said nothing yet may still be starting.
+const STARTED: Duration = Duration::from_secs(30);
+
+/// Type `text` at an agent as a turn, and see that it was sent.
+///
+/// **An agent that is not reading yet gets the text and its return in one read**, which is
+/// a paste, so the line sat in the box with nothing to say so. `SessionStart` comes before
+/// that moment: on a busy machine Claude Code 2.1.355 read its first key 6s after it, and
+/// 12 of 12 lines typed in between were lost. So the wait begins at its first report, and
+/// one that still says it is idle after [`BEGUN`] gets the return again, unless something
+/// was typed since: that would send somebody's draft.
+pub fn send_line(pty: &Arc<PtyHandle>, text: &str) {
+    pty.type_and_send(text.as_bytes());
+    // `/model` and its like open a picker and start no turn, and a return would choose in
+    // it. A skill's command has a colon, and does start one.
+    let command = text.split_whitespace().next().unwrap_or_default();
+    if command.starts_with('/') && !command.contains(':') {
+        return;
+    }
+    let pty = pty.clone();
+    tokio::spawn(async move {
+        let mut said = pty.status();
+        // One that never reports is left alone, as it was.
+        let started = said.wait_for(Option::is_some);
+        if !matches!(tokio::time::timeout(STARTED, started).await, Ok(Ok(_))) {
+            return;
+        }
+        // Read here, because a terminal answers what an agent asks as it starts, and that
+        // is input too. The gap is for the last of those answers.
+        tokio::time::sleep(crate::pty::TYPE_GAP).await;
+        let typed = pty.last_input();
+        let begun =
+            |s: &Option<Status>| matches!(s, Some(Status::Working | Status::Blocked { .. }));
+        if tokio::time::timeout(BEGUN, said.wait_for(begun))
+            .await
+            .is_ok()
+        {
+            return;
+        }
+        let idle = matches!(*said.borrow(), Some(Status::Idle { .. } | Status::Done));
+        if idle && pty.last_input() == typed {
+            tracing::info!("a line was typed and not taken; sending its return again");
+            let _ = pty.write(b"\r");
+        }
+    });
+}
 
 impl AppState {
     /// Answer the agent's own question with the option at `option`, counted from 0, and
@@ -112,11 +164,7 @@ impl AppState {
         let (made, before) = {
             let inner = self.inner.read().await;
             let s = inner.sessions.get(&id).ok_or_else(|| no_such_session(id))?;
-            if !s
-                .pty
-                .as_ref()
-                .is_some_and(|p| std::sync::Arc::ptr_eq(p, &pty))
-            {
+            if !s.pty.as_ref().is_some_and(|p| Arc::ptr_eq(p, &pty)) {
                 bail!("that session was restarted");
             }
             let before = said.borrow_and_update().clone();
@@ -142,8 +190,6 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::model::{Asking, TurnReason, WaitedTool, MAIN, QUESTION_TOOL};
-    use crate::pty::PtyHandle;
-    use std::sync::Arc;
 
     const WORKING: &str = r"\033]7501;state=working\033\\";
     const IDLE: &str = r"\033]7501;state=idle\033\\";
@@ -276,5 +322,31 @@ mod tests {
         assert!(app.interrupt(id).await.is_err());
         shows(&pane, "[ 1b]").await;
         let _ = pane.kill();
+    }
+
+    /// The return is sent again to an agent that did not begin, and to no other.
+    #[tokio::test]
+    async fn a_line_that_was_not_taken_is_sent_again() {
+        let (_a, _, slept) = agent(IDLE, "").await;
+        let (_b, _, took) = agent(IDLE, WORKING).await;
+        let (_c, _, typing) = agent(IDLE, "").await;
+        let (_d, _, silent) = agent("", "").await;
+        // Its first report comes after the line, as from one that is still starting.
+        let (_e, _, late) = agent("", IDLE).await;
+        for pane in [&slept, &took, &typing, &silent, &late] {
+            send_line(pane, "x");
+        }
+        send_line(&took, "/model");
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        typing.write(b"y").unwrap();
+        tokio::time::sleep(BEGUN).await;
+        assert_eq!(keys(&late), 3, "x, its return, and the return again");
+        assert_eq!(keys(&slept), 3, "x, its return, and the return again");
+        assert_eq!(keys(&took), 1 + 1 + 6 + 1);
+        assert_eq!(keys(&typing), 3, "x, its return, and what was typed since");
+        assert_eq!(keys(&silent), 2, "nothing says that one is idle");
+        for pane in [slept, took, typing, silent, late] {
+            let _ = pane.kill();
+        }
     }
 }

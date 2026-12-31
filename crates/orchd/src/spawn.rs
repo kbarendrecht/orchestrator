@@ -2074,7 +2074,7 @@ fn watch_ready(app: Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
             s.pending_prompt.take()
         };
         if let Some(line) = typed {
-            handle.type_and_send(line.as_bytes());
+            crate::state::send_line(&handle, &line);
         }
         app.notify().await;
     });
