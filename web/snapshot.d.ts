@@ -2,6 +2,15 @@
 import type { DiffFile } from "./base.d";
 import type { Agent, Checks, ForgeKind, OwnSkill, PrOutcome, ReviewPlace, ReviewState, StoryOwner, TokenSource, UsageReading, Warning } from "./repo.d";
 
+export type AgentOption = { label: string, description: string, };
+
+/**
+ * One question of [`QUESTION_TOOL`]'s input. Every field may be missing, because
+ * the shape is Claude Code's and a question worded in a newer one is still worth
+ * showing for the part that reads.
+ */
+export type AgentQuestion = { question: string, header: string, multi_select: boolean, options: Array<AgentOption>, };
+
 /**
  * A newer agent build than the one installed.
  */
@@ -21,6 +30,19 @@ agent: Agent, };
  * How to rebuild a torn-down worktree so an archived session can be resumed (§2).
  */
 export type ArchiveState = { "recovery": "recoverable", name: string, branch: string, head_sha: string, } | { "recovery": "transcript_only" };
+
+/**
+ * The agent's own question, as `PermissionRequest` carried it.
+ *
+ * Not an [`Interaction`]: that one is `orch ask`'s, answered through the daemon,
+ * and this one is answered by a key in the pane.
+ */
+export type Asking = { 
+/**
+ * Claude Code's id for this prompt, which tells one question from the next
+ * when both read the same.
+ */
+prompt_id: string | null, questions: Array<AgentQuestion>, };
 
 /**
  * What the snapshot carries.
@@ -1017,6 +1039,11 @@ has_transcript: boolean,
  * terminal renders it; everything else ignores it.
  */
 interaction: Interaction | null, 
+/**
+ * What the agent's own question asks ([`Session::asking`]), which is answered in
+ * the pane and not in the ask box. The row's card says it.
+ */
+asking: Asking | null, 
 /**
  * What is staged and sent for this session's agent, and whether it is waiting
  * in `orch wait`.

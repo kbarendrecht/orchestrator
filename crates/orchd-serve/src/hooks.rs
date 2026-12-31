@@ -91,6 +91,9 @@ pub struct HookPayload {
     /// ([`Pass::prompted`](orchd::model::Pass::prompted)).
     #[serde(default)]
     pub prompt: Option<String>,
+    /// Which prompt a `PermissionRequest` is, the same on its `Notification`.
+    #[serde(default)]
+    pub prompt_id: Option<String>,
 }
 
 /// One entry of `Stop`'s `background_tasks`, as far as the daemon reads it.
@@ -925,6 +928,9 @@ pub async fn permission_request(
     let asked = WaitedTool {
         tool,
         agent: payload.agent_id,
+        asking: question
+            .then(|| Asking::read(payload.tool_input.as_ref(), payload.prompt_id))
+            .flatten(),
     };
     app.with_session(id, |s| {
         s.permission_asked = Some(asked.clone());
@@ -970,7 +976,11 @@ pub async fn notification(
         let (reason, tool) = match kind.as_str() {
             "agent_needs_input" => (TurnReason::AskedAQuestion, None),
             "permission_prompt" => {
-                let own = |tool| WaitedTool { tool, agent: None };
+                let own = |tool| WaitedTool {
+                    tool,
+                    agent: None,
+                    asking: None,
+                };
                 let tool = s
                     .permission_asked
                     .clone()

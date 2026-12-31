@@ -235,6 +235,8 @@ beside the prompt put the row back to `working`, and a subagent's prompt was nev
 lifted by the subagent. A wait held to one tool needs every way out of it: a failed
 command fires `PostToolUseFailure` and no `PostToolUse`, and a refusal with a reason
 fires nothing, so that agent's next tool start ends the wait as well.
+**What a question asks travels on that same wait** (`WaitedTool::asking`), so every
+one of those ways out drops it and none has to be told to. The row's card draws it.
 
 ## Antigravity resumes a conversation in the folder it began in, wherever you start it.
 `agy --conversation <id>` started in another worktree says nothing and goes on editing

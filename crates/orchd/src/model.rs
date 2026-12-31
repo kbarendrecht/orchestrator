@@ -372,6 +372,77 @@ pub struct WaitedTool {
     pub tool: String,
     /// The subagent that called it, `None` for the session's own agent.
     pub agent: Option<String>,
+    /// What it asks, when the tool is [`QUESTION_TOOL`]. Here rather than on the
+    /// session, so it goes wherever the wait goes and nothing has to clear it.
+    pub asking: Option<Asking>,
+}
+
+/// The agent's own question, as `PermissionRequest` carried it.
+///
+/// Not an [`Interaction`]: that one is `orch ask`'s, answered through the daemon,
+/// and this one is answered by a key in the pane.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts")
+)]
+pub struct Asking {
+    /// Claude Code's id for this prompt, which tells one question from the next
+    /// when both read the same.
+    pub prompt_id: Option<String>,
+    pub questions: Vec<AgentQuestion>,
+}
+
+/// One question of [`QUESTION_TOOL`]'s input. Every field may be missing, because
+/// the shape is Claude Code's and a question worded in a newer one is still worth
+/// showing for the part that reads.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts")
+)]
+pub struct AgentQuestion {
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub header: String,
+    #[serde(default, alias = "multiSelect")]
+    pub multi_select: bool,
+    #[serde(default)]
+    pub options: Vec<AgentOption>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(
+    any(test, feature = "test-util"),
+    derive(ts_rs::TS),
+    ts(export, export_to = "snapshot.d.ts")
+)]
+pub struct AgentOption {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+impl Asking {
+    /// Read off the tool's input. `None` when no question is in it, so a shape this
+    /// build cannot read shows the state alone, as it did before.
+    pub fn read(tool_input: Option<&serde_json::Value>, prompt_id: Option<String>) -> Option<Self> {
+        let questions: Vec<AgentQuestion> = tool_input?
+            .get("questions")?
+            .as_array()?
+            .iter()
+            .filter_map(|q| AgentQuestion::deserialize(q).ok())
+            .filter(|q| !q.question.is_empty())
+            .collect();
+        (!questions.is_empty()).then_some(Asking {
+            prompt_id,
+            questions,
+        })
+    }
 }
 
 impl TurnReason {
@@ -1362,6 +1433,18 @@ impl Session {
         });
     }
 
+    /// What the agent's own open question asks. `None` once it is answered, and for
+    /// a wait that is not a question.
+    pub fn asking(&self) -> Option<&Asking> {
+        match self.state {
+            State::YourTurn {
+                reason: TurnReason::AskedAQuestion,
+                ..
+            } => self.waits_on_tool.as_ref()?.asking.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Take over what the terminal title says: the agent waits on you, or no longer
     /// does. Answers whether that moved the state.
     ///
@@ -2069,6 +2152,30 @@ mod tests {
         });
         s.set_state(crate::health::at_rest(Some("red"), TurnReason::Interrupted));
         assert!(s.interrupted);
+    }
+
+    /// The shape is Claude Code's, so a field it drops or adds costs that field and
+    /// not the question, and an input with no question in it is no question.
+    #[test]
+    fn a_question_is_read_as_far_as_it_can_be() {
+        let read = |v: serde_json::Value| Asking::read(Some(&v), Some("p".into()));
+        let full = read(serde_json::json!({ "questions": [
+            { "question": "Which?", "header": "Pick", "multiSelect": true, "new": 1,
+              "options": [{ "label": "A", "description": "a", "preview": "x" }] },
+            { "question": "And?" },
+            { "header": "no words" },
+            "not an object",
+        ]}))
+        .unwrap();
+        assert_eq!(full.prompt_id.as_deref(), Some("p"));
+        assert_eq!(full.questions.len(), 2);
+        assert!(full.questions[0].multi_select);
+        assert_eq!(full.questions[0].options[0].label, "A");
+        assert!(full.questions[1].options.is_empty());
+
+        assert_eq!(read(serde_json::json!({})), None);
+        assert_eq!(read(serde_json::json!({ "questions": "later" })), None);
+        assert_eq!(Asking::read(None, None), None);
     }
 
     /// An interrupted turn is a turn still owed, so the flag the resume nudge reads

@@ -1665,6 +1665,30 @@ try {
   }, null, { timeout: 3000 }).then((h) => h.jsonValue()).catch(() => null)
   check(/^started .+ ago( · waiting .+)?$/.test(since ?? ''),
     `hovering above the state word opens the card, which says when it started, got ${JSON.stringify(since)}`)
+  /* **What the agent asks is in that card**, and a question that arrives under the
+     open card is drawn: only the signature can say the card changed. Put in the
+     page's snapshot only; flow 66 is what says the daemon sends it. */
+  {
+    const asked = await page.evaluate(async (session) => {
+      const core = await import('/js/core.js')
+      const { render } = await import('/js/rail.js')
+      const c = core.activeCheckout()
+      const real = core.snapshotOf(c.path)
+      const put = (/** @type {any} */ extra) => {
+        core.receive(c, { ...real, sessions: real.sessions.map((s) => s.id === session ? { ...s, ...extra } : s) })
+        render()
+        const ask = document.querySelector('.ovcard:not([hidden]) .ovc-ask')
+        return ask && [ask.querySelector('p')?.textContent, ...[...ask.querySelectorAll('li')].map((l) => l.textContent)]
+      }
+      const option = (/** @type {string} */ label) => ({ label, description: '' })
+      const ask = (/** @type {string} */ question) => ({ asking: { prompt_id: 'p',
+        questions: [{ question, header: '', multi_select: false, options: [option('<b>Red</b>'), option('Green')] }] } })
+      return { none: put({}), first: put(ask('Which colour?')), second: put(ask('Which size?')), gone: put({}) }
+    }, await liveRow.getAttribute('data-id'))
+    check(JSON.stringify(asked) === JSON.stringify({ none: null,
+      first: ['Which colour?', '<b>Red</b>', 'Green'], second: ['Which size?', '<b>Red</b>', 'Green'], gone: null }),
+    `the open card says what the agent asks, and stops when it is answered, got ${JSON.stringify(asked)}`)
+  }
   await page.mouse.move(700, 450)
   /* The waiting duration went the same way: the row says *that* it waits, the
      card says how long. Only a start keeps a clock on the row. */

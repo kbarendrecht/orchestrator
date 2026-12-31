@@ -404,13 +404,12 @@ this file, which churned it from every build; that feature is gone.
   stash.
 
   **Build order** (revised 2026-12-31):
-  1. **Keep what the prompt asked, not only which tool asked.** The hook is
-     registered for Claude Code since 2026-12-30 (`hooks::permission_request`)
-     and stores the tool and the agent in `Session::permission_asked`. The
-     question card needs `tool_input.questions` and `prompt_id` beside those, and
-     the snapshot needs to carry them. Useful alone: the rail can say *what* an
-     agent asks. Codex and agy menus are not measured, so their sessions show the
-     state and no buttons.
+  1. **Done (2026-12-31): what a question asks, not only that one was asked.**
+     `Session::asking` holds the questions, their options and the `prompt_id`, the
+     snapshot carries it as `asking`, and the row's card in the rail says it. Read
+     against a real `AskUserQuestion` on 2.1.355. A permission prompt still carries
+     its tool alone, since the phone does not answer one. Codex and agy menus are not
+     measured, so their sessions show the state and no question.
   2. **A `vt100` parser beside `RingBuffer`** in `crates/orchd-base/src/pty.rs`,
      agent ptys only, with the menu scan and its fixture tests. The fixtures are
      recorded rather than written: `claude --model haiku --permission-mode

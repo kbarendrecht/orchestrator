@@ -171,6 +171,15 @@ const payload = (extra) => JSON.stringify({
   ...extra,
 })
 
+/** What `AskUserQuestion` carries, in Claude Code's shape (measured on 2.1.355). */
+const ASKED = {
+  prompt_id: 'e2e-prompt',
+  tool_input: { questions: [{
+    question: 'Which colour?', header: 'Colour', multiSelect: false,
+    options: [{ label: 'Red', description: 'Warm' }, { label: 'Green', description: 'Calm' }],
+  }] },
+}
+
 /** Fire every hook configured for an event, in the form the settings file says.
  *
  *  Awaited, unlike a real hook, and that is deliberate. Claude Code fires these
@@ -184,7 +193,7 @@ const payload = (extra) => JSON.stringify({
  *  Failures are still swallowed: a hook is an observer, and a dead daemon must
  *  not take the session down with it. */
 async function fire(event, tool) {
-  const body = payload(tool && { tool_name: tool })
+  const body = payload(tool && { tool_name: tool, ...(tool === 'AskUserQuestion' && ASKED) })
   for (const group of settings.hooks?.[event] ?? []) {
     // A tool event reaches only the groups whose matcher names the tool.
     if (tool && group.matcher && !group.matcher.split('|').includes(tool)) continue

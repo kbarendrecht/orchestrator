@@ -3683,7 +3683,16 @@ function sinceLine(/** @type {import('../snapshot').SessionView} */ s) {
   return `started ${ageLabel(s.created_ms)} ago` + (waiting ? ` · waiting ${ageLabel(s.waiting_ms)}` : '');
 }
 
-/** The row's card: when it started and how long it waits, then one line per fact
+/** What a session asks you, whichever way it asked: Claude's own question, answered
+ *  in its pane, or `orch ask`, answered in the box over it.
+ *  @param {import('../snapshot').SessionView} s
+ *  @returns {{ question: string, options: string[] }[]} */
+const asksOf = (s) => s.asking ? s.asking.questions.map((q) => ({ question: q.question, options: q.options.map((o) => o.label) }))
+  : s.interaction && s.interaction.answer == null
+    ? [{ question: s.interaction.question, options: s.interaction.options.map((o) => o.label) }]
+  : [];
+
+/** The row's card: when it started and how long it waits, what it asks, then one line per fact
  *  its marks stand for, and only the ones that are true. Each line is the whole answer in a few words; the PR line opens the
  *  PR, the running line the session, and the Stacked and Conflicts lines turn the
  *  card to their own view, which keeps the ladder, the list and their buttons.
@@ -3706,12 +3715,23 @@ function fillRowCard(state, s, mine) {
   const sides = [...partners.map(nameOf), ...(mine.upstream_conflicts.length ? [state.upstream_ref] : [])];
   const files = new Set([...mine.overlaps.map((o) => o.path), ...mine.upstream_conflicts]).size;
   const since = sinceLine(s);
-  const sig = paintSig(['row', railName(s, mine), stateLabel(s, true), stateClass(s), since, inMain, running,
+  const asks = asksOf(s);
+  const sig = paintSig(['row', railName(s, mine), stateLabel(s, true), stateClass(s), since, asks, inMain, running,
     !!s.forked_from, rule?.id, rule?.name, stack, lower, above.length, sides, files, isRecorded(s.id)]);
   if (sig === ovSig) return true;
   ovSig = sig;
   // The PR is said in full on its own line, so the title does not say it twice.
   const card = cardFrame(railName(s, mine), handed ? '' : stateLabel(s, true), since);
+  /* To read, not to press: Claude's own question is answered by a key in its pane,
+     and a button here would type one without seeing which menu is up. */
+  for (const { question, options } of asks) {
+    const ask = card.appendChild(el('div', 'ovc-ask'));
+    ask.appendChild(el('p', '', question));
+    if (options.length) {
+      const list = ask.appendChild(el('ol', ''));
+      for (const o of options) list.appendChild(el('li', '', o));
+    }
+  }
   const lines = card.appendChild(el('div', 'ovc-facts'));
   /** @param {Element} lead @param {string} text @param {string} right @param {(() => void) | null} press */
   const line = (lead, text, right, press, cls = '') => {

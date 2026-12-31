@@ -482,6 +482,9 @@ pub struct SessionView {
     /// What this session is blocked on, waiting for you. The ask box over the
     /// terminal renders it; everything else ignores it.
     pub interaction: Option<Interaction>,
+    /// What the agent's own question asks ([`Session::asking`]), which is answered in
+    /// the pane and not in the ask box. The row's card says it.
+    pub asking: Option<crate::model::Asking>,
     /// What is staged and sent for this session's agent, and whether it is waiting
     /// in `orch wait`.
     pub queue: crate::queue::Counts,
@@ -589,6 +592,7 @@ impl SessionView {
             has_transcript: s.has_conversation(),
             resumable: s.resumable(),
             interaction: s.interaction.clone(),
+            asking: s.asking().cloned(),
             queue,
             refine,
             review,

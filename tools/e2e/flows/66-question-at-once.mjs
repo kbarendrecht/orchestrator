@@ -59,20 +59,34 @@ export async function run(t) {
     await type('ask AskUserQuestion')
     await becomes('the question to show without its notification', 'asked_a_question')
 
+    // And what it asks is there with it, so the row's card can say it.
+    const asking = async () => (await t.session(session)).asking
+    const asked = {
+      prompt_id: 'e2e-prompt',
+      questions: [{
+        question: 'Which colour?', header: 'Colour', multi_select: false,
+        options: [{ label: 'Red', description: 'Warm' }, { label: 'Green', description: 'Calm' }],
+      }],
+    }
+    assert.deepEqual(await asking(), asked)
+
     // The notification still comes, and finds the state already right.
     const { since } = await state()
     await notified()
     assert.deepEqual(await state(), { state: 'your_turn', reason: 'asked_a_question', since },
       'the late notification restarted the wait')
+    assert.deepEqual(await asking(), asked, 'the late notification lost the question')
 
     await type('answer AskUserQuestion')
     await becomes('the answer to put it back to work', 'working')
+    assert.equal(await asking(), null, 'an answered question is still shown')
 
     // An escape is followed by no hook at all.
     await type('ask AskUserQuestion')
     await becomes('the second question to show', 'asked_a_question')
     pane.send('\x1b')
     await becomes('the escape to interrupt it', 'interrupted')
+    assert.equal(await asking(), null, 'an escaped question is still shown')
   } finally {
     t.hold(false)
     pane.close()
