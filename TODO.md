@@ -170,7 +170,8 @@ this file, which churned it from every build; that feature is gone.
     session list: checkouts, sessions, open questions, PRs), `orchd.answer` (an
     ask-box option, with text when the option is `free`), `orchd.choose` (an option
     of Claude's own question), `orchd.send` (a line to a session that is not
-    blocked), `orchd.start` (a new session, in a worktree or in main),
+    blocked), `orchd.interrupt` (stop the turn), `orchd.start` (a new session, in a
+    worktree or in main),
     `orchd.thread` and `orchd.draft` (below), and `orchd.subscribe` (the browser's
     push subscription).
   - **A line sent to a blocked session is refused, and the phone is told why.**
@@ -182,6 +183,13 @@ this file, which churned it from every build; that feature is gone.
     rare. orchd does not set the mode, Claude Code's own settings do, so one can
     still come: the session shows its state, the chat says to answer it at the
     desktop, and nothing is sendable.
+  - **A working agent can be stopped from the phone** (2026-12-31, from reading
+    Happy's app). One `Esc` on the pty, only while the session is `Working`, and then
+    `ws::note_interrupt`, which today hears it only from a pane's socket. Checked
+    when the byte is written and not when the phone asked: a second `Esc` at an idle
+    prompt opens the rewind picker (`api::rewind_session`). A line that was queued
+    goes in after the stop, as it does on the desktop. Not measured: `Esc` with a
+    draft in the prompt box, and agy.
   - **There is no fix-PR verb**, nor any other button that starts a run. A failing
     PR is a chat, and a suggested reply is the short way to ask.
   - **A session starts from the phone** (decided 2026-12-31): `+ Worktree` and
@@ -189,8 +197,10 @@ this file, which churned it from every build; that feature is gone.
     `/api/session` start one but take no first message, though
     `spawn_worktree_session_with` under the first already has a `prompt`. The phone
     writes the message first and `orchd.start` carries both, so a session nobody
-    wrote to is never made. Main takes one session, so `+ Main` is refused by name
-    while it has one.
+    wrote to is never made. **The test is that the agent got it**, read back from
+    `UserPromptSubmit` and not from the start's answer: Happy has an open report of
+    a new session that ignored its first message (`slopus/happy` #349).
+    Main takes one session, so `+ Main` is refused by name while it has one.
   - A Web Push from the host when a session goes blocked or done, and only when you
     are away from the desktop: its window unfocused, or no input for two minutes.
     It says the session's name and its state, never the question.
@@ -202,7 +212,8 @@ this file, which churned it from every build; that feature is gone.
   is not designed: an account is one master secret, so sharing it shares
   everything.
   - **The host is the only copy.** Every device draws what the host says, so there
-    is nothing to merge. Conversation text and drafts travel by RPC only, which
+    is nothing to merge. What a phone keeps (below) is a cache of it, replaced by the
+    host's page and never sent back. Conversation text and drafts travel by RPC only, which
     the relay passes on and does not store; the machine's state holds the revision
     number and nothing else.
   - **The conversation is on the phone**, which reverses "not the transcript".
@@ -247,6 +258,13 @@ this file, which churned it from every build; that feature is gone.
     is a database write. The relay lets any socket register a method, so each
     device registers `<device id>:orchd.changed` and the host calls it. Read in
     `rpcHandler.ts`, not run yet.
+  - **Coming back to the app reads the open conversation again.** A phone suspends
+    the socket in the background, and a change sent meanwhile is lost: Happy's app
+    refreshed its list and not the open chat, and people missed messages (#1308). So
+    on `visibilitychange` and on every reconnect the PWA asks for the snapshot and
+    for the open thread, from the last block it has.
+  - **A device counts as having a session in front only while its page is visible.**
+    The same report: a socket that merely existed held back the push.
 
   **The two screens (mockup agreed 2026-12-31).** They replace the brief of
   2026-11-13, an inbox ordered by need whose rows opened into cards: seen on a
@@ -265,6 +283,23 @@ this file, which churned it from every build; that feature is gone.
     agent's words are plain text, a tool call is one line that opens, an edit shows
     its diff. A question is a card in the chat with numbered options. A line sent
     while the agent works is shown as queued and can be taken back.
+  - **A finished turn is folded**: its steps sit behind one line, "Worked for 6m",
+    with the final answer under it. A turn that still runs, or waits on a question,
+    is drawn in full, because that is what you came to see.
+  - **The send button is Stop** while the agent works and the field is empty. It
+    ignores a press within 0.8s of a send, or a double tap on Send stops the agent
+    it just wrote to. It says "Stopping" until the state moves.
+  - **What you type survives the app being closed**, per session, and so does a new
+    session you wrote for and did not start. A new one with nothing written is gone
+    when you leave it.
+  - **One page per session.** A push for the session on screen changes nothing, one
+    for another replaces it, and one that starts the app puts the list underneath, so
+    one back always reaches the list. Happy stacks a copy per push (#1901).
+  - **The newest page of each conversation is kept on the phone** (IndexedDB), which
+    is what makes "everything readable" below true. It sits beside the master secret,
+    so encrypting it with that would protect nothing: the phone's own lock is the
+    protection, and the settings have "Remove chats from this phone". Browsers may
+    evict it, so a chat that is not there says so instead of looking empty.
   - **The chat's header is two lines**: the project's badge and the session's name,
     and under it the dot, the folder and the PR's number. The state in words, the
     project and the branch are behind a press on it. The back arrow carries an
@@ -272,7 +307,7 @@ this file, which churned it from every build; that feature is gone.
   - **Suggested replies** (below) are full-width rows above the message field, all
     of them visible. They go while you type and come back when the field is empty.
   - **States**: not paired; the host offline ("the desktop is closed", with the last
-    contact, everything readable and nothing sendable); a line pending until the
+    contact, what the phone kept readable and nothing sendable); a line pending until the
     host confirms, and kept in the chat with a way to send it again when it does
     not. Ranges: up to about 30 sessions over one to four checkouts; a question can
     be long and carry a diff.
@@ -384,8 +419,9 @@ this file, which churned it from every build; that feature is gone.
      each menu is up, once more with `CLAUDE_CODE_NO_FLICKER=1`, and once after
      the prompt is answered (no menu). None are kept yet. The trust prompt of a
      new directory now has "No, exit" selected, so Enter alone quits.
-  3. **A child route, `choose`**, which checks the menu on screen before it sends a
-     key. `/tell` already queues for a working session and wakes
+  3. **Two child routes, `choose` and `interrupt`**. The first checks the menu on
+     screen before it sends a key; the second needs no parser and can come alone.
+     `/tell` already queues for a working session and wakes
      a sleeping one, and `type_user_turn` refuses a blocked one by name; what it
      gains is the stash around a draft, one write per line, and the refusal of a
      second answer. Those three are faults on the desktop alone, so they come first
@@ -407,7 +443,8 @@ this file, which churned it from every build; that feature is gone.
      `happy-server-self-host` on loopback, not only a fake.
   7. **The PWA**, to the two screens above. Static files on GitHub Pages, an origin
      apart from the relay's, where Happy's old web client is. Android and iOS from
-     the start.
+     the start. The mockup's own checks are the list to start its tests from: a
+     double tap on Send, a draft over a closed app, three pushes and one back.
   8. **Web Push from the host**, on blocked and on done, when you are away and no
      device has that session in front. iOS allows it only for a PWA on the home screen.
 
@@ -419,8 +456,12 @@ this file, which churned it from every build; that feature is gone.
   Before the public relay is offered to anybody else: the issue on
   `slopus/happy` described above.
 
-  Not in it: images, opening a project that is not open on the desktop, and running
-  with the window closed.
+  Later, both seen in Happy: a photo or a screenshot sent from the phone, which its
+  users ask for too, and completing slash commands.
+
+  Not in it: voice, since a phone's keyboard dictates; model and permission menus;
+  opening a project that is not open on the desktop; and running with the window
+  closed.
 
   **Later, the window.** Herdr is what surviving it costs: a server process apart
   from the UI. Here that is the host as a background service the app attaches to,
