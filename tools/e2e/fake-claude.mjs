@@ -240,7 +240,7 @@ async function turn(text) {
      Absent, as it is for every other flow, this is one `existsSync` per turn. */
   await held()
   await new Promise((r) => setTimeout(r, 60))
-  append({ type: 'assistant', sessionId, message: { role: 'assistant', content: 'ok' } })
+  append({ type: 'assistant', sessionId, message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } })
   await fire('Stop')
 }
 

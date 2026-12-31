@@ -148,6 +148,7 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   state.rs        the daemon's owned state, reconcile, durable writes; state/ holds
                   its parts: view (the snapshot), stack, main_claim, inbox, keys, session_prs
   store.rs        session record persistence, orphan reaping
+  thread.rs       a transcript read as a chat, a page at a time
   spawn.rs        session / worktree / process spawning
   elsewhere.rs    orch new --project: find another checkout through the host and
                   start the session there, after the person said yes

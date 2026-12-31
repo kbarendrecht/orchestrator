@@ -429,6 +429,11 @@ this file, which churned it from every build; that feature is gone.
      suggested replies come with the sender, since that is what decides whether to
      ask for them. The desktop page is their first client, so two browser windows on
      one `orchd --host` prove this with no relay.
+     **The conversation is done (2026-12-31)**: `GET /api/session/:id/thread` and
+     `/thread/tool`, in `crates/orchd/src/thread.rs`, for all three agents. A place is a
+     byte offset in the transcript. Measured on the largest one here, 55 MB: 11 pages of
+     at most 31 KB, and the newest in 55 ms in a debug build. Not done: a turn that a
+     rewind took back is still shown.
      **The draft needs a `vt100` parser beside `RingBuffer`** in
      `crates/orchd-base/src/pty.rs`, agent ptys only, to read what is in the prompt
      box, for sharing it and for the stash around a line. Its fixtures are recorded

@@ -2010,6 +2010,90 @@ pub async fn tell_session(
 }
 
 #[derive(Deserialize)]
+pub struct ThreadQuery {
+    /// Whose offsets the other two are ([`crate::thread::Page::of`]).
+    pub of: Option<String>,
+    pub before: Option<u64>,
+    pub after: Option<u64>,
+}
+
+/// A page of what was said in a session ([`crate::thread`]): the newest, the one before
+/// an offset, or what came after one.
+pub async fn thread(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<ThreadQuery>,
+) -> ApiResult<crate::thread::Page> {
+    let at = q.before.or(q.after).is_some();
+    let path = transcript_of(&app, id, at.then_some(q.of.as_deref())).await?;
+    let read = move || match q.after {
+        Some(at) => crate::thread::after(&path, at),
+        None => crate::thread::before(&path, q.before),
+    };
+    Ok(Json(
+        crate::proc::run_blocking("reading the conversation", read).await??,
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct ThreadToolQuery {
+    pub of: Option<String>,
+    /// The offset of the block the call is in.
+    pub at: u64,
+    pub tool: String,
+}
+
+/// One tool call of [`thread`], with its input and its output.
+pub async fn thread_tool(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<ThreadToolQuery>,
+) -> ApiResult<crate::thread::Opened> {
+    let path = transcript_of(&app, id, Some(q.of.as_deref())).await?;
+    let read = move || crate::thread::tool(&path, q.at, &q.tool);
+    let opened = crate::proc::run_blocking("reading a tool call", read).await??;
+    Ok(Json(opened.ok_or_else(|| {
+        Refusal::Missing("there is no such tool call there".into())
+    })?))
+}
+
+/// The transcript of a session, or of a conversation this daemon never started.
+///
+/// `of` is the conversation an offset was given for, when there is an offset. Another one
+/// is refused, because the offset is a place in a file that is no longer the session's.
+async fn transcript_of(
+    app: &AppState,
+    id: Uuid,
+    of: Option<Option<&str>>,
+) -> Result<std::path::PathBuf, ApiError> {
+    let path = {
+        let inner = app.inner.read().await;
+        match inner.sessions.get(&id) {
+            Some(s) => {
+                let recorded = s.archived_transcript.as_deref().filter(|p| p.exists());
+                let recorded = recorded.or(s.transcript_path.as_deref());
+                crate::store::transcript_file(s.id, &s.cwd, recorded)
+            }
+            None => {
+                let outside = inner.external.iter().find(|c| c.id == id);
+                Some(
+                    outside
+                        .ok_or_else(|| crate::state::no_such_session(id))?
+                        .transcript
+                        .clone(),
+                )
+            }
+        }
+    };
+    let path =
+        path.ok_or_else(|| Refusal::Missing("nothing was said in that session yet".into()))?;
+    if of.is_some_and(|of| of != Some(crate::thread::name(&path).as_str())) {
+        return Err(Refusal::Busy("that session is in another conversation now".into()).into());
+    }
+    Ok(path)
+}
+
+#[derive(Deserialize)]
 pub struct ChooseBody {
     /// Which question, from the session's `asking`.
     pub question: Uuid,

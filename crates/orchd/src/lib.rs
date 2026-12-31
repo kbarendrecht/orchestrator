@@ -54,6 +54,7 @@ pub mod store;
 // an ordinary dependency and cannot see a `cfg(test)` module.
 #[cfg(any(test, feature = "test-util"))]
 pub mod testutil;
+pub mod thread;
 pub mod triage;
 pub mod trigger;
 pub mod trigger_api;

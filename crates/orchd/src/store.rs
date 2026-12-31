@@ -1611,6 +1611,11 @@ fn speaker(v: &serde_json::Value) -> &'static str {
     }
 }
 
+/// Whether a Codex user message is the context Codex puts ahead of yours.
+pub(crate) fn codex_context(text: &str) -> bool {
+    text.starts_with("<environment_context>") || text.starts_with("# AGENTS.md instructions")
+}
+
 fn spoken_text(v: &serde_json::Value) -> Vec<&str> {
     let kind = v.get("type").and_then(|t| t.as_str()).unwrap_or_default();
     // A Codex rollout says it as a `response_item` message, whose user turns
@@ -1639,10 +1644,7 @@ fn spoken_text(v: &serde_json::Value) -> Vec<&str> {
                         )
                     })
                     .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
-                    .filter(|t| {
-                        !t.starts_with("<environment_context>")
-                            && !t.starts_with("# AGENTS.md instructions")
-                    })
+                    .filter(|t| !codex_context(t))
                     .collect()
             })
             .unwrap_or_default();
