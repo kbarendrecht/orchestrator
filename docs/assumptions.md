@@ -339,6 +339,19 @@ worktree asks again about a folder the user already trusted.
 `launch::session_env` sets it, and versions before 1.6.6 ignore any other value. *Kind:* Antigravity's behaviour.
 *Breaks:* mise goes on naming the version it installed while another one runs.
 
+**42. What was said is in the transcript in shapes nobody documents.** `thread.rs` reads
+a prompt, an answer, a tool call and its result out of all three agents' files, and tells
+your prompt from one the program made by `origin`, `isMeta` and the tag it opens with.
+Measured on Claude Code 2.1.355, Codex 0.166.0 and Antigravity 1.6.7. *Kind:* each
+agent's behaviour. *Breaks:* quietly. A record in a new shape is missing from the chat, or
+the program's words are shown as yours; the terminal still has everything.
+
+**43. A note goes with a prompt as a step to inject, and in no other form.** The answer to
+`PreInvocation` is `{"injectSteps":[{"systemMessage":{"systemMessage":"…"}}]}`. `agy` parses
+it strictly, so `additionalContext`, which the other two read, makes it drop the whole
+answer. `agy::answer` translates. *Kind:* documented in the CLI's own help, and measured on
+1.6.7. *Breaks:* silently. The daemon counts the session as told and the agent never was.
+
 ## What this repo happens to do, and another will not
 
 Named separately because these look structural and are not: worktrees under
@@ -349,10 +362,3 @@ main, and a `.plan` directory shared back to main by symlink.
 
 The failure this section is written for is not a crash. It is a feature that works
 everywhere it was tried and means nothing elsewhere.
-
-**42. What was said is in the transcript in shapes nobody documents.** `thread.rs` reads
-a prompt, an answer, a tool call and its result out of all three agents' files, and tells
-your prompt from one the program made by `origin`, `isMeta` and the tag it opens with.
-Measured on Claude Code 2.1.355, Codex 0.166.0 and Antigravity 1.6.7. *Kind:* each
-agent's behaviour. *Breaks:* quietly. A record in a new shape is missing from the chat, or
-the program's words are shown as yours; the terminal still has everything.

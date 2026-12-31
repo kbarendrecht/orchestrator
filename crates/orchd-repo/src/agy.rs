@@ -136,12 +136,21 @@ fn tool(p: &Value) -> (&str, Value) {
     }
 }
 
-/// The daemon's answer to a hook, in `agy`'s words. Only a refusal has any: the daemon
-/// hands an `agy` session no note this way (`take_inbox_for_hook`).
+/// The daemon's answer to a hook, in `agy`'s words: a refusal, or a note that goes with
+/// your prompt. The daemon hands an `agy` session no other note this way
+/// (`take_inbox_for_hook`).
+///
+/// `agy` reads the answer strictly, so one key it does not know, `additionalContext` for
+/// one, makes it drop the whole of it with nothing said to anybody.
 pub fn answer(said: &Value) -> Value {
     let out = |k: &str| said.pointer(&format!("/hookSpecificOutput/{k}"));
     if out("permissionDecision") == Some(&json!("deny")) {
         return deny(out("permissionDecisionReason").and_then(Value::as_str));
+    }
+    if out("hookEventName") == Some(&json!("UserPromptSubmit")) {
+        if let Some(note) = out("additionalContext") {
+            return json!({ "injectSteps": [{ "systemMessage": { "systemMessage": note } }] });
+        }
     }
     json!({})
 }
@@ -265,6 +274,20 @@ fn trust(saved: &[String], cwd: &Path, main: &Path) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_goes_with_your_prompt_and_with_nothing_else() {
+        let said = |event: &str| {
+            answer(&json!({ "hookSpecificOutput": {
+                "hookEventName": event, "additionalContext": "mind a.rs",
+            }}))
+        };
+        assert_eq!(
+            said("UserPromptSubmit"),
+            json!({ "injectSteps": [{ "systemMessage": { "systemMessage": "mind a.rs" } }] })
+        );
+        assert_eq!(said("PostToolUse"), json!({}));
+    }
 
     #[test]
     fn a_worktree_is_trusted_once_its_main_checkout_is() {
