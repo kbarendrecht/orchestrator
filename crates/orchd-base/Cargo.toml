@@ -23,6 +23,8 @@ publish = false
 
 [dependencies]
 anyhow = { workspace = true }
+# The text in an agent's status report is base64. Already in the tree.
+base64 = "0.22"
 bytes = "1"
 libc = "0.2"
 portable-pty = "0.9"

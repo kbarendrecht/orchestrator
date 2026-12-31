@@ -20,7 +20,7 @@
 // Bare keys while it is up: ←→ a step back or on, a digit or Enter for a row of the box,
 // ↑↓ to mark another row, PageUp and PageDown to scroll. Esc goes to the agent.
 
-import { turnIn, foldPane, $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, stillMotion, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
+import { awaitsAnswer, turnIn, foldPane, $, activeCheckout, callOn, checkoutOf, currentSession, EASE_OUT, stillMotion, el, getOn, icon, isArchived, isStopped, reason, safeHref, setSelected, snapshotFor, toast } from './core.js';
 import { langFor, lineTokens, paintRanges } from './source.js';
 import { chartEl } from './chart.js';
 import { figureIn, fitAll, pictureFor, showAnswer } from './picture.js';
@@ -929,7 +929,7 @@ function draft(/** @type {HTMLElement} */ col, /** @type {Board} */ b, /** @type
 
 /** The agent asks in its own terminal, which this pane covers. */
 const asksInTerminal = (/** @type {SessionView} */ s) =>
-  s.state.state === 'your_turn' && !s.interaction && (s.state.reason === 'asked_a_question' || s.state.reason === 'needs_permission');
+  !s.interaction && awaitsAnswer(s);
 
 /** The one box every page ends in: what it wants from you, and a numbered row for each way
  *  on. One press on a row does it. `calm` when nothing waits on an answer. */

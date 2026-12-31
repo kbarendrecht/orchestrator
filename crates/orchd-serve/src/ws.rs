@@ -10,7 +10,6 @@ use serde::Deserialize;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use orchd::model::{State as SessionState, TurnReason};
 use orchd::pty::PtyHandle;
 use orchd::state::AppState;
 
@@ -203,50 +202,6 @@ fn to_pty(data: &[u8], agent: bool) -> std::borrow::Cow<'_, [u8]> {
     }
 }
 
-/// Move a session off `Working` because you just cut its turn short.
-///
-/// **The only signal there is.** Claude Code's `Stop` hook does not fire on a user
-/// interrupt, and the `idle_prompt` notification did not arrive either — so without
-/// this the session sits in `Working` until it happens to finish a *later* turn, and
-/// a conversation you abandoned mid-thought sits there for good. The pane is where
-/// the escape is typed, so the pane is where the daemon can know.
-///
-/// **And out of a question or a permission prompt.** An escape there rejects the
-/// tool and interrupts the turn, and then no hook fires: `PostToolUse` skips a
-/// rejected tool and `Stop` skips an interrupt. The session sat on "needs
-/// permission" until your next prompt. An escape at the plain prompt dismisses
-/// something and is not a turn ending, so `Ready` and a finished turn stay.
-pub(crate) async fn note_interrupt(app: &Arc<AppState>, id: Uuid) {
-    {
-        let mut inner = app.inner.write().await;
-        match inner.sessions.get_mut(&id) {
-            Some(s)
-                if matches!(
-                    s.state,
-                    SessionState::Working
-                        | SessionState::YourTurn {
-                            reason: TurnReason::AskedAQuestion | TurnReason::NeedsPermission,
-                            ..
-                        }
-                ) =>
-            {
-                // The wait was on the tool the escape just rejected.
-                s.waits_on_tool = None;
-                s.set_state(SessionState::YourTurn {
-                    since: std::time::SystemTime::now(),
-                    reason: TurnReason::Interrupted,
-                })
-            }
-            _ => return,
-        }
-    }
-    app.notify().await;
-    // An escaped turn sends no `Stop`, so this is the only moment it is known to
-    // be over, and a message that waited for it goes in now.
-    app.deliver_inbox(id).await;
-    app.tell_unread_soon(id);
-}
-
 async fn pty_loop(
     app: Arc<AppState>,
     session: Option<Uuid>,
@@ -337,7 +292,7 @@ async fn pty_loop(
                     let _ = writer.write(&to_pty(&data, session.is_some()));
                     told = told || tell_typed(&app, session, &data).await;
                     if let Some(id) = session.filter(|_| is_interrupt(&data)) {
-                        note_interrupt(&app, id).await;
+                        orchd::spawn::note_interrupt(&app, id).await;
                     }
                 }
                 Some(Ok(Message::Text(text))) => {
@@ -350,7 +305,7 @@ async fn pty_loop(
                             let _ = writer.write(&to_pty(text.as_bytes(), session.is_some()));
                             told = told || tell_typed(&app, session, text.as_bytes()).await;
                             if let Some(id) = session.filter(|_| is_interrupt(text.as_bytes())) {
-                                note_interrupt(&app, id).await;
+                                orchd::spawn::note_interrupt(&app, id).await;
                             }
                         }
                     }

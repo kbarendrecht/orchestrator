@@ -170,50 +170,17 @@ pub fn is_refusal(line: &str) -> bool {
 /// It says so in the terminal title and in no hook: `⚑ 1 needs you` starts the title
 /// for a permission prompt and a question alike, and goes when it is answered.
 #[derive(Default)]
-pub struct WaitTitle {
-    /// A title that has begun and not ended, since a read may end inside one.
-    partial: Vec<u8>,
-}
+pub struct WaitTitle(orchd_base::osc::Oscs);
 
 impl WaitTitle {
-    /// How long an unfinished title is kept before it is taken for something else.
-    const LONGEST: usize = 4096;
-
     /// What the last whole title in `bytes` says, or `None` when there is none.
     pub fn read(&mut self, bytes: &[u8]) -> Option<bool> {
-        self.partial.extend_from_slice(bytes);
         let mut said = None;
-        let mut rest = self.partial.as_slice();
-        loop {
-            let Some(esc) = rest.iter().position(|b| *b == 0x1b) else {
-                rest = &[];
-                break;
-            };
-            rest = rest.get(esc..).unwrap_or_default();
-            match rest.get(1) {
-                None => break,
-                Some(b']') => {}
-                Some(_) => {
-                    rest = rest.get(1..).unwrap_or_default();
-                    continue;
-                }
-            }
-            let body = rest.get(2..).unwrap_or_default();
-            let Some(end) = body.iter().position(|b| matches!(b, 0x07 | 0x1b)) else {
-                break;
-            };
-            let osc = body.get(..end).unwrap_or_default();
+        self.0.read(bytes, |osc| {
             if let Some(title) = osc.strip_prefix(b"2;").or(osc.strip_prefix(b"0;")) {
                 said = Some(title.starts_with("⚑".as_bytes()));
             }
-            // The terminator stays: an escape there may open the next sequence.
-            rest = body.get(end..).unwrap_or_default();
-        }
-        self.partial = if rest.len() > Self::LONGEST {
-            Vec::new()
-        } else {
-            rest.to_vec()
-        };
+        });
         said
     }
 }
@@ -418,11 +385,6 @@ mod tests {
         assert_eq!(t.read(b"\x1b]2;Antigravity CLI\x1b\\"), Some(false));
         let both = [up, b"\x1b]2;\x07"].concat();
         assert_eq!(t.read(&both), Some(false), "the last one counts");
-        assert_eq!(
-            t.read(&[b"\x1b]2;".as_slice(), &[b'x'; 5000]].concat()),
-            None
-        );
-        assert!(t.partial.is_empty(), "an endless title is let go");
     }
 
     #[test]

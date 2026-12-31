@@ -852,6 +852,7 @@ async fn tool_used(app: Arc<AppState>, id: Uuid, payload: HookPayload) {
             let lifts = match s.state {
                 State::YourTurn { reason, .. } if reason != TurnReason::Interrupted => {
                     match &s.waits_on_tool {
+                        _ if s.said_wait.is_some() => false,
                         // One said in the title ends there too (`spawn::watch_waits`).
                         _ if reason.awaits_an_answer() && s.agent.waits_in_its_title() => false,
                         Some(waited) if reason.awaits_an_answer() => {
@@ -1007,7 +1008,7 @@ pub async fn notification(
 
 /// Codex's `Interrupt`: the turn you cut short, said by the agent itself.
 ///
-/// The pane's escape already says it ([`crate::ws::note_interrupt`]), and both
+/// The pane's escape already says it ([`orchd::spawn::note_interrupt`]), and both
 /// arrive for one escape. That is safe because the move is into `Interrupted`,
 /// which is not a state it moves from, so whichever lands second finds nothing to do.
 pub async fn interrupt(
@@ -1016,7 +1017,7 @@ pub async fn interrupt(
     Json(payload): Json<HookPayload>,
 ) -> HookResult {
     if let Some(id) = session_of(&headers, &payload) {
-        crate::ws::note_interrupt(&app, id).await;
+        orchd::spawn::note_interrupt(&app, id).await;
     }
     ok()
 }
@@ -1506,6 +1507,7 @@ async fn lift_on_a_new_tool(app: &Arc<AppState>, id: uuid::Uuid, agent: Option<&
             return;
         };
         let over = match &s.waits_on_tool {
+            _ if s.said_wait.is_some() => false,
             Some(waited) if reason.awaits_an_answer() => waited.agent.as_deref() == agent,
             _ => reason == TurnReason::Interrupted && agent.is_none(),
         };
@@ -1843,7 +1845,7 @@ fn push_guard_command(
 /// because Codex runs command hooks only and hands them Claude Code's payloads.
 /// What differs is the events. `Notification` does not exist, and
 /// `PermissionRequest` is the permission prompt it stood for. `Interrupt` does
-/// exist, which Claude Code never told the daemon about (`ws::note_interrupt`).
+/// exist, which Claude Code never told the daemon about (`spawn::note_interrupt`).
 /// And `SessionStart` arrives with the first prompt rather than before it, which
 /// is why a Codex session's first prompt is its argv
 /// ([`orchd::agent::Agent::hooks_wait_for_a_prompt`]).
@@ -3185,7 +3187,7 @@ mod tests {
             "Claude needs your permission to use Question",
         )
         .await;
-        crate::ws::note_interrupt(&app, id).await;
+        orchd::spawn::note_interrupt(&app, id).await;
         assert_eq!(
             reason().await,
             Some(TurnReason::Interrupted),
@@ -3199,7 +3201,7 @@ mod tests {
             Some(TurnReason::NeedsPermission),
             "a Bash prompt is a permission"
         );
-        crate::ws::note_interrupt(&app, id).await;
+        orchd::spawn::note_interrupt(&app, id).await;
         assert_eq!(
             reason().await,
             Some(TurnReason::Interrupted),
@@ -3213,7 +3215,7 @@ mod tests {
             })
         })
         .await;
-        crate::ws::note_interrupt(&app, id).await;
+        orchd::spawn::note_interrupt(&app, id).await;
         assert_eq!(
             reason().await,
             Some(TurnReason::TurnComplete),
@@ -3798,7 +3800,7 @@ mod tests {
         let _ = pre_edit(AxState(app.clone()), headers.clone(), Json(run)).await;
         title(true).await;
         assert_eq!(reason().await, Some(TurnReason::NeedsPermission));
-        crate::ws::note_interrupt(&app, id).await;
+        orchd::spawn::note_interrupt(&app, id).await;
         title(false).await;
         assert_eq!(reason().await, Some(TurnReason::Interrupted));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3817,7 +3819,7 @@ mod tests {
         ("send-message", &["claude"]),
         // Called by another project's daemon, not by an agent.
         ("wake-by-name", &[]),
-        // Neither of the others says it was interrupted (`ws::note_interrupt`).
+        // Neither of the others says it was interrupted (`spawn::note_interrupt`).
         ("interrupt", &["codex"]),
         // Nor that the process ended, and Antigravity does not either: the pty does
         // (`spawn::watch_session_exit`).

@@ -1683,10 +1683,11 @@ try {
       const option = (/** @type {string} */ label) => ({ label, description: '' })
       const ask = (/** @type {string} */ question) => ({ asking: { prompt_id: 'p',
         questions: [{ question, header: '', multi_select: false, options: [option('<b>Red</b>'), option('Green')] }] } })
-      return { none: put({}), first: put(ask('Which colour?')), second: put(ask('Which size?')), gone: put({}) }
+      return { none: put({}), first: put(ask('Which colour?')), second: put(ask('Which size?')), wants: put({ wants: 'approve Bash: touch x' }), gone: put({}) }
     }, await liveRow.getAttribute('data-id'))
     check(JSON.stringify(asked) === JSON.stringify({ none: null,
-      first: ['Which colour?', '<b>Red</b>', 'Green'], second: ['Which size?', '<b>Red</b>', 'Green'], gone: null }),
+      first: ['Which colour?', '<b>Red</b>', 'Green'], second: ['Which size?', '<b>Red</b>', 'Green'],
+      wants: ['approve Bash: touch x'], gone: null }),
     `the open card says what the agent asks, and stops when it is answered, got ${JSON.stringify(asked)}`)
   }
   await page.mouse.move(700, 450)

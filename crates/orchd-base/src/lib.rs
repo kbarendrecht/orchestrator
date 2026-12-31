@@ -21,6 +21,7 @@ pub mod guard;
 pub mod headroom;
 pub mod install;
 pub mod model;
+pub mod osc;
 pub mod proc;
 pub mod pty;
 pub mod secret;

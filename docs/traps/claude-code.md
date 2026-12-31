@@ -238,6 +238,26 @@ fires nothing, so that agent's next tool start ends the wait as well.
 **What a question asks travels on that same wait** (`WaitedTool::asking`), so every
 one of those ways out drops it and none has to be told to. The row's card draws it.
 
+## An agent reports its state to the terminal, and orchd is the terminal.
+`OSC 7501`, the Program Status Protocol, read by `osc.rs` in the pty's reader thread and
+taken over by `Session::agent_says`. It says the two things no hook does: a prompt was
+approved, 0.02s after the key, and a turn was escaped, within 0.1s. Measured on
+2026-12-31 with Claude Code 2.1.355, Codex 0.166.0 and Antigravity 1.6.7.
+**Claude Code sends nothing until the terminal has answered its question, and the answer
+must come before the one to `CSI c`.** It asks both at once, and a device answer that is
+first counts as a no. The page's xterm gives that one, so the reader thread answers
+before any client has the bytes. Codex reports without asking. Inside tmux Claude Code
+does not use it, so a probe needs a pty of its own.
+**A command another hook approves is reported blocked as well**, for 30 ms. So a prompt
+is a wait only once it has stood for `spawn::BLOCKED_SETTLE`.
+**The hooks keep the start and the end of a turn**, because `Stop` does more than move
+the state and a report would race it. `idle` ends a turn only straight after `working` or
+`blocked`: a finished turn says `done`. A wait that a report started, a report ends, so
+the rule about tools above holds only for an agent that does not report.
+A report with an `id` is about a subagent and is skipped; a subagent's *prompt* is
+reported for the session itself. Codex sends no words with a prompt. Not measured: what
+Codex says when a turn fails, and a question in Codex.
+
 ## Antigravity resumes a conversation in the folder it began in, wherever you start it.
 `agy --conversation <id>` started in another worktree says nothing and goes on editing
 the first one. A swap or a move is a resume in another folder, so it would have looked

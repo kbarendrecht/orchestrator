@@ -1045,6 +1045,10 @@ interaction: Interaction | null,
  */
 asking: Asking | null, 
 /**
+ * What the agent's status report says it waits for ([`Session::wants`]).
+ */
+wants: string | null, 
+/**
  * What is staged and sent for this session's agent, and whether it is waiting
  * in `orch wait`.
  */
@@ -1374,7 +1378,7 @@ export type TriggerKind = "pr.opened" | "pr.checks_red" | "pr.needs_you" | "pr.c
  * actually gates progress is Claude finishing a turn (§2). A completed turn is
  * not a quiet success, it is an idle agent.
  */
-export type TurnReason = "turn_complete" | "asked_a_question" | "needs_permission" | "ready" | "interrupted";
+export type TurnReason = "turn_complete" | "asked_a_question" | "needs_permission" | "needs_sign_in" | "ready" | "interrupted";
 
 /**
  * A release newer than what is running.

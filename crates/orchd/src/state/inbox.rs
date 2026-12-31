@@ -448,6 +448,9 @@ fn pty_for_a_turn(
             crate::model::TurnReason::NeedsPermission => {
                 anyhow::bail!("{name} is waiting on a permission prompt; answer that first")
             }
+            crate::model::TurnReason::NeedsSignIn => {
+                anyhow::bail!("{name} has to be signed in; do that in its pane first")
+            }
             crate::model::TurnReason::AskedAQuestion => {
                 anyhow::bail!("{name} is asking you something; answer that first")
             }

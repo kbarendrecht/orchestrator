@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::locate::{locate_pr, Located, PrPlace};
 use crate::model::*;
+use crate::osc::Status;
 use crate::pty::{PtyHandle, DEFAULT_SIZE};
 use crate::state::AppState;
 
@@ -413,14 +414,7 @@ pub(crate) async fn insert_and_spawn(
 /// the respawn is a different one.
 fn at_rest(state: &State) -> Option<State> {
     match state {
-        State::YourTurn { reason, .. }
-            if !matches!(
-                reason,
-                TurnReason::AskedAQuestion | TurnReason::NeedsPermission
-            ) =>
-        {
-            Some(state.clone())
-        }
+        State::YourTurn { reason, .. } if !reason.awaits_an_answer() => Some(state.clone()),
         _ => None,
     }
 }
@@ -596,6 +590,7 @@ impl Carried {
             approval_ask: _,
             waits_on_tool: _,
             permission_asked: _,
+            said_wait: _,
             last_tool: _,
             prompted_pass: _,
             edit_warned: _,
@@ -2012,6 +2007,7 @@ pub(crate) async fn started(app: &Arc<AppState>, id: SessionId, handle: Arc<PtyH
     if agent.is_some_and(|a| a.waits_in_its_title()) {
         watch_waits(app.clone(), id, handle.clone());
     }
+    watch_status(app.clone(), id, handle.clone());
     watch_session_exit(app.clone(), id, handle);
     crate::update::refresh_detached(app);
     app.notify().await;
@@ -2079,6 +2075,96 @@ fn watch_ready(app: Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
     });
 }
 
+/// How long a prompt has to stand before it is a wait.
+///
+/// **A command another hook approves is reported blocked too**, for 30 ms, measured on
+/// Claude Code 2.1.355 with a hook that answers at once. A row that turned amber for it
+/// would call you to a prompt that is gone.
+const BLOCKED_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Follow what the agent reports about itself ([`crate::osc`]).
+///
+/// Armed for every agent, and silent for one that never reports: the hooks and
+/// [`watch_waits`] then have the state alone.
+fn watch_status(app: Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
+    tokio::spawn(async move {
+        let mut said = handle.status();
+        loop {
+            let status = said.borrow_and_update().clone();
+            if matches!(status, Some(Status::Blocked { .. })) {
+                match tokio::time::timeout(BLOCKED_SETTLE, said.changed()).await {
+                    Err(_) => {}
+                    Ok(Ok(())) => continue,
+                    Ok(Err(_)) => return,
+                }
+            }
+            if let Some(status) = status {
+                let heard = {
+                    let mut inner = app.inner.write().await;
+                    let Some(s) = inner.sessions.get_mut(&id) else {
+                        return;
+                    };
+                    // The rule `watch_ready` keeps: only its own pty's watcher speaks.
+                    if !s.pty.as_ref().is_some_and(|p| Arc::ptr_eq(p, &handle)) {
+                        return;
+                    }
+                    s.agent_says(&status)
+                };
+                match heard {
+                    Heard::Nothing => {}
+                    Heard::Moved => app.notify().await,
+                    Heard::CutShort => note_interrupt(&app, id).await,
+                }
+            }
+            if said.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// Move a session off `Working` because you just cut its turn short.
+///
+/// **No hook says it.** Claude Code's `Stop` hook does not fire on a user
+/// interrupt, and the `idle_prompt` notification did not arrive either — so without
+/// this the session sits in `Working` until it happens to finish a *later* turn, and
+/// a conversation you abandoned mid-thought sits there for good. The pane is where
+/// the escape is typed, so the pane says it at once; the agent's own report
+/// ([`watch_status`]) says it too, for an escape that did not come through a pane.
+///
+/// **And out of a question or a permission prompt.** An escape there rejects the
+/// tool and interrupts the turn, and then no hook fires: `PostToolUse` skips a
+/// rejected tool and `Stop` skips an interrupt. The session sat on "needs
+/// permission" until your next prompt. An escape at the plain prompt dismisses
+/// something and is not a turn ending, so `Ready` and a finished turn stay.
+pub async fn note_interrupt(app: &Arc<AppState>, id: SessionId) {
+    {
+        let mut inner = app.inner.write().await;
+        match inner.sessions.get_mut(&id) {
+            Some(s)
+                if match s.state {
+                    State::Working => true,
+                    State::YourTurn { reason, .. } => reason.awaits_an_answer(),
+                    _ => false,
+                } =>
+            {
+                // The wait was on the tool the escape just rejected.
+                s.waits_on_tool = None;
+                s.set_state(State::YourTurn {
+                    since: std::time::SystemTime::now(),
+                    reason: TurnReason::Interrupted,
+                })
+            }
+            _ => return,
+        }
+    }
+    app.notify().await;
+    // An escaped turn sends no `Stop`, so this is the only moment it is known to
+    // be over, and a message that waited for it goes in now.
+    app.deliver_inbox(id).await;
+    app.tell_unread_soon(id);
+}
+
 /// Follow the pane's title for an agent that says there, and nowhere else, that it
 /// waits on you ([`crate::agy::WaitTitle`]).
 ///
@@ -2092,6 +2178,10 @@ fn watch_waits(app: Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
         // What was drawn before this subscribed is in the ring.
         let mut said = title.read(&handle.snapshot());
         loop {
+            // One that reports its state says more there, and says it exactly.
+            if handle.status().borrow().is_some() {
+                return;
+            }
             if let Some(waiting) = said {
                 let mut inner = app.inner.write().await;
                 let Some(s) = inner.sessions.get_mut(&id) else {
@@ -3435,6 +3525,58 @@ mod tests {
         for p in [old, new] {
             let _ = p.handle.kill();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A command another hook approves is reported blocked for an instant.
+    #[tokio::test]
+    async fn a_prompt_that_is_gone_at_once_is_not_a_wait() {
+        let (app, dir) = crate::testutil::app("status-report");
+        let cmd = ["sh", "-c", "stty raw -echo; echo up; exec cat"].map(str::to_string);
+        let pane = PtyHandle::spawn(&cmd, &dir, &[], &[], (24, 80))
+            .unwrap()
+            .handle;
+        while pane.snapshot().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let id = Uuid::new_v4();
+        let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
+        s.set_state(State::Working);
+        s.pty = Some(pane.clone());
+        app.inner.write().await.sessions.insert(id, s);
+        watch_status(app.clone(), id, pane.clone());
+        let said = |ms: u64| {
+            let app = app.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                app.inner.read().await.sessions[&id].state.clone()
+            }
+        };
+        let blocked = b"\x1b]7501;state=blocked:kind=permission\x1b\\";
+        let working = b"\x1b]7501;state=working\x1b\\";
+
+        pane.write(blocked).unwrap();
+        said(30).await;
+        pane.write(working).unwrap();
+        for _ in 0..12 {
+            assert!(
+                matches!(said(50).await, State::Working),
+                "nobody had to act"
+            );
+        }
+
+        pane.write(blocked).unwrap();
+        let waits = |s: State| matches!(s, State::YourTurn { reason, .. } if reason == TurnReason::NeedsPermission);
+        assert!(waits(said(900).await));
+        pane.write(b"\x1b]7501;state=idle\x1b\\").unwrap();
+        assert!(matches!(
+            said(400).await,
+            State::YourTurn {
+                reason: TurnReason::Interrupted,
+                ..
+            }
+        ));
+        let _ = pane.kill();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

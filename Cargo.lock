@@ -2741,6 +2741,7 @@ name = "orchd-base"
 version = "2026.12.8"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bytes",
  "libc",
  "portable-pty",

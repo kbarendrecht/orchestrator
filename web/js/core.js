@@ -1946,6 +1946,7 @@ export function stateLabel(/** @type {import('../snapshot').SessionView} */ s, f
     case 'your_turn':
       if (s.state.reason === 'asked_a_question') return full ? 'asked a question' : 'question';
       if (s.state.reason === 'needs_permission') return full ? 'needs permission' : 'permission';
+      if (s.state.reason === 'needs_sign_in') return full ? 'needs you to sign in' : 'sign in';
       if (s.state.reason === 'ready') return 'ready';
       // Said rather than folded into "idle", because it is the opposite
       // claim: the turn did not complete, you stopped it, and there is more of it
@@ -3067,14 +3068,19 @@ export function sessionDot(/** @type {import('../snapshot').SessionView} */ s) {
   return `dot sdot ${dotClass(s)}${hasPr(s) ? ' ring' : ''}`;
 }
 
+/** Stopped at something only an answer in its pane moves: the daemon's
+ *  `TurnReason::awaits_an_answer`. A line typed there would be taken as the answer. */
+export const awaitsAnswer = (/** @type {import('../snapshot').SessionView} */ s) =>
+  s.state.state === 'your_turn'
+  && (s.state.reason === 'asked_a_question' || s.state.reason === 'needs_permission' || s.state.reason === 'needs_sign_in');
+
 export function handedToPr(/** @type {import('../snapshot').SessionView} */ s) {
   // `renderContext` asks this about `currentSession()`, which is null whenever
   // nothing is selected — the state the app opens in. Without this the context
   // bar threw on every render until you clicked a row.
   if (!s) return null;
   if (s.state.state !== 'your_turn') return null;
-  const r = s.state.reason;
-  if (r === 'asked_a_question' || r === 'needs_permission') return null;
+  if (awaitsAnswer(s)) return null;
   return prOf(s) || endedOf(s);
 }
 

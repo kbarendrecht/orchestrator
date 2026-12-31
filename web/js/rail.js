@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { leave, EASE_OUT, $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
+import { awaitsAnswer, leave, EASE_OUT, $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -3026,8 +3026,7 @@ const isRewindable = (/** @type {import('../snapshot').SessionView} */ s) =>
   s.can_rewind
   && s.alive
   && s.state.state === 'your_turn'
-  && s.state.reason !== 'asked_a_question'
-  && s.state.reason !== 'needs_permission'
+  && !awaitsAnswer(s)
   // Nothing to rewind to: the picker would open with nothing in it.
   && s.has_transcript;
 
@@ -3058,7 +3057,7 @@ async function restartSession(/** @type {import('../snapshot').SessionView} */ s
 const isSleepable = (/** @type {import('../snapshot').SessionView} */ s) =>
   s.alive && !s.asleep && !s.pass && !s.restart_queued && s.has_transcript
   && s.state.state === 'your_turn'
-  && s.state.reason !== 'asked_a_question' && s.state.reason !== 'needs_permission';
+  && !awaitsAnswer(s);
 
 async function sleepSession(/** @type {import('../snapshot').SessionView} */ s) {
   try {
@@ -3684,12 +3683,13 @@ function sinceLine(/** @type {import('../snapshot').SessionView} */ s) {
 }
 
 /** What a session asks you, whichever way it asked: Claude's own question, answered
- *  in its pane, or `orch ask`, answered in the box over it.
+ *  in its pane, `orch ask`, answered in the box over it, or the words of its status report.
  *  @param {import('../snapshot').SessionView} s
  *  @returns {{ question: string, options: string[] }[]} */
 const asksOf = (s) => s.asking ? s.asking.questions.map((q) => ({ question: q.question, options: q.options.map((o) => o.label) }))
   : s.interaction && s.interaction.answer == null
     ? [{ question: s.interaction.question, options: s.interaction.options.map((o) => o.label) }]
+  : s.wants ? [{ question: s.wants, options: [] }]
   : [];
 
 /** The row's card: when it started and how long it waits, what it asks, then one line per fact

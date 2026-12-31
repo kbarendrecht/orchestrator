@@ -778,6 +778,9 @@ pub async fn rewind_session(
                         "it is asking you something — an escape would cancel the question, not rewind"
                     )
                 }
+                crate::model::TurnReason::NeedsSignIn => {
+                    refuse!("it has to be signed in first")
+                }
                 crate::model::TurnReason::NeedsPermission => {
                     refuse!("it is waiting for permission — an escape would decline it, not rewind")
                 }

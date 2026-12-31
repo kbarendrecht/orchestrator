@@ -384,6 +384,11 @@ const started = async () => {
         }
         for (const event of events[verb]) await fire(event, tool)
         note(`${verb} ${tool}`)
+        /* **`report <fields>` is Claude Code telling its terminal its state** (`OSC 7501`),
+           the way it does once the terminal answered its question, which `report ?` is. */
+      } else if (line.startsWith('report ')) {
+        process.stdout.write(`\x1b]7501;${line.slice(7)}\x1b\\`)
+        note(line)
       } else if (line) await turn(line)
     }
   })

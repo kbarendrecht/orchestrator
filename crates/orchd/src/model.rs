@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use uuid::Uuid;
 
+use crate::osc::{BlockedOn, Status};
 use crate::pty::PtyHandle;
 
 pub type SessionId = Uuid;
@@ -349,6 +350,9 @@ pub enum TurnReason {
     AskedAQuestion,
     /// Rare in auto mode.
     NeedsPermission,
+    /// The agent has to be signed in before it goes on. Said by its status report
+    /// alone ([`Session::agent_says`]).
+    NeedsSignIn,
     /// Opened, never prompted. Idle in the sense that matters to the guards —
     /// nothing is running and nothing will until you type — but not idle in the
     /// sense the rail shouts about, because you only just opened it.
@@ -451,7 +455,7 @@ impl TurnReason {
     pub fn awaits_an_answer(self) -> bool {
         matches!(
             self,
-            TurnReason::AskedAQuestion | TurnReason::NeedsPermission
+            TurnReason::AskedAQuestion | TurnReason::NeedsPermission | TurnReason::NeedsSignIn
         )
     }
 }
@@ -991,6 +995,10 @@ pub struct Session {
     /// Not a wait by itself: another hook may approve the request. Memory only,
     /// like `waits_on_tool`.
     pub permission_asked: Option<WaitedTool>,
+    /// Set while a wait is one the agent's own status report says
+    /// ([`Session::agent_says`]), and what it said, which may be nothing. **That report
+    /// also ends it**, so no hook does. Memory only, like `waits_on_tool`.
+    pub said_wait: Option<Option<String>>,
     /// The tool the session's own agent started last, from `PreToolUse`. A
     /// permission prompt arrives right after the start of the tool it is for, and
     /// this is how a question is told from a permission prompt without trusting
@@ -1197,6 +1205,7 @@ impl Session {
             prs_unlinked: Vec::new(),
             waits_on_tool: None,
             permission_asked: None,
+            said_wait: None,
             last_tool: None,
             prompted_pass: None,
             spawned_by: None,
@@ -1329,6 +1338,9 @@ impl Session {
         if !matches!(state, State::YourTurn { .. }) {
             self.waits_on_tool = None;
         }
+        if !matches!(state, State::YourTurn { reason, .. } if reason.awaits_an_answer()) {
+            self.said_wait = None;
+        }
         // A turn in flight is a turn that can be lost: closing the app or killing
         // the process takes whatever the agent was part-way through with it. Only
         // a turn that actually ends clears it — `Ready` deliberately does not,
@@ -1445,6 +1457,58 @@ impl Session {
         }
     }
 
+    /// What the agent wants from you, in its own words: `approve Bash: touch x`.
+    pub fn wants(&self) -> Option<&str> {
+        self.said_wait.as_ref()?.as_deref()
+    }
+
+    /// Take over what the agent reports about itself ([`crate::osc::Status`]).
+    ///
+    /// **It starts and ends waits, and ends a turn you cut short. The rest is the
+    /// hooks'.** `Stop` does more than move the state, and a report that a turn began or
+    /// ended would race the hook that says the same.
+    pub fn agent_says(&mut self, status: &Status) -> Heard {
+        let waits =
+            matches!(self.state, State::YourTurn { reason, .. } if reason.awaits_an_answer());
+        match status {
+            Status::Blocked { on, words } => {
+                let reason = match on {
+                    BlockedOn::Permission => TurnReason::NeedsPermission,
+                    BlockedOn::Question => TurnReason::AskedAQuestion,
+                    BlockedOn::Auth => TurnReason::NeedsSignIn,
+                };
+                let since = match self.state {
+                    // Already waiting, so the clock runs on ([`Session::wait_for`]).
+                    State::YourTurn { since, .. } if waits => since,
+                    State::Starting | State::Working | State::YourTurn { .. } => SystemTime::now(),
+                    // A red build is drawn over the wait it covers, and the rest has no
+                    // process to ask anything.
+                    _ => return Heard::Nothing,
+                };
+                let said = Some(words.clone());
+                let state = State::YourTurn { since, reason };
+                if self.state == state && self.said_wait == said {
+                    return Heard::Nothing;
+                }
+                self.set_state(state);
+                self.said_wait = said;
+                Heard::Moved
+            }
+            // At its first prompt: what it asked was on the way there.
+            Status::Idle { .. } if waits && (!self.had_a_turn || self.comes_back_as.is_some()) => {
+                self.set_state(State::Starting);
+                self.opened();
+                Heard::Moved
+            }
+            Status::Idle { cut_short } if waits || *cut_short => Heard::CutShort,
+            Status::Working | Status::Done | Status::Error if waits => {
+                self.set_state(State::Working);
+                Heard::Moved
+            }
+            _ => Heard::Nothing,
+        }
+    }
+
     /// Take over what the terminal title says: the agent waits on you, or no longer
     /// does. Answers whether that moved the state.
     ///
@@ -1468,6 +1532,15 @@ impl Session {
         });
         true
     }
+}
+
+/// What [`Session::agent_says`] made of a report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    Nothing,
+    Moved,
+    /// You stopped the turn, which is `spawn::note_interrupt`'s to settle.
+    CutShort,
 }
 
 /// Claude Code's multiple-choice tool, which asks through the permission system. An
@@ -2285,5 +2358,48 @@ mod tests {
         assert!(store.get(1).is_some());
         assert!(store.get(2).is_none());
         assert!(!store.keep_runs(|s| *s == back), "nothing left to drop");
+    }
+
+    /// A report starts and ends a wait and ends a turn cut short, and no more.
+    #[test]
+    fn a_report_moves_only_what_no_hook_says() {
+        let mut s = Session::new(Uuid::new_v4(), "main".into(), PathBuf::from("/x"), None);
+        let on = |on, words: &str| Status::Blocked {
+            on,
+            words: Some(words.to_string()),
+        };
+        let reason = |s: &Session| match s.state {
+            State::YourTurn { reason, .. } => Some(reason),
+            _ => None,
+        };
+        // Before its first prompt: signed in, and then ready rather than interrupted.
+        let sign_in = on(BlockedOn::Auth, "Sign in required");
+        assert_eq!(s.agent_says(&sign_in), Heard::Moved);
+        assert_eq!(reason(&s), Some(TurnReason::NeedsSignIn));
+        assert_eq!(s.agent_says(&sign_in), Heard::Nothing, "said twice");
+        let idle = |cut_short| Status::Idle { cut_short };
+        assert_eq!(s.agent_says(&idle(true)), Heard::Moved);
+        assert_eq!(reason(&s), Some(TurnReason::Ready));
+
+        // A turn's start and end are the hooks'.
+        assert_eq!(s.agent_says(&Status::Working), Heard::Nothing);
+        s.set_state(State::Working);
+        assert_eq!(s.agent_says(&Status::Done), Heard::Nothing);
+        assert_eq!(s.agent_says(&idle(false)), Heard::Nothing);
+        assert_eq!(s.agent_says(&idle(true)), Heard::CutShort);
+
+        // A second prompt behind the first is new words on one wait.
+        s.agent_says(&on(BlockedOn::Permission, "approve Bash: a"));
+        let State::YourTurn { since, .. } = s.state else {
+            panic!("not waiting")
+        };
+        assert_eq!(s.agent_says(&on(BlockedOn::Question, "b")), Heard::Moved);
+        assert_eq!(s.wants(), Some("b"));
+        assert!(matches!(s.state, State::YourTurn { since: t, .. } if t == since));
+        assert_eq!(s.agent_says(&Status::Working), Heard::Moved);
+        assert_eq!((&s.state, s.wants()), (&State::Working, None));
+
+        s.set_state(State::Exited);
+        assert_eq!(s.agent_says(&sign_in), Heard::Nothing);
     }
 }

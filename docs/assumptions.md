@@ -304,7 +304,8 @@ exits 2 is ignored and the command runs, and so does one answered with `ask` in
 what the binary did. *Breaks:* a push guard written for the other two agents lets
 every push through. `orch guard push --agent agy` answers in the one form that works.
 
-**37. A wait is said in the terminal title and in no hook.** `⚑ 1 needs you` starts
+**37. A wait is said in the terminal title and in no hook.** Since 1.6.7 it is said in
+`OSC 7501` too, which `spawn::watch_status` reads and which then replaces the title. `⚑ 1 needs you` starts
 the title for a permission prompt and for a question alike, and goes when it is
 answered or escaped. Neither an escape nor a no fires a hook, and a no is only in
 the transcript, as a last step that ends in `user denied permission`.

@@ -485,6 +485,8 @@ pub struct SessionView {
     /// What the agent's own question asks ([`Session::asking`]), which is answered in
     /// the pane and not in the ask box. The row's card says it.
     pub asking: Option<crate::model::Asking>,
+    /// What the agent's status report says it waits for ([`Session::wants`]).
+    pub wants: Option<String>,
     /// What is staged and sent for this session's agent, and whether it is waiting
     /// in `orch wait`.
     pub queue: crate::queue::Counts,
@@ -593,6 +595,7 @@ impl SessionView {
             resumable: s.resumable(),
             interaction: s.interaction.clone(),
             asking: s.asking().cloned(),
+            wants: s.wants().map(str::to_string),
             queue,
             refine,
             review,

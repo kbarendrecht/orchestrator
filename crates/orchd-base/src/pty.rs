@@ -3,6 +3,7 @@
 // workspace denies `unsafe_code`; this is one of three modules that opt out, and
 // every block below carries its own SAFETY note.
 #![allow(unsafe_code)]
+use crate::osc::{Oscs, Said, Status, STATUS_READ};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -259,6 +260,10 @@ pub struct PtyHandle {
     /// is read; `exit_text_names_a_signal` pins it, and 0.9's `signal()` is the
     /// clean replacement when the crate is upgraded.
     signaled: Arc<std::sync::atomic::AtomicBool>,
+    /// What the agent last said about itself in the status protocol, `None` for a
+    /// program that never did. The last word only: a reader that falls behind has
+    /// missed what is no longer true.
+    status: watch::Receiver<Option<Status>>,
     /// When input last went to the child, in ms since the epoch; `0` before any.
     ///
     /// The idle clock a sleep reads: a keystroke into a prompt box fires no hook,
@@ -391,6 +396,8 @@ impl PtyHandle {
         // below. Without it every exited session kept a parked thread and the
         // master fd for as long as its row existed.
         let closer = input.clone();
+        let replies = input.clone();
+        let (status_tx, status) = watch::channel(None);
         std::thread::spawn(move || {
             let mut writer = writer;
             while let Some(item) = input_rx.blocking_recv() {
@@ -422,6 +429,7 @@ impl PtyHandle {
             pid,
             stopping: std::sync::atomic::AtomicBool::new(false),
             signaled: signaled.clone(),
+            status,
             last_input_ms: std::sync::atomic::AtomicU64::new(0),
         });
 
@@ -430,6 +438,7 @@ impl PtyHandle {
         std::thread::spawn(move || {
             let mut reader = reader;
             let mut chunk = [0u8; 8192];
+            let mut oscs = Oscs::default();
             loop {
                 match reader.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
@@ -438,6 +447,25 @@ impl PtyHandle {
                         if let Ok(mut b) = buffer.lock() {
                             b.push(&bytes);
                         }
+                        oscs.read(&bytes, |osc| {
+                            let said = Status::read(osc, status_tx.borrow().as_ref());
+                            let now = match said {
+                                // Straight onto the queue: this is not somebody typing,
+                                // which `last_input_ms` counts.
+                                Some(Said::Asks) => {
+                                    let _ = replies.send(Input::Bytes(STATUS_READ.to_vec()));
+                                    return;
+                                }
+                                Some(Said::Now(status)) => Some(status),
+                                Some(Said::Nothing) => None,
+                                None => return,
+                            };
+                            status_tx.send_if_modified(|was| {
+                                let moved = *was != now;
+                                *was = now;
+                                moved
+                            });
+                        });
                         // No receivers is the normal case: nobody has the tab open.
                         let _ = tx.send(bytes);
                     }
@@ -472,6 +500,12 @@ impl PtyHandle {
 
     pub fn subscribe(&self) -> broadcast::Receiver<Bytes> {
         self.tx.subscribe()
+    }
+
+    /// What the agent says about itself, now and as it changes. Closed once the
+    /// output ends.
+    pub fn status(&self) -> watch::Receiver<Option<Status>> {
+        self.status.clone()
     }
 
     /// Everything the daemon still holds of this pty's output.
@@ -1578,5 +1612,28 @@ echo from-the-cwd
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(gone, "a killed and reaped pid must read dead");
+    }
+
+    /// The answer goes in before any client is asked, and what follows it is kept.
+    #[tokio::test]
+    async fn an_agent_that_asks_is_told_its_status_is_read() {
+        let script = r"stty raw -echo; printf '\033]7501;?\033\\'; head -c 20 | od -An -c | tr -d ' \n'; printf '\033]7501;state=working\033\\'; sleep 5";
+        let cmd = ["sh", "-c", script].map(str::to_string);
+        let p = PtyHandle::spawn(&cmd, &std::env::temp_dir(), &[], &[], (24, 80)).unwrap();
+        let mut said = p.handle.status();
+        tokio::time::timeout(std::time::Duration::from_secs(4), said.changed())
+            .await
+            .expect("no answer reached the agent")
+            .unwrap();
+        assert_eq!(*said.borrow(), Some(Status::Working));
+        let out = String::from_utf8_lossy(&p.handle.snapshot()).into_owned();
+        assert!(out.contains("]7501;?:states="), "{out}");
+        assert_eq!(
+            p.handle
+                .last_input_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+        let _ = p.handle.kill();
     }
 }

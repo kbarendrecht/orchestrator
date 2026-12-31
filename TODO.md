@@ -398,10 +398,9 @@ this file, which churned it from every build; that feature is gone.
   The cost is the dependency on Claude Code's wording ("Do you want", "N. No",
   "Esc to cancel"), which is UI and not contract. So the scan is tested against
   the recorded bytes as fixtures, and a menu it does not recognise gets no key: the
-  phone says to answer at the desktop. With permission prompts off the phone it has
-  two jobs left, and both need it: whether Claude's own question is still up before
-  a number is typed, and what is in the prompt box, for the shared draft and the
-  stash.
+  phone says to answer at the desktop. With permission prompts off the phone and
+  the agents reporting their own state (build step 2), it has one job left: what is in
+  the prompt box, for the shared draft and the stash.
 
   **Build order** (revised 2026-12-31):
   1. **Done (2026-12-31): what a question asks, not only that one was asked.**
@@ -410,26 +409,32 @@ this file, which churned it from every build; that feature is gone.
      against a real `AskUserQuestion` on 2.1.355. A permission prompt still carries
      its tool alone, since the phone does not answer one. Codex and agy menus are not
      measured, so their sessions show the state and no question.
-  2. **A `vt100` parser beside `RingBuffer`** in `crates/orchd-base/src/pty.rs`,
-     agent ptys only, with the menu scan and its fixture tests. The fixtures are
-     recorded rather than written: `claude --model haiku --permission-mode
-     default` in a 140x40 tmux pane with `tmux pipe-pane -o 'cat >> raw.bin'`,
-     asked for a Bash `touch`, a `Write` and an `AskUserQuestion`, copied while
-     each menu is up, once more with `CLAUDE_CODE_NO_FLICKER=1`, and once after
-     the prompt is answered (no menu). None are kept yet. The trust prompt of a
-     new directory now has "No, exit" selected, so Enter alone quits.
-  3. **Two child routes, `choose` and `interrupt`**. The first checks the menu on
-     screen before it sends a key; the second needs no parser and can come alone.
+  2. **Done (2026-12-31): the agent's own report of its state.** Claude Code, Codex and
+     Antigravity all send `OSC 7501`, the Program Status Protocol. `docs/traps/claude-code.md` has what each one sends. It replaces
+     most of what the parser was for: whether a prompt is still up, and when it was
+     answered. The hooks stay as the fallback. The row's card says the command a
+     permission prompt is for, and a sign-in is a state of its own.
+  3. **Two child routes, `choose` and `interrupt`**. Neither needs the parser: the first
+     types a number only while the session reports `blocked` on that question, the
+     second an `Esc` only while it reports `working`, and the report that follows
+     confirms both.
      `/tell` already queues for a working session and wakes
      a sleeping one, and `type_user_turn` refuses a blocked one by name; what it
-     gains is the stash around a draft, one write per line, and the refusal of a
-     second answer. Those three are faults on the desktop alone, so they come first
-     and need no phone.
+     gains is one write per line and the refusal of a second answer. Those two are
+     faults on the desktop alone, so they come first and need no phone. The stash
+     around a draft waits for the parser in step 4.
   4. **The conversation, the draft and the sender**, as child routes: a page of
      the transcript, the shared draft, and which device sent each prompt. The
      suggested replies come with the sender, since that is what decides whether to
      ask for them. The desktop page is their first client, so two browser windows on
      one `orchd --host` prove this with no relay.
+     **The draft needs a `vt100` parser beside `RingBuffer`** in
+     `crates/orchd-base/src/pty.rs`, agent ptys only, to read what is in the prompt
+     box, for sharing it and for the stash around a line. Its fixtures are recorded
+     rather than written: `claude --model haiku` in a 140x40 tmux pane with
+     `tmux pipe-pane -o 'cat >> raw.bin'`, copied with a draft in the box, with an
+     empty box and with a wrapped line, once more with `CLAUDE_CODE_NO_FLICKER=1`.
+     None are kept yet. It can come last of the four.
   5. **The host's session list**: the `/ws/events` clients, the fold over every
      checkout, and the router from checkout path to child, starting a session
      included. Testable with no relay, over two checkouts on `orchd --host`.
