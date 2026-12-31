@@ -201,10 +201,11 @@ mod tests {
     const ASKS: &str = r"\033]7501;state=blocked:kind=question\033\\";
 
     /// An agent that says `first`, and for every key it reads writes `[key]` and `then`.
+    /// `tr`, because `od` on macOS pads with more spaces than the one on Linux.
     async fn agent(first: &str, then: &str) -> (Arc<AppState>, SessionId, Arc<PtyHandle>) {
         let (app, dir) = crate::testutil::app("keys");
         let script = format!(
-            "stty raw -echo; printf '{first}up'; while k=$(dd bs=1 count=1 2>/dev/null | od -An -tx1); do \
+            "stty raw -echo; printf '{first}up'; while k=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' '); do \
              [ -n \"$k\" ] || exit; printf '[%s]{then}' \"$k\"; done"
         );
         let pane = PtyHandle::spawn(
@@ -267,7 +268,7 @@ mod tests {
         let (a, b) = tokio::join!(app.choose(id, question, 1), app.choose(id, question, 0));
         assert_eq!(a.unwrap(), "Green");
         assert!(b.is_err());
-        shows(&pane, "[ 32]").await;
+        shows(&pane, "[32]").await;
         // The session may still show the question; the agent says it is past it.
         assert!(app.choose(id, question, 0).await.is_err());
         assert_eq!(keys(&pane), 1);
@@ -309,7 +310,7 @@ mod tests {
         assert!(b.is_err());
         // Before any watcher has moved the session: the agent's own word is enough.
         assert!(app.interrupt(id).await.is_err());
-        shows(&pane, "[ 1b]").await;
+        shows(&pane, "[1b]").await;
         assert_eq!(keys(&pane), 1);
         let _ = pane.kill();
     }
@@ -325,7 +326,7 @@ mod tests {
 
         let (app, id, pane) = agent(WORKING, "").await;
         assert!(app.interrupt(id).await.is_err());
-        shows(&pane, "[ 1b]").await;
+        shows(&pane, "[1b]").await;
         let _ = pane.kill();
     }
 
