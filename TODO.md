@@ -9,7 +9,7 @@ this file, which churned it from every build; that feature is gone.
   around this project is driven from a phone, and orchd is a window on the desktop,
   so an agent blocked on a question waits until somebody is back at the machine.
   The decision is made: **orchd's own PWA**, showing what only orchd has (the rail,
-  the ask box, the PR rows), reaching the host **through a Happy relay**, and
+  the ask box, the PRs), reaching the host **through a Happy relay**, and
   working away from home and for other people. What follows is what was measured
   and read on the way, so the next session starts from it rather than from the
   question.
@@ -37,12 +37,12 @@ this file, which churned it from every build; that feature is gone.
   `Host::changes` says when that set moves, and a child admits a caller with its
   token and no `Origin` (`api::origin_ok`).
   - The host subscribes to each child's `/ws/events`, as the page does today, and
-    folds the snapshots into one inbox. That client is new: nothing in the host
+    folds the snapshots into one session list. That client is new: nothing in the host
     reads a child's snapshot now, only the page does.
   - An action names its checkout path as well as its session or PR number (`#12`
     exists in two projects), and the host calls that child's existing route.
   - A checkout whose daemon is down stays in the list, marked down, and its rows
-    cannot be sent to. It must not empty the inbox of the others.
+    cannot be sent to. It must not empty the list of the others.
   - A client in each child would mean a pairing, a key and a machine per project,
     and a phone that merges them itself.
   - Two desktops are two machines on one account. The PWA lists both; no more is
@@ -91,13 +91,13 @@ this file, which churned it from every build; that feature is gone.
     `machine-update-state` reaches every client of the account (`update-machine`),
     so the host writes a revision number there and the PWA asks for
     `orchd.snapshot` again. Each one is a database write, so it is debounced, and
-    sent only when the inbox would draw differently.
+    sent only when the list would draw differently.
   - **An offline host must be read from presence, not from a failed call.** An RPC
     to an absent machine waits 15 seconds before it says so; the machine's
     `active` flag and its activity events answer at once.
   - **A message over about 1 MB does not arrive.** The published self-host 1.1.11
     announces `maxPayload: 1000000`; 8 MiB is in the source and not in a release.
-    So `orchd.snapshot` is the inbox and never the page's own `Snapshot`.
+    So `orchd.snapshot` is the session list and never the page's own `Snapshot`.
   - **The host and the phone may need different addresses for one relay.** A host
     on the relay's own network can reach it by a LAN address over plain HTTP; a
     PWA needs HTTPS for its service worker and may not call plain HTTP at all. So
@@ -119,7 +119,9 @@ this file, which churned it from every build; that feature is gone.
     to its public half as `0x00 ‖ ephemeral pk ‖ nonce ‖ box`.
   - **Linking a device** (`/v1/auth/account/request`): the new device shows
     `happy:///account?<box pk>`, a device holding the secret seals it to that key.
-    The PWA uses this to join an account the Happy app already has.
+    Not used in the first version: **the PWA creates an account of its own**
+    (decided 2026-12-31), because joining the one the Happy app has would put that
+    app's sessions behind the same secret as orchd's.
   - **Pairing a terminal, v2** (`/v1/auth/request` with `supportsV2`): the approver
     seals `0x00 ‖ contentPublicKey`, and the terminal keeps that plus a random
     `machineKey` — it can wrap keys for the account but read nothing else. **The
@@ -127,6 +129,8 @@ this file, which churned it from every build; that feature is gone.
     reading `~/.happy`, so orchd works for people without the Happy CLI.
   - The PWA, by contrast, holds the master secret (in IndexedDB), so whatever runs
     script on its origin reads everything: no third-party scripts, a strict CSP.
+    `connect-src` is the hole: the relay's address is typed or scanned and never
+    in the public source, so it has to allow any HTTPS and WSS host.
   - The secret's human form is base32 in groups of five, the "secret key backup".
   - **Upstream has dropped its web client.** `happy-app` (Expo) is gone from
     `main`, leaving native iOS and Android; a relay that still serves one serves an
@@ -163,22 +167,33 @@ this file, which churned it from every build; that feature is gone.
   **The first version**, with the window open:
   - The host pairs with a relay (v2, QR in the window) and registers one machine.
   - It registers RPC methods for the PWA and nothing else: `orchd.snapshot` (the
-    inbox: sessions, open questions, permission prompts, PR rows),
-    `orchd.answer` (an ask-box option, with text when the option is `free`),
-    `orchd.choose` (an option of Claude's own question),
-    `orchd.permit` (allow or deny, with an optional reason), `orchd.send` (a
-    line to a session that is not blocked), `orchd.thread` and `orchd.draft`
-    (below), `orchd.fixPr`, and `orchd.subscribe` (the browser's push
-    subscription).
+    session list: checkouts, sessions, open questions, PRs), `orchd.answer` (an
+    ask-box option, with text when the option is `free`), `orchd.choose` (an option
+    of Claude's own question), `orchd.send` (a line to a session that is not
+    blocked), `orchd.start` (a new session, in a worktree or in main),
+    `orchd.thread` and `orchd.draft` (below), and `orchd.subscribe` (the browser's
+    push subscription).
   - **A line sent to a blocked session is refused, and the phone is told why.**
     Text typed into a permission prompt or the ask box answers it — Herdr's rule,
-    for Herdr's reason.
-  - **Permission prompts are answered from the phone** (decided 2026-11-13), by
-    keystrokes, because a hook may not wait for a decision ("Hooks are observers,
-    not gatekeepers", `docs/traps/daemon.md`). The verbs and their limits are in
-    the two measured sections below.
-  - A Web Push from the host when a session goes blocked or done.
-  - The PWA: link to an account (or create one), the inbox, the cards.
+    for Herdr's reason. What is typed under an open question is an answer to that
+    question, never a line.
+  - **Permission prompts are not answered from the phone** (decided 2026-12-31,
+    reversing 2026-11-13). The phone is for sessions in auto mode, where they are
+    rare. orchd does not set the mode, Claude Code's own settings do, so one can
+    still come: the session shows its state, the chat says to answer it at the
+    desktop, and nothing is sendable.
+  - **There is no fix-PR verb**, nor any other button that starts a run. A failing
+    PR is a chat, and a suggested reply is the short way to ask.
+  - **A session starts from the phone** (decided 2026-12-31): `+ Worktree` and
+    `+ Main` under each project, as on the rail. The child's `/api/worktree` and
+    `/api/session` start one but take no first message, though
+    `spawn_worktree_session_with` under the first already has a `prompt`. The phone
+    writes the message first and `orchd.start` carries both, so a session nobody
+    wrote to is never made. Main takes one session, so `+ Main` is refused by name
+    while it has one.
+  - A Web Push from the host when a session goes blocked or done, and only when you
+    are away from the desktop: its window unfocused, or no input for two minutes.
+    It says the session's name and its state, never the question.
 
   **Several devices on one session (asked for 2026-12-30).** Pick a session up on
   any device where another one left it, and see what the others sent. "Device" is
@@ -225,46 +240,64 @@ this file, which churned it from every build; that feature is gone.
     unknown question and not an answered one, so a late press overwrites the first
     while the agent has not read it. Refused by name instead, and the card on every
     other device closes saying where it was answered.
-  - **Who is here** is said in the session's header, never as a badge or a toast:
-    it waits on nobody (`CLAUDE.md`, "Only what waits on you"). A push goes to no
-    device while one of them has that session in front.
+  - **Who is here** is said in the details under the chat's header, never as a
+    badge or a toast: it waits on nobody (`CLAUDE.md`, "Only what waits on you").
+    A push goes to no device while one of them has that session in front.
   - **An open conversation needs a faster signal than the revision number**, which
     is a database write. The relay lets any socket register a method, so each
     device registers `<device id>:orchd.changed` and the host calls it. Read in
     `rpcHandler.ts`, not run yet.
 
-  **The first screen (brief confirmed 2026-11-13).** Operate, not persuade: you
-  arrive from a push with ten seconds, and success is an agent unblocked in two
-  taps when an option fits.
-  - **The desktop's visual language, not a new one**: the black surfaces, amber
-    for needs-you, teal working, green ok, red failing, the PR ring on the dot,
-    the project badges, Geist and the mono, and `stateLabel`'s words. It moved in
-    December, so take the values from `web/app.css` rather than from here.
-  - **One inbox across every checkout**, ordered by need: needs you (a question or
-    a permission prompt), failing, turn complete and not yet seen, working (one
-    line each, folded when there are many), then PR rows. A row is the badge, the
-    name, the state, the age, and one line of context — the question, or the last
-    line of the agent's answer.
-  - **A row opens in place into a card**, and the card opens the conversation, the
-    one page there is, with the shared composer under it. Controls sit in the lower half
-    where a thumb reaches, at least 44px. Four cards: a *question* (its detail
-    folded, the options as full-width buttons with their `sub` lines, a `free`
-    option opening a field above the keyboard); *Claude's own question*
-    (`AskUserQuestion`, measured below); a *permission* (the tool and what
-    it wants, Allow and Deny, Deny taking an optional reason); an *idle session*
-    (a send-line field, absent on a blocked one so a line cannot answer a prompt
-    by accident).
-  - **PR rows carry two verbs**, open on GitHub and fix PR, the second confirmed
-    once because it starts a run. No merge from the phone.
-  - **States**: not linked (link or create an account); the host offline ("the
-    desktop is closed", with the last contact; the list greyed and nothing
-    sendable); empty ("nothing needs you", with the working count); an answer
-    pending until the host confirms, and handed back to the card on an error so
-    it is never lost. Ranges: up to about 30 sessions over one to four
-    checkouts; a question can be long and carry a diff.
-  - **Not on it**: the terminal, the diff, starting a session, images.
+  **The two screens (mockup agreed 2026-12-31).** They replace the brief of
+  2026-11-13, an inbox ordered by need whose rows opened into cards: seen on a
+  phone, what was wanted was the rail and the session.
+  - **The desktop's visual language, not a new one.** Take the values from
+    `web/app.css`, and look at a *current* build beside the page: the first drafts
+    copied an older one and were turned down for it. Text is about 1.28 times the
+    desktop's, 16px, and what you press is at least 44px high.
+  - **The list is the rail**: the search field, each project with its badge and
+    count, a row per session (dot, name, `stateLabel`'s word), `+ Worktree`,
+    `+ Main` and `Archived` under each project, and the PRs pane at the foot with
+    no verbs. A PR opens its session, or GitHub when it has none. The session you
+    were last in is the marked row.
+  - **A session is a chat**, not a drawing of the terminal, which was tried and
+    turned down. Your lines are on the right with the device they came from, the
+    agent's words are plain text, a tool call is one line that opens, an edit shows
+    its diff. A question is a card in the chat with numbered options. A line sent
+    while the agent works is shown as queued and can be taken back.
+  - **The chat's header is two lines**: the project's badge and the session's name,
+    and under it the dot, the folder and the PR's number. The state in words, the
+    project and the branch are behind a press on it. The back arrow carries an
+    amber count of the other sessions waiting on you.
+  - **Suggested replies** (below) are full-width rows above the message field, all
+    of them visible. They go while you type and come back when the field is empty.
+  - **States**: not paired; the host offline ("the desktop is closed", with the last
+    contact, everything readable and nothing sendable); a line pending until the
+    host confirms, and kept in the chat with a way to send it again when it does
+    not. Ranges: up to about 30 sessions over one to four checkouts; a question can
+    be long and carry a diff.
+  - **Not on it**: the terminal, the changed-files pane, images.
   - The PWA holds the master secret, so it is static, carries no third-party
     script, and ships a strict CSP. Dark theme only.
+
+  **Suggested replies, as Happy has them.** Happy's app appends a prompt to every
+  message asking the agent to end with `<options><option>…</option></options>`,
+  parses the block out of the answer, and sends a pressed one as the next message
+  (`MessageSender.kt`, `Markdown.kt`).
+  - **orchd asks through its own `UserPromptSubmit` answer**, whose
+    `additionalContext` reaches the model. Measured on 2026-12-31 with
+    `claude -p --model sonnet` and a hook asking for two to four short replies: 6
+    of 6 answers to a question about a file carried the block, and the replies were
+    usable. When the file could not be found it was 2 of 3, so a missing block is
+    normal and draws nothing.
+  - **Only for a line that came from the phone.** Claude Code prints the block as
+    raw text, so asking on every prompt would put it in the desktop's terminal each
+    turn. The cost: a session picked up on the phone has none until your first line
+    from there.
+  - Ask for three at most, because three rows are about 150px of a phone.
+  - The block is cut out wherever an answer is shown: `orchd.thread`, and anything
+    read from `last_assistant_message`.
+  - Not measured: the interactive TUI, and whether Codex or agy follow it.
 
   **The permission prompt, measured on Claude Code 2.1.318 (2026-11-13).** A
   session in `default` mode was asked for a `touch` and for a `Write`, with every
@@ -293,10 +326,8 @@ this file, which churned it from every build; that feature is gone.
     hooks alone leave a stale prompt after a deny at the desk. A stale "Allow" then
     types a bare `1` into the prompt box — not submitted, but left there.
 
-  So the v1 verbs, accepted: **Allow** sends `1`. **Deny** sends `Esc`, and a reason, if
-  given, follows as the next line, which costs an interrupted turn and needs no
-  screen. Deny-and-continue (`Tab` to amend) waits on either a screen parser or a
-  reliable option count, and so does a guard against the stale prompt.
+  None of this is built for the phone (see above). It stays because it says how a
+  prompt behaves, and a wrong key into one is the failure `orchd.send` refuses for.
 
   **Claude's own question, measured on 2.1.355 (2026-12-30).** The first plan
   covered `orch ask` and permission prompts, and missed `AskUserQuestion`, which
@@ -331,20 +362,19 @@ this file, which churned it from every build; that feature is gone.
 
   The cost is the dependency on Claude Code's wording ("Do you want", "N. No",
   "Esc to cancel"), which is UI and not contract. So the scan is tested against
-  the recorded bytes as fixtures, and anything it does not recognise falls back to
-  the v1 verbs (`1`, `Esc`) rather than guessing an option number. With it,
-  deny-with-a-reason becomes "No", `Tab`, text, `Enter` — no interrupted turn —
-  and a stale prompt is refused instead of typed into.
+  the recorded bytes as fixtures, and a menu it does not recognise gets no key: the
+  phone says to answer at the desktop. With permission prompts off the phone it has
+  two jobs left, and both need it: whether Claude's own question is still up before
+  a number is typed, and what is in the prompt box, for the shared draft and the
+  stash.
 
-  **Build order** (revised 2026-12-30):
+  **Build order** (revised 2026-12-31):
   1. **Keep what the prompt asked, not only which tool asked.** The hook is
      registered for Claude Code since 2026-12-30 (`hooks::permission_request`)
-     and stores the tool and the agent in `Session::permission_asked`. The cards
-     need `tool_input` and `prompt_id` beside those, and the snapshot needs to
-     carry them. It fires for a request another hook then approves, so a
-     permission card waits for the notification, or for step 2 to see the menu;
-     a question shows at once. Useful alone: the rail can say *what* an agent
-     wants. Codex and agy menus are not measured, so their sessions show the
+     and stores the tool and the agent in `Session::permission_asked`. The
+     question card needs `tool_input.questions` and `prompt_id` beside those, and
+     the snapshot needs to carry them. Useful alone: the rail can say *what* an
+     agent asks. Codex and agy menus are not measured, so their sessions show the
      state and no buttons.
   2. **A `vt100` parser beside `RingBuffer`** in `crates/orchd-base/src/pty.rs`,
      agent ptys only, with the menu scan and its fixture tests. The fixtures are
@@ -354,19 +384,20 @@ this file, which churned it from every build; that feature is gone.
      each menu is up, once more with `CLAUDE_CODE_NO_FLICKER=1`, and once after
      the prompt is answered (no menu). None are kept yet. The trust prompt of a
      new directory now has "No, exit" selected, so Enter alone quits.
-  3. **Two child routes, `permit` and `choose`**, which check the menu on screen
-     before they send a key. `/tell` already queues for a working session and wakes
+  3. **A child route, `choose`**, which checks the menu on screen before it sends a
+     key. `/tell` already queues for a working session and wakes
      a sleeping one, and `type_user_turn` refuses a blocked one by name; what it
      gains is the stash around a draft, one write per line, and the refusal of a
      second answer. Those three are faults on the desktop alone, so they come first
      and need no phone.
   4. **The conversation, the draft and the sender**, as child routes: a page of
      the transcript, the shared draft, and which device sent each prompt. The
-     desktop page is their first client, so two browser windows on one `orchd
-     --host` prove this with no relay.
-  5. **The host's inbox**: the `/ws/events` clients, the fold over every
-     checkout, and the router from checkout path to child. Testable with no
-     relay, over two checkouts on `orchd --host`.
+     suggested replies come with the sender, since that is what decides whether to
+     ask for them. The desktop page is their first client, so two browser windows on
+     one `orchd --host` prove this with no relay.
+  5. **The host's session list**: the `/ws/events` clients, the fold over every
+     checkout, and the router from checkout path to child, starting a session
+     included. Testable with no relay, over two checkouts on `orchd --host`.
   6. **The relay client in Rust**, in the host: v2 pairing with a QR in the
      window, its own key in the root config dir, one machine, the RPC methods,
      the revision number. The keys port from `packages/happy-android/crypto/`,
@@ -374,11 +405,11 @@ this file, which churned it from every build; that feature is gone.
      `packages/happy-server-rs/src/{engine,sio}.rs`, both MIT.
      Only a handful of Socket.IO events is needed. Tested against a real
      `happy-server-self-host` on loopback, not only a fake.
-  7. **The PWA**, to the brief above: the mockup first, shown as an artifact,
-     because the person this is for reads it on a phone. Static files, on an
-     origin of their own rather than the relay's, where Happy's old web client is.
-  8. **Web Push from the host**, on blocked and on done, not while any device has
-     that session in front. iOS allows it only for a PWA on the home screen.
+  7. **The PWA**, to the two screens above. Static files on GitHub Pages, an origin
+     apart from the relay's, where Happy's old web client is. Android and iOS from
+     the start.
+  8. **Web Push from the host**, on blocked and on done, when you are away and no
+     device has that session in front. iOS allows it only for a PWA on the home screen.
 
   Dropped from the order: mirroring sessions into the Happy app. The PWA replaces
   that app for this, and the mirror would store every conversation on the relay. The
@@ -388,8 +419,7 @@ this file, which churned it from every build; that feature is gone.
   Before the public relay is offered to anybody else: the issue on
   `slopus/happy` described above.
 
-  Not in it: starting a session from the phone (`spawnSession` on the machine,
-  which the host can route because it knows every checkout), images, and running
+  Not in it: images, opening a project that is not open on the desktop, and running
   with the window closed.
 
   **Later, the window.** Herdr is what surviving it costs: a server process apart
