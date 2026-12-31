@@ -849,6 +849,12 @@ fn daemon_router(app: Arc<AppState>) -> Router {
             "/api/session/:id/waiting/:line/take-back",
             post(api::take_back_line),
         )
+        .route(
+            "/api/session/:id/draft",
+            get(api::drafts).post(api::write_draft),
+        )
+        .route("/api/session/:id/draft/take", post(api::take_draft))
+        .route("/api/session/:id/draft/put", post(api::put_draft))
         .route("/api/session/:id/thread", get(api::thread))
         .route("/api/session/:id/thread/tool", get(api::thread_tool))
         .route("/api/session/:id/choose", post(api::choose))

@@ -1117,6 +1117,11 @@ asleep: boolean,
  */
 inbox: number, 
 /**
+ * The revision of the shared draft ([`crate::sender::Draft`]), so a device knows to
+ * read it again. `0` when there never was one.
+ */
+draft: number, 
+/**
  * Running an older Claude Code than a new session here would get — see
  * [`Session::agent_stale`]. What the agent bar counts when it offers to
  * restart the sessions an upgrade left behind.

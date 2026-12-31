@@ -24,8 +24,10 @@ pub mod model;
 pub mod osc;
 pub mod proc;
 pub mod pty;
+pub mod screen;
 pub mod secret;
 pub mod timing;
+mod typist;
 pub mod window;
 
 // The fixtures, shared with `orchd`'s tests through the `test-util` feature.

@@ -534,6 +534,8 @@ struct Carried {
     inbox: Vec<crate::sender::Waiting>,
     /// Both: a fork begins with the whole conversation.
     sent: Vec<crate::sender::Sent>,
+    /// Resume only, as `inbox` is.
+    draft: crate::sender::Draft,
 }
 
 impl Carried {
@@ -567,6 +569,7 @@ impl Carried {
             told_upstream,
             inbox,
             sent,
+            draft,
             agent,
             agent_session_id,
             // Not carried: the old process's, or set afresh by the spawn.
@@ -655,6 +658,11 @@ impl Carried {
                 .flatten(),
             inbox: if fork { Vec::new() } else { inbox.clone() },
             sent: sent.clone(),
+            draft: if fork {
+                Default::default()
+            } else {
+                draft.clone()
+            },
         }
     }
 
@@ -699,6 +707,7 @@ impl Carried {
         session.agent_session_id = self.agent_session_id;
         session.inbox = self.inbox;
         session.sent = self.sent;
+        session.draft = self.draft;
         if self.transcript.is_some() {
             session.transcript_path = self.transcript;
         }

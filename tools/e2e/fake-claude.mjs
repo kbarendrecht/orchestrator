@@ -339,7 +339,36 @@ const started = async () => {
   let mouseLog = ''
   /** Whether `keys` put the terminal in raw mode, where a key needs no return. */
   let keys = false
+  /** The prompt box once `box` drew one: its text, and what `Ctrl+S` put away. */
+  let box = null
+  const draw = () => {
+    const rows = box.text ? box.text.split('\n') : ['']
+    const text = box.text ? rows.join('\r\n  ') : '\x1b[2mTry something\x1b[0m'
+    process.stdout.write(`\x1b[2J\x1b[Hsaid before\r\n❯ ${text}\r\n${'─'.repeat(40)}\r\n  a footer`)
+    process.stdout.write(`\x1b[${rows.length + 1};${rows.at(-1).length + 3}H`)
+  }
   process.stdin.on('data', async (chunk) => {
+    /* **`box` draws a prompt box the way the agents do and reads keys into it**, because a
+       draft is only on the screen. `box stash` has Claude Code's `Ctrl+S` as well, which
+       the other two do not. A return sends all that is in it. */
+    if (box) {
+      for (const key of chunk.match(/\x1b\[B|[^]/g) ?? []) {
+        if (key === '\r') {
+          const line = box.text
+          box.text = ''
+          note(`sent: ${JSON.stringify(line)}`)
+          if (/^box/.test(line)) box.stash = line === 'box stash'
+          else if (line) void turn(line)
+          if (box.kept) [box.text, box.kept] = [box.kept, '']
+        } else if (key === '\x13') {
+          if (box.stash) [box.text, box.kept] = box.text ? ['', box.text] : [box.kept, '']
+        } else if (key === '\x15') {
+          box.text = /(^|\n)$/.test(box.text) ? box.text.slice(0, -1) : box.text.replace(/[^\n]*$/, '')
+        } else if (!/^\x1b|\x05/.test(key)) box.text += key
+      }
+      draw()
+      return
+    }
     if (mouseLog) {
       fs.appendFileSync(mouseLog, (chunk.match(/\x1b\[<[\d;]+[Mm]/g) ?? []).join(''))
       return
@@ -391,7 +420,13 @@ const started = async () => {
          finishing and `fail <Tool>` is it failing.** No `Notification`, because Claude Code sends that one six
          seconds later: what the daemon knows before it is what a flow can see here. */
       const [, verb, tool] = line.match(/^(ask|answer|fail) (\w+)$/) ?? []
-      if (line === 'keys') {
+      if (line === 'box') {
+        box = { text: '', kept: '', stash: false }
+        process.stdin.setRawMode?.(true)
+        process.stdout.write('\x1b]7501;state=idle:app=claude-code\x1b\\')
+        draw()
+        note(line)
+      } else if (line === 'keys') {
         keys = true
         process.stdin.setRawMode?.(true)
         note(line)

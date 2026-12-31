@@ -30,7 +30,7 @@ const STARTED: Duration = Duration::from_secs(30);
 ///
 /// **An agent that is not reading yet gets the text and its return in one read**, which is
 /// a paste, so the line sat in the box with nothing to say so. `SessionStart` comes before
-/// that moment: on a busy machine Claude Code 2.1.355 read its first key 6s after it, and
+/// that moment: on a busy machine Claude Code 2.1.318 read its first key 6s after it, and
 /// 12 of 12 lines typed in between were lost. So the wait begins at its first report, and
 /// one that still says it is idle after [`BEGUN`] gets the return again, unless something
 /// was typed since: that would send somebody's draft.
@@ -42,7 +42,7 @@ pub fn send_line(pty: &Arc<PtyHandle>, text: &str) {
     if command.starts_with('/') && !command.contains(':') {
         return;
     }
-    let pty = pty.clone();
+    let (pty, text) = (pty.clone(), text.to_string());
     tokio::spawn(async move {
         let mut said = pty.status();
         // One that never reports is left alone, as it was.
@@ -63,7 +63,12 @@ pub fn send_line(pty: &Arc<PtyHandle>, text: &str) {
             return;
         }
         let idle = matches!(*said.borrow(), Some(Status::Idle { .. } | Status::Done));
-        if idle && pty.last_input() == typed {
+        // What is in the box says it best: a draft that was put back is not the line.
+        let words = |s: &str| s.split_whitespace().collect::<String>();
+        let there = pty
+            .draft()
+            .is_none_or(|p| !p.whole || words(&p.text) == words(&text));
+        if idle && there && pty.last_input() == typed {
             tracing::info!("a line was typed and not taken; sending its return again");
             let _ = pty.write(b"\r");
         }

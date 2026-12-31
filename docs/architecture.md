@@ -92,6 +92,8 @@ crates/orchd-base/    the primitives. Nothing here may import anything below.
   git/            every git call, one file per seam: exec (the timed runner),
                   status, refs, unpushed, worktree, bank, review
   pty.rs          portable-pty host, and the scrollback ring every pty keeps
+  screen.rs       an agent's screen, read for the draft in its prompt box
+  typist.rs       types a line into that box and puts the draft back after it
   proc.rs         run a child with a deadline, portably (no coreutils `timeout`)
   child.rs        the protocol for a checkout's daemon: launch, ready line, observer
   atomic.rs       write-and-rename for every durable file, and setting aside one
@@ -146,10 +148,11 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   review_api.rs   the PR routes that start work, and the file pane's reads and
                   writes
   state.rs        the daemon's owned state, reconcile, durable writes; state/ holds
-                  its parts: view (the snapshot), stack, main_claim, inbox, keys, session_prs
+                  its parts: view (the snapshot), stack, main_claim, inbox, draft, keys, session_prs
   store.rs        session record persistence, orphan reaping
   thread.rs       a transcript read as a chat, a page at a time
-  sender.rs       which device sent a line, and the replies an agent suggests to it
+  sender.rs       which device sent a line, the draft they share, and the replies an
+                  agent suggests
   spawn.rs        session / worktree / process spawning
   elsewhere.rs    orch new --project: find another checkout through the host and
                   start the session there, after the person said yes

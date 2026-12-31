@@ -531,6 +531,9 @@ pub struct SessionView {
     /// invisible: a turn that ended on an escape sends no `Stop`, and the state
     /// can then say busy while the pane is at its prompt.
     pub inbox: usize,
+    /// The revision of the shared draft ([`crate::sender::Draft`]), so a device knows to
+    /// read it again. `0` when there never was one.
+    pub draft: u32,
     /// Running an older Claude Code than a new session here would get — see
     /// [`Session::agent_stale`]. What the agent bar counts when it offers to
     /// restart the sessions an upgrade left behind.
@@ -609,6 +612,7 @@ impl SessionView {
             killed: s.killed,
             asleep: s.asleep,
             inbox: s.inbox.len(),
+            draft: s.draft.rev,
             agent_stale: s.agent_stale,
             agent: s.agent,
             conversation_id: s.conversation_id(),

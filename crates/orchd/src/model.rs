@@ -1084,6 +1084,8 @@ pub struct Session {
     pub inbox: Vec<crate::sender::Waiting>,
     /// What was typed for a device other than this desktop, so a prompt can say who sent it.
     pub sent: Vec<crate::sender::Sent>,
+    /// The half-typed line every device but the desk shares.
+    pub draft: crate::sender::Draft,
     /// How many messages this session has sent each other session, held to
     /// [`crate::state::TELL_CAP`] so two agents cannot talk until the budget is
     /// gone. Memory only, like the inbox.
@@ -1191,6 +1193,7 @@ impl Session {
             push_said: HashSet::new(),
             inbox: Vec::new(),
             sent: Vec::new(),
+            draft: Default::default(),
             told: HashMap::new(),
             dirty_paths: HashSet::new(),
             background: Vec::new(),

@@ -55,6 +55,39 @@ pub struct Sent {
     at_ms: u64,
 }
 
+/// A half-typed line, one for each session and the same on every device.
+///
+/// **The desk's is not this one**: it is in the agent's own prompt box, and moves here or
+/// back only by a press ([`crate::state::AppState::take_draft`]). Two that followed each
+/// other would fight over one box.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Draft {
+    pub text: String,
+    pub from: Option<String>,
+    /// Goes up with every change. A change made to an older one is refused, so nobody
+    /// writes over words they have not seen.
+    pub rev: u32,
+}
+
+impl Draft {
+    /// Whether it was taken: `false` when `rev` is not the one that is here.
+    pub fn change(&mut self, rev: u32, text: String, from: Option<String>) -> bool {
+        if rev != self.rev {
+            return false;
+        }
+        let rev = self.rev.wrapping_add(1).max(1);
+        *self = Draft { text, from, rev };
+        true
+    }
+
+    /// `line` was sent. The draft it was goes with it, on every device.
+    pub fn was_sent(&mut self, line: &str) {
+        if !self.text.is_empty() && self.text.trim() == line.trim() {
+            self.change(self.rev, String::new(), None);
+        }
+    }
+}
+
 /// How many are kept for a session. The oldest prompts then read as sent from here.
 const KEPT: usize = 200;
 const BEGINS: usize = 200;
@@ -197,6 +230,20 @@ mod tests {
         }
         assert_eq!(sent.len(), KEPT);
         assert!(of(&sent, "204.", ms(SystemTime::now())).is_some());
+    }
+
+    #[test]
+    fn a_draft_is_changed_only_by_somebody_who_saw_it() {
+        let mut draft = Draft::default();
+        assert!(draft.change(0, "half".into(), Some("Pixel".into())));
+        assert!(!draft.change(0, "other".into(), Some("iPad".into())));
+        assert_eq!((draft.text.as_str(), draft.rev), ("half", 1));
+        draft.was_sent("something else");
+        assert_eq!(draft.rev, 1);
+        draft.was_sent(" half\n");
+        assert_eq!((draft.text.as_str(), draft.rev), ("", 2));
+        draft.was_sent("");
+        assert_eq!(draft.rev, 2, "nothing was there to send");
     }
 
     #[test]

@@ -425,6 +425,7 @@ impl AppState {
                 .ok_or_else(|| crate::state::no_such_session(id))?;
             let pty = pty_for_a_turn(s)?;
             sender::keep(&mut s.sent, std::slice::from_ref(line));
+            s.draft.was_sent(&line.text);
             pty
         };
 

@@ -34,6 +34,8 @@ serde_json = "1"
 # runs no server and opens no socket.
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tracing = { workspace = true }
+# What an agent left in its prompt box is only on its screen. See `screen.rs`.
+vt100 = "0.18.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 # Generates `web/snapshot.d.ts` from the structs in `model.rs`.

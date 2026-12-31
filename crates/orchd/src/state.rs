@@ -12,6 +12,7 @@ use crate::git;
 use crate::model::*;
 use crate::pty::pid_alive;
 
+mod draft;
 mod inbox;
 mod keys;
 mod main_claim;

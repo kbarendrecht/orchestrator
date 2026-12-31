@@ -4,6 +4,9 @@
 // every block below carries its own SAFETY note.
 #![allow(unsafe_code)]
 use crate::osc::{Oscs, Said, Status, STATUS_READ};
+use crate::screen::Prompt;
+pub use crate::typist::TYPE_GAP;
+use crate::typist::{draft, Typist, Watched};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -11,10 +14,6 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, watch};
-
-/// How long [`PtyHandle::type_and_send`] holds the return back from its text, so
-/// Claude Code reads a send and not a paste.
-pub const TYPE_GAP: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How much scrollback the daemon keeps per pty for replay on reattach.
 const BUFFER_BYTES: usize = 512 * 1024;
@@ -208,6 +207,10 @@ enum Input {
     Bytes(Vec<u8>),
     /// A line and its return, one item so that nothing queued meanwhile parts them.
     Line(Vec<u8>),
+    /// Take the draft out of the prompt box, and say what it was.
+    TakeDraft(tokio::sync::oneshot::Sender<Option<String>>),
+    /// Type a draft into an empty prompt box and send nothing. Says whether it went in.
+    PutDraft(String, tokio::sync::oneshot::Sender<bool>),
     /// A gap the writer thread keeps *at the fd*, between the bytes before it and
     /// the bytes after.
     Pause(std::time::Duration),
@@ -242,7 +245,7 @@ pub struct PtyHandle {
     exit_rx: watch::Receiver<Option<i32>>,
     /// The geometry the child has been told, so [`PtyHandle::resize`] can tell a
     /// real change from a client re-stating what it already asked for.
-    size: Mutex<(u16, u16)>,
+    size: Arc<Mutex<(u16, u16)>>,
     /// Kept so a stop can reach the child's whole **process group** rather than
     /// only its leader — see [`PtyHandle::kill`].
     pid: Option<u32>,
@@ -266,6 +269,8 @@ pub struct PtyHandle {
     /// program that never did. The last word only: a reader that falls behind has
     /// missed what is no longer true.
     status: watch::Receiver<Option<Status>>,
+    /// What an agent has on its screen. See [`Watched`].
+    screen: Watched,
     /// See [`PtyHandle::hold_keys`].
     keys: tokio::sync::Mutex<()>,
     /// When input last went to the child, in ms since the epoch; `0` before any.
@@ -390,6 +395,8 @@ impl PtyHandle {
         let buffer = Arc::new(Mutex::new(RingBuffer::new(BUFFER_BYTES)));
         let (tx, _) = broadcast::channel(BROADCAST_CHUNKS);
         let (exit_tx, exit_rx) = watch::channel(None);
+        let size = Arc::new(Mutex::new((rows, cols)));
+        let sized = size.clone();
         let signaled = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         // The child's input goes through a queue and a thread of its own, because
@@ -402,17 +409,35 @@ impl PtyHandle {
         let closer = input.clone();
         let replies = input.clone();
         let (status_tx, status) = watch::channel(None);
+        let screen = Watched::default();
+        let typist = Typist {
+            screen: screen.clone(),
+            status: status.clone(),
+        };
+        let seen = screen.clone();
         std::thread::spawn(move || {
             let mut writer = writer;
             while let Some(item) = input_rx.blocking_recv() {
                 let mut put = |data: &[u8]| writer.write_all(data).and_then(|()| writer.flush());
                 match item {
-                    Input::Bytes(_) | Input::Line(_) => {
+                    Input::Bytes(_)
+                    | Input::Line(_)
+                    | Input::TakeDraft(_)
+                    | Input::PutDraft(..) => {
                         let wrote = match item {
-                            Input::Line(text) => put(&text).and_then(|()| {
-                                std::thread::sleep(TYPE_GAP);
-                                put(b"\r")
+                            Input::Line(text) => typist.line(&mut put, &text),
+                            Input::TakeDraft(tell) => typist.take(&mut put).map(|draft| {
+                                let _ = tell.send(draft);
                             }),
+                            Input::PutDraft(text, tell) => {
+                                let free = typist.draft().is_some_and(|p| p.text.is_empty());
+                                let _ = tell.send(free);
+                                if free {
+                                    draft(&mut put, &text)
+                                } else {
+                                    Ok(())
+                                }
+                            }
                             Input::Bytes(data) => put(&data),
                             _ => Ok(()),
                         };
@@ -438,12 +463,13 @@ impl PtyHandle {
             buffer: buffer.clone(),
             tx: tx.clone(),
             exit_rx,
-            size: Mutex::new((rows, cols)),
+            size: size.clone(),
             pid,
             stopping: std::sync::atomic::AtomicBool::new(false),
             keys: tokio::sync::Mutex::new(()),
             signaled: signaled.clone(),
             status,
+            screen,
             last_input_ms: std::sync::atomic::AtomicU64::new(0),
         });
 
@@ -461,6 +487,7 @@ impl PtyHandle {
                         if let Ok(mut b) = buffer.lock() {
                             b.push(&bytes);
                         }
+                        seen.feed(&bytes);
                         oscs.read(&bytes, |osc| {
                             let said = Status::read(osc, status_tx.borrow().as_ref());
                             let now = match said {
@@ -474,6 +501,13 @@ impl PtyHandle {
                                 Some(Said::Nothing) => None,
                                 None => return,
                             };
+                            // The first report is what says that this is an agent.
+                            if now.is_some() {
+                                let (size, so_far) = (sized.lock(), buffer.lock());
+                                if let (Ok(size), Ok(so_far)) = (size, so_far) {
+                                    seen.begin(*size, &so_far.replay());
+                                }
+                            }
                             status_tx.send_if_modified(|was| {
                                 let moved = *was != now;
                                 *was = now;
@@ -520,6 +554,34 @@ impl PtyHandle {
     /// output ends.
     pub fn status(&self) -> watch::Receiver<Option<Status>> {
         self.status.clone()
+    }
+
+    /// What is in the agent's prompt box, `None` when its screen shows none that can be
+    /// read, or it is asking something and a menu is up instead.
+    pub fn draft(&self) -> Option<Prompt> {
+        let typist = Typist {
+            screen: self.screen.clone(),
+            status: self.status.clone(),
+        };
+        typist.draft()
+    }
+
+    /// Take the draft out of the prompt box. `None` when it is empty or not all of it can be
+    /// read, and then the box is as it was.
+    pub async fn take_draft(&self) -> Option<String> {
+        let (tell, told) = tokio::sync::oneshot::channel();
+        self.touched();
+        self.input.send(Input::TakeDraft(tell)).ok()?;
+        told.await.ok().flatten()
+    }
+
+    /// Type a draft into the prompt box for somebody to go on with. `false` when there is
+    /// one in it already, or no box.
+    pub async fn put_draft(&self, text: String) -> bool {
+        let (tell, told) = tokio::sync::oneshot::channel();
+        self.touched();
+        let sent = self.input.send(Input::PutDraft(text, tell)).is_ok();
+        sent && told.await.unwrap_or(false)
     }
 
     /// Everything the daemon still holds of this pty's output.
@@ -608,6 +670,8 @@ impl PtyHandle {
     /// going out when the caller's sleep ended, and the return then landed in the
     /// same read as its tail, which is the paste again.
     ///
+    /// A draft in the box is set aside and put back ([`Typist::line`]).
+    ///
     /// One gap for every caller, [`TYPE_GAP`]: 300ms held after `SessionStart`,
     /// but for a nudge it left one session in four holding text it never sent.
     pub fn type_and_send(&self, text: &[u8]) {
@@ -642,6 +706,7 @@ impl PtyHandle {
             pixel_height: 0,
         })?;
         *size = (rows, cols);
+        self.screen.resize(rows, cols);
         Ok(())
     }
 

@@ -1951,6 +1951,11 @@ pub struct TellBody {
 /// How long a device's name may be: it is drawn beside a line.
 const DEVICE_MAX: usize = 40;
 
+fn device(name: Option<String>) -> Option<String> {
+    let name: String = name?.trim().chars().take(DEVICE_MAX).collect();
+    (!name.is_empty()).then_some(name)
+}
+
 /// A prompt is a line somebody reads, not a log. 8 KB is about 100 lines of build
 /// output, which is more than the pane offers to send and far less than a ring
 /// buffer holds (~3600 lines): a paste of that size is not a message, and it costs
@@ -1997,20 +2002,21 @@ pub async fn tell_session(
             text.len() / 1024
         );
     }
-    let from = body
-        .from
-        .map(|f| f.trim().chars().take(DEVICE_MAX).collect());
-    let line = crate::sender::Waiting::new(text, from.filter(|f: &String| !f.is_empty()));
+    let line = crate::sender::Waiting::new(text, device(body.from));
+    let wait = |s: &mut Session, line: crate::sender::Waiting| {
+        s.draft.was_sent(&line.text);
+        s.inbox.push(line);
+    };
 
     if lifecycle::is_asleep(&app, id).await {
-        app.with_session(id, |s| s.inbox.push(line)).await;
+        app.with_session(id, |s| wait(s, line)).await;
         let waking = lifecycle::wake_for_a_message(&app, id).await;
         return Ok(Json(json!({ "told": false, "waking": waking })));
     }
     // The turn may have ended in between, and then the `Stop` that would have
     // delivered it has been and gone: `deliver_inbox` tries once now.
     if is_mid_turn(&app, id).await {
-        app.with_session(id, |s| s.inbox.push(line)).await;
+        app.with_session(id, |s| wait(s, line)).await;
         let told = app.deliver_inbox(id).await;
         if !told {
             // The context bar counts what waits, and nothing else would say it grew.
@@ -2030,6 +2036,67 @@ pub async fn take_back_line(
     let line = app.take_back(id, line).await?;
     app.notify().await;
     Ok(Json(json!({ "text": line.text })))
+}
+
+#[derive(Deserialize)]
+pub struct DraftBody {
+    /// The revision this one was written on ([`crate::sender::Draft::rev`]).
+    pub rev: u32,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
+/// The shared draft, and as `desk` what is in the agent's own prompt box: its text, and
+/// whether that is all of it. `null` when no box can be read.
+pub async fn drafts(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<serde_json::Value> {
+    let (draft, desk) = app.drafts(id).await?;
+    let desk = desk.map(|p| json!({ "text": p.text, "whole": p.whole }));
+    Ok(Json(json!({ "draft": draft, "desk": desk })))
+}
+
+/// Write the shared draft. `saved` is `false` when it was changed elsewhere since, and
+/// `draft` is then the newer one.
+pub async fn write_draft(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<DraftBody>,
+) -> ApiResult<serde_json::Value> {
+    if body.text.len() > TELL_MAX {
+        refuse!("that draft is longer than a line that can be sent");
+    }
+    let from = device(body.from);
+    let (saved, draft) = app.write_draft(id, body.rev, body.text, from).await?;
+    if saved {
+        app.notify().await;
+    }
+    Ok(Json(json!({ "saved": saved, "draft": draft })))
+}
+
+/// See [`AppState::take_draft`].
+pub async fn take_draft(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<DraftBody>,
+) -> ApiResult<serde_json::Value> {
+    let draft = app.take_draft(id, body.rev).await?;
+    app.notify().await;
+    Ok(Json(json!({ "draft": draft })))
+}
+
+/// See [`AppState::put_draft`].
+pub async fn put_draft(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<DraftBody>,
+) -> ApiResult<serde_json::Value> {
+    let draft = app.put_draft(id, body.rev).await?;
+    app.notify().await;
+    Ok(Json(json!({ "draft": draft })))
 }
 
 #[derive(Deserialize)]

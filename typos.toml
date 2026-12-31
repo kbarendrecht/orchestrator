@@ -34,6 +34,8 @@ PNGs = "PNGs"
 [files]
 # Vendored and generated: other people's spelling, and a file we do not write.
 extend-exclude = [
+    # What a terminal was sent, where a word follows its cursor move.
+    "crates/orchd-base/tests/prompts/**",
     "web/vendor/**",
     "web/snapshot.d.ts",
     "THIRD-PARTY-RUST.md",

@@ -244,7 +244,8 @@ this file, which churned it from every build; that feature is gone.
     other line the daemon types. The way out is Claude Code's stash: `Ctrl+S`, the
     line, `Enter`, and the draft was back in the box at once, with only the line
     submitted. `Ctrl+S` on an empty box brings a stash *back*, so it is pressed
-    only when the parser sees text there. Codex and agy are not measured.
+    only when the parser sees text there. Codex and agy ignore it, so their box is
+    cleared with `Ctrl+U` and the draft typed again.
   - **One writer per pty.** `type_and_send` queues the text, a pause and the return
     as three writes, so two devices at once can interleave. It becomes one unit.
   - **The first answer wins, and the second is told so.** `api::answer` refuses an
@@ -440,13 +441,13 @@ this file, which churned it from every build; that feature is gone.
      with its device, `/waiting/:line/take-back` takes one out, and a prompt in the
      thread has its `from` and an answer its `replies`. All three agents suggested
      replies in a live run. Not done: the desktop page shows none of it yet.
-     **The draft needs a `vt100` parser beside `RingBuffer`** in
-     `crates/orchd-base/src/pty.rs`, agent ptys only, to read what is in the prompt
-     box, for sharing it and for the stash around a line. Its fixtures are recorded
-     rather than written: `claude --model haiku` in a 140x40 tmux pane with
-     `tmux pipe-pane -o 'cat >> raw.bin'`, copied with a draft in the box, with an
-     empty box and with a wrapped line, once more with `CLAUDE_CODE_NO_FLICKER=1`.
-     None are kept yet. It can come last of the four.
+     **The draft is done (2026-12-31)**: `crates/orchd-base/src/screen.rs` reads the box
+     with `vt100`, `crates/orchd-base/src/typist.rs` types beside it, and
+     `/api/session/:id/draft` with `/take` and `/put` shares it. Run live on Claude Code
+     2.1.318 and 2.1.355, Codex 0.166.0 and `agy` 1.6.7: a line went alone and a draft of
+     several lines was back after it. Not done: a long paste in `agy`, or a draft taller
+     than a third of the pane outside Claude Code, is still sent with the line, because
+     neither is on the screen whole. A restart of the daemon loses the shared draft.
   5. **The host's session list**: the `/ws/events` clients, the fold over every
      checkout, and the router from checkout path to child, starting a session
      included. Testable with no relay, over two checkouts on `orchd --host`.

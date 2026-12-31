@@ -267,6 +267,7 @@ impl SessionRecord {
             push_held: _,
             push_said: _,
             inbox: _,
+            draft: _,
             told: _,
             pending_prompt: _,
             restart_queued: _,

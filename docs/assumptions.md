@@ -352,6 +352,14 @@ it strictly, so `additionalContext`, which the other two read, makes it drop the
 answer. `agy::answer` translates. *Kind:* documented in the CLI's own help, and measured on
 1.6.7. *Breaks:* silently. The daemon counts the session as told and the agent never was.
 
+**44. A draft is only on the agent's screen, and all three draw their box alike.**
+`screen.rs` finds the cursor, then the row with the mark (`❯`, `›` or `>`), then text two
+columns in, and takes dim or grey words for an empty box. `typist.rs` clears it with
+`Ctrl+E` and `Ctrl+U`, or with Claude Code's own `Ctrl+S`. *Kind:* the looks of each agent,
+recorded in `crates/orchd-base/tests/prompts` from Claude Code 2.1.318, Codex 0.166.0 and
+Antigravity 1.6.7. *Breaks:* quietly. A box that looks different reads as none, so no draft
+is shown and a line is sent together with it, as it was before.
+
 ## What this repo happens to do, and another will not
 
 Named separately because these look structural and are not: worktrees under
