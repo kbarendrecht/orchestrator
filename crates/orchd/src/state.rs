@@ -13,6 +13,7 @@ use crate::model::*;
 use crate::pty::pid_alive;
 
 mod inbox;
+mod keys;
 mod main_claim;
 mod session_prs;
 mod stack;

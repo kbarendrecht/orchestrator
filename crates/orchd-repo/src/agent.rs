@@ -166,6 +166,14 @@ impl Agent {
         matches!(self, Agent::Claude)
     }
 
+    /// Whether the option's number, alone, answers the agent's own question.
+    ///
+    /// Claude Code's alone, for the reason above: neither of the others' menus has been
+    /// measured.
+    pub fn answers_by_number(self) -> bool {
+        matches!(self, Agent::Claude)
+    }
+
     /// The line that runs one of the daemon's skills with `args`.
     ///
     /// Claude Code namespaces a plugin's skills, so it is the slash command. Codex

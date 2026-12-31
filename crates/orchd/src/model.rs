@@ -392,9 +392,9 @@ pub struct WaitedTool {
     ts(export, export_to = "snapshot.d.ts")
 )]
 pub struct Asking {
-    /// Claude Code's id for this prompt, which tells one question from the next
-    /// when both read the same.
-    pub prompt_id: Option<String>,
+    /// The daemon's own, so an answer names the question it is for. Claude Code's
+    /// `prompt_id` cannot: it is the turn's, the same for every question in one.
+    pub id: uuid::Uuid,
     pub questions: Vec<AgentQuestion>,
 }
 
@@ -434,7 +434,7 @@ pub struct AgentOption {
 impl Asking {
     /// Read off the tool's input. `None` when no question is in it, so a shape this
     /// build cannot read shows the state alone, as it did before.
-    pub fn read(tool_input: Option<&serde_json::Value>, prompt_id: Option<String>) -> Option<Self> {
+    pub fn read(tool_input: Option<&serde_json::Value>) -> Option<Self> {
         let questions: Vec<AgentQuestion> = tool_input?
             .get("questions")?
             .as_array()?
@@ -443,7 +443,7 @@ impl Asking {
             .filter(|q| !q.question.is_empty())
             .collect();
         (!questions.is_empty()).then_some(Asking {
-            prompt_id,
+            id: uuid::Uuid::new_v4(),
             questions,
         })
     }
@@ -2231,7 +2231,7 @@ mod tests {
     /// not the question, and an input with no question in it is no question.
     #[test]
     fn a_question_is_read_as_far_as_it_can_be() {
-        let read = |v: serde_json::Value| Asking::read(Some(&v), Some("p".into()));
+        let read = |v: serde_json::Value| Asking::read(Some(&v));
         let full = read(serde_json::json!({ "questions": [
             { "question": "Which?", "header": "Pick", "multiSelect": true, "new": 1,
               "options": [{ "label": "A", "description": "a", "preview": "x" }] },
@@ -2240,7 +2240,6 @@ mod tests {
             "not an object",
         ]}))
         .unwrap();
-        assert_eq!(full.prompt_id.as_deref(), Some("p"));
         assert_eq!(full.questions.len(), 2);
         assert!(full.questions[0].multi_select);
         assert_eq!(full.questions[0].options[0].label, "A");
@@ -2248,7 +2247,7 @@ mod tests {
 
         assert_eq!(read(serde_json::json!({})), None);
         assert_eq!(read(serde_json::json!({ "questions": "later" })), None);
-        assert_eq!(Asking::read(None, None), None);
+        assert_eq!(Asking::read(None), None);
     }
 
     /// An interrupted turn is a turn still owed, so the flag the resume nudge reads

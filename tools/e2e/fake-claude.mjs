@@ -334,9 +334,19 @@ const started = async () => {
   let buf = ''
   /** Where the mouse reports go once `mouse <file>` has turned reporting on. */
   let mouseLog = ''
+  /** Whether `keys` put the terminal in raw mode, where a key needs no return. */
+  let keys = false
   process.stdin.on('data', async (chunk) => {
     if (mouseLog) {
       fs.appendFileSync(mouseLog, (chunk.match(/\x1b\[<[\d;]+[Mm]/g) ?? []).join(''))
+      return
+    }
+    // One key on its own, once `keys` was asked for, answers and stops as Claude Code does.
+    if (keys && /^[1-9\x1b]$/.test(chunk)) {
+      const number = chunk !== '\x1b'
+      note(`key ${number ? chunk : 'esc'}`)
+      if (number) await fire('PostToolUse', 'AskUserQuestion')
+      process.stdout.write(`\x1b]7501;state=${number ? 'working' : 'idle'}:app=claude-code\x1b\\`)
       return
     }
     buf += chunk
@@ -378,7 +388,11 @@ const started = async () => {
          finishing and `fail <Tool>` is it failing.** No `Notification`, because Claude Code sends that one six
          seconds later: what the daemon knows before it is what a flow can see here. */
       const [, verb, tool] = line.match(/^(ask|answer|fail) (\w+)$/) ?? []
-      if (tool) {
+      if (line === 'keys') {
+        keys = true
+        process.stdin.setRawMode?.(true)
+        note(line)
+      } else if (tool) {
         const events = {
           ask: ['PreToolUse', 'PermissionRequest'], answer: ['PostToolUse'], fail: ['PostToolUseFailure'],
         }

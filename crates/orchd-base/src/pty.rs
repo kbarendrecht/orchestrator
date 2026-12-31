@@ -206,6 +206,8 @@ fn is_executable(p: &Path) -> bool {
 /// [`PtyHandle::pause`].
 enum Input {
     Bytes(Vec<u8>),
+    /// A line and its return, one item so that nothing queued meanwhile parts them.
+    Line(Vec<u8>),
     /// A gap the writer thread keeps *at the fd*, between the bytes before it and
     /// the bytes after.
     Pause(std::time::Duration),
@@ -264,6 +266,8 @@ pub struct PtyHandle {
     /// program that never did. The last word only: a reader that falls behind has
     /// missed what is no longer true.
     status: watch::Receiver<Option<Status>>,
+    /// See [`PtyHandle::hold_keys`].
+    keys: tokio::sync::Mutex<()>,
     /// When input last went to the child, in ms since the epoch; `0` before any.
     ///
     /// The idle clock a sleep reads: a keystroke into a prompt box fires no hook,
@@ -401,9 +405,18 @@ impl PtyHandle {
         std::thread::spawn(move || {
             let mut writer = writer;
             while let Some(item) = input_rx.blocking_recv() {
+                let mut put = |data: &[u8]| writer.write_all(data).and_then(|()| writer.flush());
                 match item {
-                    Input::Bytes(data) => {
-                        if let Err(e) = writer.write_all(&data).and_then(|()| writer.flush()) {
+                    Input::Bytes(_) | Input::Line(_) => {
+                        let wrote = match item {
+                            Input::Line(text) => put(&text).and_then(|()| {
+                                std::thread::sleep(TYPE_GAP);
+                                put(b"\r")
+                            }),
+                            Input::Bytes(data) => put(&data),
+                            _ => Ok(()),
+                        };
+                        if let Err(e) = wrote {
                             // Ordinary at the end of a session: the child has gone
                             // and the fd is closed. Logged rather than dropped, which
                             // is what the call sites did — every one of them
@@ -428,6 +441,7 @@ impl PtyHandle {
             size: Mutex::new((rows, cols)),
             pid,
             stopping: std::sync::atomic::AtomicBool::new(false),
+            keys: tokio::sync::Mutex::new(()),
             signaled: signaled.clone(),
             status,
             last_input_ms: std::sync::atomic::AtomicU64::new(0),
@@ -542,14 +556,25 @@ impl PtyHandle {
     /// keep them apart at the fd: that no longer works, because the first write
     /// may still be going out when the sleep ends. [`Self::pause`] is the gap.
     pub fn write(&self, data: &[u8]) -> Result<()> {
+        self.touched();
+        self.input
+            .send(Input::Bytes(data.to_vec()))
+            .map_err(|_| anyhow::anyhow!("this pty's writer has gone"))
+    }
+
+    /// Start the idle clock again ([`Self::last_input`]).
+    fn touched(&self) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         self.last_input_ms
             .store(now, std::sync::atomic::Ordering::Relaxed);
-        self.input
-            .send(Input::Bytes(data.to_vec()))
-            .map_err(|_| anyhow::anyhow!("this pty's writer has gone"))
+    }
+
+    /// Be the only one sending a key that depends on what the agent says it is doing,
+    /// for as long as this is held. `None` while somebody else is.
+    pub fn hold_keys(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        self.keys.try_lock().ok()
     }
 
     /// Queue a gap: the writer thread waits `gap` after everything queued before
@@ -575,7 +600,10 @@ impl PtyHandle {
     /// instructions sat there typed and never submitted. Short slash commands got
     /// away with it; a sentence with a path in it did not.
     ///
-    /// The gap is [`Self::pause`] and not a `sleep` in the caller, because
+    /// **And the two are one item on the queue** ([`Input::Line`]). As three, two devices
+    /// that sent a line at once could have them typed as one, with two returns after it.
+    ///
+    /// The gap is the writer thread's and not a `sleep` in the caller, because
     /// [`Self::write`] only *queues*: a prompt longer than the pty buffer was still
     /// going out when the caller's sleep ended, and the return then landed in the
     /// same read as its tail, which is the paste again.
@@ -583,9 +611,8 @@ impl PtyHandle {
     /// One gap for every caller, [`TYPE_GAP`]: 300ms held after `SessionStart`,
     /// but for a nudge it left one session in four holding text it never sent.
     pub fn type_and_send(&self, text: &[u8]) {
-        let _ = self.write(text);
-        let _ = self.pause(TYPE_GAP);
-        let _ = self.write(b"\r");
+        self.touched();
+        let _ = self.input.send(Input::Line(text.to_vec()));
     }
 
     /// Tell the child it has a new window size.
@@ -1534,6 +1561,43 @@ echo from-the-cwd
         let b = out.find("bravo").expect("bravo never arrived");
         let c = out.find("charlie").expect("charlie never arrived");
         assert!(a < b && b < c, "input arrived out of order: {out:?}");
+    }
+
+    /// Two lines sent at once are two lines, each with its own return.
+    #[test]
+    fn lines_sent_together_are_not_typed_as_one() {
+        let h = PtyHandle::spawn(
+            &["sh", "-c", "stty -echo; echo up; exec cat"].map(str::to_string),
+            Path::new("/tmp"),
+            &[],
+            &[],
+            (24, 80),
+        )
+        .expect("spawn")
+        .handle;
+        let shows = |what: &str| {
+            for _ in 0..250 {
+                let out = String::from_utf8_lossy(&h.snapshot()).to_string();
+                if out.contains(what) {
+                    return out;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("the pane never showed {what:?}");
+        };
+        shows("up");
+        std::thread::scope(|s| {
+            for line in ["alpha", "bravo"] {
+                let h = &h;
+                s.spawn(move || h.type_and_send(line.as_bytes()));
+            }
+        });
+        let _ = h.write(b"end\n");
+        let out = shows("end");
+        let _ = h.kill();
+        for line in ["alpha", "bravo"] {
+            assert!(out.lines().any(|l| l.trim() == line), "{out:?}");
+        }
     }
 
     /// A name that is nowhere on PATH is an error the caller can read, rather

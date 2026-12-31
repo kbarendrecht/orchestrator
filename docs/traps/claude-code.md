@@ -257,6 +257,12 @@ the rule about tools above holds only for an agent that does not report.
 A report with an `id` is about a subagent and is skipped; a subagent's *prompt* is
 reported for the session itself. Codex sends no words with a prompt. Not measured: what
 Codex says when a turn fails, and a question in Codex.
+**So a key can be sent for somebody with no pane** (`crates/orchd/src/state/keys.rs`): allowed by the
+report as the byte is queued, proved by the next one. All three said `idle` within 0.1s
+of an `Esc`, and Claude Code said `working` 0.02s after an option's number.
+**A question is named by an id of the daemon's own.** `prompt_id` is the turn's: two
+`AskUserQuestion` calls in one turn carried the same one, so a late answer to the first
+would have passed for one to the second.
 
 ## Antigravity resumes a conversation in the folder it began in, wherever you start it.
 `agy --conversation <id>` started in another worktree says nothing and goes on editing

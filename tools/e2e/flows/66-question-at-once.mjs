@@ -61,8 +61,10 @@ export async function run(t) {
 
     // And what it asks is there with it, so the row's card can say it.
     const asking = async () => (await t.session(session)).asking
+    const { id } = await asking()
+    assert.ok(id, 'the question has nothing an answer could name')
     const asked = {
-      prompt_id: 'e2e-prompt',
+      id,
       questions: [{
         question: 'Which colour?', header: 'Colour', multi_select: false,
         options: [{ label: 'Red', description: 'Warm' }, { label: 'Green', description: 'Calm' }],

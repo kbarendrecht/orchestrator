@@ -1771,6 +1771,13 @@ pub async fn answer(
             .as_mut()
             .filter(|i| i.id == body.ask)
             .ok_or_else(|| anyhow::anyhow!("session {id} is not asking {}", body.ask))?;
+        // It stays here until the agent collects it, and a second window still shows the
+        // box: its answer would replace the one you were told was given.
+        if open.answer.is_some() {
+            return Err(ApiError(
+                Refusal::Busy("that question is already answered".into()).into(),
+            ));
+        }
         // Only what was offered. A free-text *value* would reach the agent as an
         // instruction nobody wrote a branch for; words are carried separately, by
         // an option that asked for them.
@@ -2000,6 +2007,35 @@ pub async fn tell_session(
     }
     app.type_user_turn(id, &text).await?;
     Ok(Json(json!({ "told": true })))
+}
+
+#[derive(Deserialize)]
+pub struct ChooseBody {
+    /// Which question, from the session's `asking`.
+    pub question: Uuid,
+    /// Which of its options, counted from 0.
+    pub option: usize,
+}
+
+/// Answer the agent's own multiple-choice question ([`AppState::choose`]). Not
+/// [`answer`], which is for a question put through `orch ask`.
+pub async fn choose(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ChooseBody>,
+) -> ApiResult<serde_json::Value> {
+    let chosen = app.choose(id, body.question, body.option).await?;
+    Ok(Json(json!({ "chosen": chosen })))
+}
+
+/// Stop the turn a session is in ([`AppState::interrupt`]). `stopped` is false when it
+/// ended by itself first.
+pub async fn interrupt(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<serde_json::Value> {
+    let stopped = app.interrupt(id).await?;
+    Ok(Json(json!({ "stopped": stopped })))
 }
 
 /// Working with a live pty: a dead one is `type_user_turn`'s to refuse by name.
@@ -6327,6 +6363,8 @@ mod tests {
         for p in [
             "/api/session/<id>/kill",
             "/api/session/<id>/answer",
+            "/api/session/<id>/choose",
+            "/api/session/<id>/interrupt",
             // What only the person may say on the Review tab, Post included.
             "/api/session/<id>/review/say",
             "/api/session/<id>/fork",

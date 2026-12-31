@@ -845,6 +845,8 @@ fn daemon_router(app: Arc<AppState>) -> Router {
             post(api::teardown_from_session),
         )
         .route("/api/session/:id/tell", post(api::tell_session))
+        .route("/api/session/:id/choose", post(api::choose))
+        .route("/api/session/:id/interrupt", post(api::interrupt))
         .route("/api/session/:id/ask", post(api::ask))
         .route("/api/session/:id/ask/:ask/wait", get(api::ask_wait))
         .route("/api/session/:id/answer", post(api::answer))

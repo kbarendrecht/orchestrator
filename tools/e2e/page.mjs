@@ -1681,7 +1681,7 @@ try {
         return ask && [ask.querySelector('p')?.textContent, ...[...ask.querySelectorAll('li')].map((l) => l.textContent)]
       }
       const option = (/** @type {string} */ label) => ({ label, description: '' })
-      const ask = (/** @type {string} */ question) => ({ asking: { prompt_id: 'p',
+      const ask = (/** @type {string} */ question) => ({ asking: { id: 'p',
         questions: [{ question, header: '', multi_select: false, options: [option('<b>Red</b>'), option('Green')] }] } })
       return { none: put({}), first: put(ask('Which colour?')), second: put(ask('Which size?')), wants: put({ wants: 'approve Bash: touch x' }), gone: put({}) }
     }, await liveRow.getAttribute('data-id'))

@@ -146,7 +146,7 @@ crates/orchd/         the runtime core: the `orchd` library, what the daemon kno
   review_api.rs   the PR routes that start work, and the file pane's reads and
                   writes
   state.rs        the daemon's owned state, reconcile, durable writes; state/ holds
-                  its parts: view (the snapshot), stack, main_claim, inbox, session_prs
+                  its parts: view (the snapshot), stack, main_claim, inbox, keys, session_prs
   store.rs        session record persistence, orphan reaping
   spawn.rs        session / worktree / process spawning
   elsewhere.rs    orch new --project: find another checkout through the host and

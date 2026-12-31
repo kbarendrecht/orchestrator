@@ -185,11 +185,11 @@ this file, which churned it from every build; that feature is gone.
     desktop, and nothing is sendable.
   - **A working agent can be stopped from the phone** (2026-12-31, from reading
     Happy's app). One `Esc` on the pty, only while the session is `Working`, and then
-    `ws::note_interrupt`, which today hears it only from a pane's socket. Checked
+    `spawn::note_interrupt`, which the agent's own report calls. Checked
     when the byte is written and not when the phone asked: a second `Esc` at an idle
     prompt opens the rewind picker (`api::rewind_session`). A line that was queued
-    goes in after the stop, as it does on the desktop. Not measured: `Esc` with a
-    draft in the prompt box, and agy.
+    goes in after the stop, as it does on the desktop. Measured on all three
+    agents (2026-12-31): the `Esc` stops the turn and a draft in the prompt box stays.
   - **There is no fix-PR verb**, nor any other button that starts a run. A failing
     PR is a chat, and a suggested reply is the short way to ask.
   - **A session starts from the phone** (decided 2026-12-31): `+ Worktree` and
@@ -404,7 +404,7 @@ this file, which churned it from every build; that feature is gone.
 
   **Build order** (revised 2026-12-31):
   1. **Done (2026-12-31): what a question asks, not only that one was asked.**
-     `Session::asking` holds the questions, their options and the `prompt_id`, the
+     `Session::asking` holds the questions, their options and an id, the
      snapshot carries it as `asking`, and the row's card in the rail says it. Read
      against a real `AskUserQuestion` on 2.1.355. A permission prompt still carries
      its tool alone, since the phone does not answer one. Codex and agy menus are not
@@ -414,15 +414,16 @@ this file, which churned it from every build; that feature is gone.
      most of what the parser was for: whether a prompt is still up, and when it was
      answered. The hooks stay as the fallback. The row's card says the command a
      permission prompt is for, and a sign-in is a state of its own.
-  3. **Two child routes, `choose` and `interrupt`**. Neither needs the parser: the first
-     types a number only while the session reports `blocked` on that question, the
-     second an `Esc` only while it reports `working`, and the report that follows
-     confirms both.
-     `/tell` already queues for a working session and wakes
-     a sleeping one, and `type_user_turn` refuses a blocked one by name; what it
-     gains is one write per line and the refusal of a second answer. Those two are
-     faults on the desktop alone, so they come first and need no phone. The stash
-     around a draft waits for the parser in step 4.
+  3. **Done (2026-12-31): two child routes, `choose` and `interrupt`**
+     (`crates/orchd/src/state/keys.rs`). Each is one key, checked against the agent's own
+     report as the byte is queued and confirmed by the report after it; a second one in
+     between is refused. `choose` names the question by the daemon's own id, because
+     Claude Code's `prompt_id` is the same for every question of a turn. It answers one
+     question with one answer, on Claude Code only: the other menus are not measured, and
+     the refusal says to answer in the pane. `interrupt` works on all three agents, and
+     an agent that reports nothing is refused. Also here: a line and its return are one
+     item on the pty's queue, and `/answer` refuses a second answer. The stash around a
+     draft waits for the parser in step 4.
   4. **The conversation, the draft and the sender**, as child routes: a page of
      the transcript, the shared draft, and which device sent each prompt. The
      suggested replies come with the sender, since that is what decides whether to

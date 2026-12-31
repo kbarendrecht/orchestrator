@@ -39,10 +39,10 @@ export type ArchiveState = { "recovery": "recoverable", name: string, branch: st
  */
 export type Asking = { 
 /**
- * Claude Code's id for this prompt, which tells one question from the next
- * when both read the same.
+ * The daemon's own, so an answer names the question it is for. Claude Code's
+ * `prompt_id` cannot: it is the turn's, the same for every question in one.
  */
-prompt_id: string | null, questions: Array<AgentQuestion>, };
+id: string, questions: Array<AgentQuestion>, };
 
 /**
  * What the snapshot carries.
