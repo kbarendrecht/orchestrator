@@ -404,7 +404,9 @@ this file, which churned it from every build; that feature is gone.
   the agents reporting their own state (build step 2), it has one job left: what is in
   the prompt box, for the shared draft and the stash.
 
-  **Build order** (revised 2026-12-31):
+  **Build order** (revised 2026-12-31). **Steps 1 to 4 are on `main`; step 5 is next and
+  nothing of it is built.** Steps 3 and 4 are routes with no client: the desktop page shows
+  no conversation, sender, reply or shared draft.
   1. **Done (2026-12-31): what a question asks, not only that one was asked.**
      `Session::asking` holds the questions, their options and an id, the
      snapshot carries it as `asking`, and the row's card in the rail says it. Read
@@ -424,13 +426,12 @@ this file, which churned it from every build; that feature is gone.
      question with one answer, on Claude Code only: the other menus are not measured, and
      the refusal says to answer in the pane. `interrupt` works on all three agents, and
      an agent that reports nothing is refused. Also here: a line and its return are one
-     item on the pty's queue, and `/answer` refuses a second answer. The stash around a
-     draft waits for the parser in step 4.
-  4. **The conversation, the draft and the sender**, as child routes: a page of
-     the transcript, the shared draft, and which device sent each prompt. The
+     item on the pty's queue, and `/answer` refuses a second answer.
+  4. **Done (2026-12-31), as child routes: the conversation, the draft and the
+     sender.** That is a page of the transcript, the shared draft, and which device sent each prompt. The
      suggested replies come with the sender, since that is what decides whether to
-     ask for them. The desktop page is their first client, so two browser windows on
-     one `orchd --host` prove this with no relay.
+     ask for them. The desktop page was to be their first client and is
+     not: flows 76 and 77 drive the routes instead.
      **The conversation is done (2026-12-31)**: `GET /api/session/:id/thread` and
      `/thread/tool`, in `crates/orchd/src/thread.rs`, for all three agents. A place is a
      byte offset in the transcript. Measured on the largest one here, 55 MB: 11 pages of
@@ -440,17 +441,22 @@ this file, which churned it from every build; that feature is gone.
      `crates/orchd/src/sender.rs`: `/tell` takes a `from`, `/queued` lists what waits
      with its device, `/waiting/:line/take-back` takes one out, and a prompt in the
      thread has its `from` and an answer its `replies`. All three agents suggested
-     replies in a live run. Not done: the desktop page shows none of it yet.
+     replies in a live run.
      **The draft is done (2026-12-31)**: `crates/orchd-base/src/screen.rs` reads the box
      with `vt100`, `crates/orchd-base/src/typist.rs` types beside it, and
      `/api/session/:id/draft` with `/take` and `/put` shares it. Run live on Claude Code
-     2.1.318 and 2.1.355, Codex 0.166.0 and `agy` 1.6.7: a line went alone and a draft of
+     2.1.318, 2.1.355 and 2.1.358, Codex 0.166.0 and 0.180.0, and `agy` 1.6.6 and 1.6.7: a line went alone and a draft of
      several lines was back after it. Not done: a long paste in `agy`, or a draft taller
      than a third of the pane outside Claude Code, is still sent with the line, because
      neither is on the screen whole. A restart of the daemon loses the shared draft.
   5. **The host's session list**: the `/ws/events` clients, the fold over every
      checkout, and the router from checkout path to child, starting a session
      included. Testable with no relay, over two checkouts on `orchd --host`.
+     Start in `crates/orchd-serve/src/host.rs`, which has the children and their tokens.
+     A child's snapshot already carries what a row needs: the state, `asking`, `inbox`
+     (how many lines wait) and `draft` (its revision, so a device knows to read again).
+     Starting a session needs the first message with it: see "A session starts from the
+     phone" above, and `spawn_worktree_session_with`, which has a `prompt` already.
   6. **The relay client in Rust**, in the host: v2 pairing with a QR in the
      window, its own key in the root config dir, one machine, the RPC methods,
      the revision number. The keys port from `packages/happy-android/crypto/`,
