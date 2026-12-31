@@ -17,6 +17,8 @@ const UNREAD_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 const UNREAD: &str = "orchd: what was sent to you in the app is waiting. \
                       Run `orch wait` to read it.";
 
+use crate::sender::{self, Waiting};
+
 impl AppState {
     /// What this session's agent hears on its next prompt: only what orchd did to
     /// its branch (a restack, a stack rebase), because its commit ids changed.
@@ -110,7 +112,7 @@ impl AppState {
                 *s.told.entry(to).or_insert(0) += 1;
             }
             if let Some(s) = inner.sessions.get_mut(&to) {
-                s.inbox.push(note);
+                s.inbox.push(note.into());
             }
             tracing::info!(%from, %to, left, "queued a message between overlapping sessions");
         }
@@ -146,7 +148,7 @@ impl AppState {
         for id in std::iter::once(session).chain(partners) {
             if let Some(note) = self.push_brief(id).await {
                 if let Some(x) = self.inner.write().await.sessions.get_mut(&id) {
-                    x.inbox.push(note);
+                    x.inbox.push(note.into());
                 }
             }
             if self.deliver_inbox_now(id).await.is_ok() {
@@ -176,9 +178,11 @@ impl AppState {
             if s.inbox.is_empty() {
                 anyhow::bail!("no message is waiting");
             }
-            (pty, std::mem::take(&mut s.inbox))
+            let waiting = std::mem::take(&mut s.inbox);
+            sender::keep(&mut s.sent, &waiting);
+            (pty, waiting)
         };
-        pty.type_and_send(waiting.join("\n\n").as_bytes());
+        pty.type_and_send(sender::together(&waiting).as_bytes());
         Ok(())
     }
 
@@ -198,9 +202,11 @@ impl AppState {
             let Ok(pty) = pty_for_a_turn(s) else {
                 return false;
             };
-            (pty, std::mem::take(&mut s.inbox))
+            let waiting = std::mem::take(&mut s.inbox);
+            sender::keep(&mut s.sent, &waiting);
+            (pty, waiting)
         };
-        pty.type_and_send(waiting.join("\n\n").as_bytes());
+        pty.type_and_send(sender::together(&waiting).as_bytes());
         true
     }
 
@@ -266,11 +272,11 @@ impl AppState {
         if s.agent != crate::agent::Agent::Claude {
             return None;
         }
-        let (notes, typed): (Vec<String>, Vec<String>) = std::mem::take(&mut s.inbox)
+        let (notes, typed): (Vec<_>, Vec<_>) = std::mem::take(&mut s.inbox)
             .into_iter()
-            .partition(|m| m.starts_with(DAEMON_NOTE));
+            .partition(|m| m.text.starts_with(DAEMON_NOTE));
         s.inbox = typed;
-        (!notes.is_empty()).then(|| notes.join("\n\n"))
+        (!notes.is_empty()).then(|| sender::together(&notes))
     }
 
     /// The one-off notice for a session the daemon moved, taken so it is said once.
@@ -405,19 +411,40 @@ impl AppState {
     /// review hand-off in `triage` then made `api -> fix_pr -> triage -> api` a
     /// cycle the module ratchet refuses.
     pub(crate) async fn type_user_turn(&self, id: SessionId, text: &str) -> anyhow::Result<()> {
+        self.type_line(id, &text.into()).await
+    }
+
+    /// [`Self::type_user_turn`], for a line that may have come from another device.
+    pub(crate) async fn type_line(&self, id: SessionId, line: &Waiting) -> anyhow::Result<()> {
         let pty = {
-            let inner = self.inner.read().await;
+            let mut inner = self.inner.write().await;
             let s = inner
                 .sessions
-                .get(&id)
+                .get_mut(&id)
                 .ok_or_else(|| crate::state::no_such_session(id))?;
-            pty_for_a_turn(s)?
+            let pty = pty_for_a_turn(s)?;
+            sender::keep(&mut s.sent, std::slice::from_ref(line));
+            pty
         };
 
         // The same two-step every typed line uses: write, wait, then send. Claude
         // Code's prompt box drops a `\r` that arrives in the same breath as the text.
-        pty.type_and_send(text.as_bytes());
+        pty.type_and_send(line.text.as_bytes());
         Ok(())
+    }
+
+    /// Take a line back before it is typed.
+    pub async fn take_back(&self, id: SessionId, line: uuid::Uuid) -> anyhow::Result<Waiting> {
+        let mut inner = self.inner.write().await;
+        let s = inner
+            .sessions
+            .get_mut(&id)
+            .ok_or_else(|| no_such_session(id))?;
+        let at = s.inbox.iter().position(|l| l.id == line);
+        let at = at.ok_or_else(|| {
+            crate::model::Refusal::Missing("that line is not waiting any more".into())
+        })?;
+        Ok(s.inbox.remove(at))
     }
 }
 

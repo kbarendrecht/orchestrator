@@ -197,6 +197,9 @@ pub struct SessionRecord {
     pub told_overlaps: std::collections::HashSet<(String, String, bool)>,
     #[serde(default)]
     pub told_upstream: Vec<String>,
+    /// See [`crate::model::Session::sent`]. Kept, because the conversation is.
+    #[serde(default)]
+    pub sent: Vec<crate::sender::Sent>,
 }
 
 impl SessionRecord {
@@ -235,6 +238,7 @@ impl SessionRecord {
             arrival_notice,
             told_overlaps,
             told_upstream,
+            sent,
             asleep,
             killed,
             agent,
@@ -306,6 +310,7 @@ impl SessionRecord {
             agent_session_id: agent_session_id.clone(),
             told_overlaps: told_overlaps.clone(),
             told_upstream: told_upstream.clone(),
+            sent: sent.clone(),
         }
     }
 
@@ -345,6 +350,7 @@ impl SessionRecord {
         s.agent_session_id = self.agent_session_id;
         s.told_overlaps = self.told_overlaps;
         s.told_upstream = self.told_upstream;
+        s.sent = self.sent;
         // After the fields, not before: `resumable` reads `recovery` and
         // `had_a_turn`, so computing it on a half-built session answers about the
         // defaults.
@@ -2086,6 +2092,7 @@ mod tests {
                 agent_session_id: None,
                 told_overlaps: Default::default(),
                 told_upstream: Vec::new(),
+                sent: Vec::new(),
             }
         };
 

@@ -543,7 +543,7 @@ async fn hand_over(
         // Working from the moment it is typed, as `triage::hand_to_live_session` does.
         app.with_session(id, |s| s.set_state(State::Working)).await;
     } else {
-        app.with_session(id, |s| s.inbox.push(line)).await;
+        app.with_session(id, |s| s.inbox.push(line.into())).await;
         crate::lifecycle::wake_for_a_message(app, id).await;
     }
     app.notify().await;

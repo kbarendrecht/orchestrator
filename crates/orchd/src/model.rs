@@ -1081,7 +1081,9 @@ pub struct Session {
     ///
     /// Memory only: a restart ends the turns these were answering anyway, and a
     /// message typed into a conversation that has moved on is noise.
-    pub inbox: Vec<String>,
+    pub inbox: Vec<crate::sender::Waiting>,
+    /// What was typed for a device other than this desktop, so a prompt can say who sent it.
+    pub sent: Vec<crate::sender::Sent>,
     /// How many messages this session has sent each other session, held to
     /// [`crate::state::TELL_CAP`] so two agents cannot talk until the budget is
     /// gone. Memory only, like the inbox.
@@ -1188,6 +1190,7 @@ impl Session {
             push_held: None,
             push_said: HashSet::new(),
             inbox: Vec::new(),
+            sent: Vec::new(),
             told: HashMap::new(),
             dirty_paths: HashSet::new(),
             background: Vec::new(),

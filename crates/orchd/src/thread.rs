@@ -61,9 +61,13 @@ pub struct Block {
 pub enum What {
     You {
         text: String,
+        /// The device it was sent from, `None` for the desktop ([`crate::sender`]).
+        from: Option<String>,
     },
     Agent {
         text: String,
+        /// What it suggests you answer, taken off the end of its text.
+        replies: Vec<String>,
     },
     Tool {
         id: String,
@@ -72,9 +76,7 @@ pub enum What {
     },
     /// Something that happened and that nobody said: a stop, an error, a message from
     /// another session.
-    Note {
-        text: String,
-    },
+    Note { text: String },
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -90,6 +92,17 @@ pub struct Opened {
     /// `None` while it runs.
     pub output: Option<String>,
     pub failed: bool,
+}
+
+impl Page {
+    pub fn name_senders(&mut self, sent: &[crate::sender::Sent]) {
+        for b in &mut self.blocks {
+            let at = b.when.as_deref().and_then(crate::sender::read_ms);
+            if let (What::You { text, from }, Some(at)) = (&mut b.what, at) {
+                *from = crate::sender::of(sent, text, at);
+            }
+        }
+    }
 }
 
 /// The name of the conversation in `path`, for [`Page::of`].
@@ -249,7 +262,9 @@ impl Size {
         self.words += what
             .iter()
             .map(|w| match w {
-                What::You { text } | What::Agent { text } | What::Note { text } => text.len(),
+                What::You { text, .. } | What::Agent { text, .. } | What::Note { text } => {
+                    text.len()
+                }
                 What::Tool { line, .. } => line.len(),
             })
             .sum::<usize>();
@@ -322,7 +337,7 @@ fn read(line: &[u8]) -> Said {
         _ => Vec::new(),
     };
     what.retain(|w| match w {
-        What::You { text } | What::Agent { text } | What::Note { text } => !text.is_empty(),
+        What::You { text, .. } | What::Agent { text, .. } | What::Note { text } => !text.is_empty(),
         What::Tool { .. } => true,
     });
     what.extend(calls(&v).into_iter().map(|c| What::Tool {
@@ -575,12 +590,15 @@ fn cut(text: &str, most: usize) -> String {
 fn you(text: &str) -> What {
     What::You {
         text: cut(text, ONE),
+        from: None,
     }
 }
 
 fn agent(text: &str) -> What {
+    let (text, replies) = crate::sender::replies(text);
     What::Agent {
         text: cut(text, ONE),
+        replies,
     }
 }
 
@@ -609,8 +627,8 @@ mod tests {
         p.blocks
             .iter()
             .map(|b| match &b.what {
-                What::You { text } => format!("you: {text}"),
-                What::Agent { text } => format!("agent: {text}"),
+                What::You { text, .. } => format!("you: {text}"),
+                What::Agent { text, .. } => format!("agent: {text}"),
                 What::Note { text } => format!("note: {text}"),
                 What::Tool { id, name, line } => format!("{id} {name}: {line}"),
             })

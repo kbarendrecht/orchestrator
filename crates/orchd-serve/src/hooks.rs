@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use orchd::config::Config;
 use orchd::model::*;
+use orchd::sender;
 use orchd::state::AppState;
 
 /// Observers, not gatekeepers. A slow or dead daemon must cost a turn as little
@@ -517,7 +518,22 @@ pub async fn user_prompt_submit(
     let note = match session_of(&headers, &payload) {
         Some(id) => {
             tokio::spawn(settle_background(app.clone(), id));
-            app.overlap_note(id).await
+            let prompt = payload.prompt.as_deref().unwrap_or_default();
+            let from = app
+                .with_session(id, |s| {
+                    let now = sender::ms(std::time::SystemTime::now());
+                    sender::of(&s.sent, prompt, now)
+                })
+                .await
+                .flatten();
+            let replies = from.map(|_| sender::ASK_FOR_REPLIES.to_string());
+            let notes: Vec<String> = app
+                .overlap_note(id)
+                .await
+                .into_iter()
+                .chain(replies)
+                .collect();
+            (!notes.is_empty()).then(|| notes.join("\n\n"))
         }
         None => None,
     };
@@ -3422,7 +3438,7 @@ mod tests {
         };
         let inbox = || {
             let app = app.clone();
-            async move { app.inner.read().await.sessions[&id].inbox.clone() }
+            async move { orchd::sender::together(&app.inner.read().await.sessions[&id].inbox) }
         };
 
         tell("orchd: one").await;
@@ -3441,7 +3457,7 @@ mod tests {
         );
         assert_eq!(
             inbox().await,
-            vec!["/orchd:fix-pr 7".to_string()],
+            "/orchd:fix-pr 7",
             "a note handed over is taken, and a command stays to be typed"
         );
         app.with_session(id, |s| s.inbox.clear()).await;
@@ -3484,7 +3500,7 @@ mod tests {
         )
         .await;
         assert_eq!(r.1 .0, json!({}), "Codex is unmeasured, so it is typed at");
-        assert_eq!(inbox().await, vec!["orchd: five".to_string()]);
+        assert_eq!(inbox().await, "orchd: five");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

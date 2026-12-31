@@ -332,7 +332,8 @@ this file, which churned it from every build; that feature is gone.
   - Ask for three at most, because three rows are about 150px of a phone.
   - The block is cut out wherever an answer is shown: `orchd.thread`, and anything
     read from `last_assistant_message`.
-  - Not measured: the interactive TUI, and whether Codex or agy follow it.
+  - Measured in the TUI of all three on 2026-12-31, one question each: Claude Code
+    and `agy` gave three replies, Codex two.
 
   **The permission prompt, measured on Claude Code 2.1.318 (2026-11-13).** A
   session in `default` mode was asked for a `touch` and for a `Write`, with every
@@ -434,6 +435,11 @@ this file, which churned it from every build; that feature is gone.
      byte offset in the transcript. Measured on the largest one here, 55 MB: 11 pages of
      at most 31 KB, and the newest in 55 ms in a debug build. Not done: a turn that a
      rewind took back is still shown.
+     **The sender and the suggested replies are done (2026-12-31)**, in
+     `crates/orchd/src/sender.rs`: `/tell` takes a `from`, `/queued` lists what waits
+     with its device, `/waiting/:line/take-back` takes one out, and a prompt in the
+     thread has its `from` and an answer its `replies`. All three agents suggested
+     replies in a live run. Not done: the desktop page shows none of it yet.
      **The draft needs a `vt100` parser beside `RingBuffer`** in
      `crates/orchd-base/src/pty.rs`, agent ptys only, to read what is in the prompt
      box, for sharing it and for the stash around a line. Its fixtures are recorded

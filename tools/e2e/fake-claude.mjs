@@ -192,8 +192,8 @@ const ASKED = {
  *
  *  Failures are still swallowed: a hook is an observer, and a dead daemon must
  *  not take the session down with it. */
-async function fire(event, tool) {
-  const body = payload(tool && { tool_name: tool, ...(tool === 'AskUserQuestion' && ASKED) })
+async function fire(event, tool, extra = {}) {
+  const body = payload({ ...extra, ...(tool && { tool_name: tool }), ...(tool === 'AskUserQuestion' && ASKED) })
   for (const group of settings.hooks?.[event] ?? []) {
     // A tool event reaches only the groups whose matcher names the tool.
     if (tool && group.matcher && !group.matcher.split('|').includes(tool)) continue
@@ -211,7 +211,9 @@ async function fire(event, tool) {
             // own environment — correlation is by header, never by cwd or pid.
             headers[k] = v.startsWith('$') ? (process.env[v.slice(1)] ?? '') : v
           }
-          await fetch(hook.url, { method: 'POST', headers, body })
+          const answer = await fetch(hook.url, { method: 'POST', headers, body })
+          const told = (await answer.json().catch(() => null))?.hookSpecificOutput?.additionalContext
+          if (event === 'UserPromptSubmit' && told) note(`told: ${told.split('\n')[0]}`)
         }
       } catch { /* an observer that cannot observe is still not a failure */ }
     }
@@ -225,13 +227,14 @@ await fire('SessionStart')
 /** A turn, as the daemon sees one: `UserPromptSubmit` enters `Working` and sets
  *  `had_a_turn`, `Stop` leaves it at `YourTurn`. */
 async function turn(text) {
-  await fire('UserPromptSubmit')
+  await fire('UserPromptSubmit', undefined, { prompt: text })
   /* **After the hook, not before it.** A flow waits for this line and then for
      `settled`, and a line written first let `settled` read the idle state from
      before the turn: the flow went on, and this turn's hooks then landed on top
      of what it did next. Written here, the line says the daemon is in `Working`. */
   note(`turn: ${text}`)
-  append({ type: 'user', sessionId, message: { role: 'user', content: text } })
+  const timestamp = new Date().toISOString()
+  append({ type: 'user', sessionId, timestamp, message: { role: 'user', content: text } })
   /* **A turn a flow can hold open.** An ordinary turn here is 60ms, which is far
      too short to catch a session in `Working` by polling — so the refusals that
      only fire mid-turn (a swap, a move out of main, a rebase) had no way to be

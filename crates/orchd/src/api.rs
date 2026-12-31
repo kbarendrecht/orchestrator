@@ -1737,7 +1737,10 @@ async fn start_skill(
     let told = tell_session(
         State(app.clone()),
         Path(id),
-        Json(TellBody { text: line.clone() }),
+        Json(TellBody {
+            text: line.clone(),
+            from: None,
+        }),
     )
     .await?;
     Ok(Json(
@@ -1940,7 +1943,13 @@ pub async fn file_verb(
 #[derive(Deserialize)]
 pub struct TellBody {
     pub text: String,
+    /// The device it was sent from, for one that is not this desktop.
+    #[serde(default)]
+    pub from: Option<String>,
 }
+
+/// How long a device's name may be: it is drawn beside a line.
+const DEVICE_MAX: usize = 40;
 
 /// A prompt is a line somebody reads, not a log. 8 KB is about 100 lines of build
 /// output, which is more than the pane offers to send and far less than a ring
@@ -1988,16 +1997,20 @@ pub async fn tell_session(
             text.len() / 1024
         );
     }
+    let from = body
+        .from
+        .map(|f| f.trim().chars().take(DEVICE_MAX).collect());
+    let line = crate::sender::Waiting::new(text, from.filter(|f: &String| !f.is_empty()));
 
     if lifecycle::is_asleep(&app, id).await {
-        app.with_session(id, |s| s.inbox.push(text)).await;
+        app.with_session(id, |s| s.inbox.push(line)).await;
         let waking = lifecycle::wake_for_a_message(&app, id).await;
         return Ok(Json(json!({ "told": false, "waking": waking })));
     }
     // The turn may have ended in between, and then the `Stop` that would have
     // delivered it has been and gone: `deliver_inbox` tries once now.
     if is_mid_turn(&app, id).await {
-        app.with_session(id, |s| s.inbox.push(text)).await;
+        app.with_session(id, |s| s.inbox.push(line)).await;
         let told = app.deliver_inbox(id).await;
         if !told {
             // The context bar counts what waits, and nothing else would say it grew.
@@ -2005,8 +2018,18 @@ pub async fn tell_session(
         }
         return Ok(Json(json!({ "told": told, "queued": !told })));
     }
-    app.type_user_turn(id, &text).await?;
+    app.type_line(id, &line).await?;
     Ok(Json(json!({ "told": true })))
+}
+
+/// Take a waiting line back. Its text is the answer, so it can be written on.
+pub async fn take_back_line(
+    State(app): State<Arc<AppState>>,
+    Path((id, line)): Path<(Uuid, Uuid)>,
+) -> ApiResult<serde_json::Value> {
+    let line = app.take_back(id, line).await?;
+    app.notify().await;
+    Ok(Json(json!({ "text": line.text })))
 }
 
 #[derive(Deserialize)]
@@ -2030,9 +2053,11 @@ pub async fn thread(
         Some(at) => crate::thread::after(&path, at),
         None => crate::thread::before(&path, q.before),
     };
-    Ok(Json(
-        crate::proc::run_blocking("reading the conversation", read).await??,
-    ))
+    let mut page = crate::proc::run_blocking("reading the conversation", read).await??;
+    if let Some(s) = app.inner.read().await.sessions.get(&id) {
+        page.name_senders(&s.sent);
+    }
+    Ok(Json(page))
 }
 
 #[derive(Deserialize)]
@@ -2371,7 +2396,16 @@ pub async fn queued_prompts(
         .sessions
         .get(&id)
         .ok_or_else(|| crate::state::no_such_session(id))?;
-    Ok(Json(json!({ "prompts": s.inbox })))
+    let texts: Vec<&str> = s.inbox.iter().map(|l| l.text.as_str()).collect();
+    // The daemon's own notes are not among these: nobody wrote them, so nobody takes one
+    // back.
+    let lines: Vec<_> = s
+        .inbox
+        .iter()
+        .filter(|l| !l.text.starts_with(crate::state::DAEMON_NOTE))
+        .map(|l| json!({ "id": l.id, "text": l.text, "from": l.from }))
+        .collect();
+    Ok(Json(json!({ "prompts": texts, "lines": lines })))
 }
 
 /// The overlap card's "Send now": type a session's waiting messages in, past the
@@ -5003,7 +5037,7 @@ mod tests {
         };
         let tell = |text: &str| {
             let (app, text) = (app.clone(), text.to_string());
-            async move { tell_session(State(app), Path(id), Json(TellBody { text })).await }
+            async move { tell_session(State(app), Path(id), Json(TellBody { text, from: None })).await }
         };
 
         // Mid-turn: a keystroke would be a stray line of input, so it waits in the
@@ -5019,7 +5053,7 @@ mod tests {
             .with_session(id, |s| std::mem::take(&mut s.inbox))
             .await
             .unwrap_or_default();
-        assert_eq!(inbox, vec!["ng-watch said: TS2345".to_string()]);
+        assert_eq!(crate::sender::together(&inbox), "ng-watch said: TS2345");
 
         // Both of these read a keystroke as an *answer*.
         set(S::YourTurn {

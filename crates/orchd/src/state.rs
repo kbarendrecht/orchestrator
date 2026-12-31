@@ -2933,7 +2933,7 @@ mod tests {
         assert!(inner.sessions[&id].inbox.is_empty());
 
         assert_eq!(inner.tell_handlers_new_reviews(&[pr(6, 3)]), vec![id]);
-        let note = inner.sessions[&id].inbox.join("");
+        let note = crate::sender::together(&inner.sessions[&id].inbox);
         assert!(note.starts_with(DAEMON_NOTE), "{note}");
         assert!(
             note.contains("#6") && note.contains("1 more thread waiting"),
@@ -2968,10 +2968,7 @@ mod tests {
             inner.tell_handlers_new_reviews(std::slice::from_ref(&objected)),
             vec![id]
         );
-        assert!(inner.sessions[&id]
-            .inbox
-            .join("")
-            .contains("requesting changes"));
+        assert!(crate::sender::together(&inner.sessions[&id].inbox).contains("requesting changes"));
         inner.prs = vec![objected.clone()];
         assert_eq!(
             inner.tell_handlers_new_reviews(&[objected]),
@@ -3680,7 +3677,7 @@ mod tests {
         );
         let inbox = app.inner.read().await.sessions[&them].inbox.clone();
         assert!(
-            inbox.iter().any(|m| m.contains("you take a.rs?")),
+            inbox.iter().any(|m| m.text.contains("you take a.rs?")),
             "{inbox:?}"
         );
 
@@ -4373,7 +4370,7 @@ mod tests {
             [there],
             "the other side, not the session whose PR merged"
         );
-        let note = inner.sessions[&there].inbox.join("");
+        let note = crate::sender::together(&inner.sessions[&there].inbox);
         assert!(
             note.contains("#11") && note.contains("src/a.rs") && note.contains("upstream/develop")
         );

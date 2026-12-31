@@ -378,7 +378,7 @@ async fn hand_to_sleeper(
         return Ok(None);
     };
     let line = pass_line(app, agent, command, pr);
-    app.with_session(id, |s| s.inbox.push(line)).await;
+    app.with_session(id, |s| s.inbox.push(line.into())).await;
     app.notify().await;
     Ok(Some(id))
 }
@@ -1095,6 +1095,7 @@ mod tests {
             .expect("handed")
             .expect("to the sleeper");
         let inbox = app.inner.read().await.sessions[&id].inbox.clone();
+        let inbox: Vec<String> = inbox.into_iter().map(|l| l.text).collect();
         let agent = app.inner.read().await.sessions[&id].agent;
         assert_eq!(
             inbox,

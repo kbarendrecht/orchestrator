@@ -531,7 +531,9 @@ struct Carried {
     /// Messages queued for a session that was asleep when they came: the message
     /// is what woke it, and dropping it here would wake it for nothing. Resume only;
     /// a fork is a new conversation the sender never wrote to.
-    inbox: Vec<String>,
+    inbox: Vec<crate::sender::Waiting>,
+    /// Both: a fork begins with the whole conversation.
+    sent: Vec<crate::sender::Sent>,
 }
 
 impl Carried {
@@ -564,6 +566,7 @@ impl Carried {
             told_overlaps,
             told_upstream,
             inbox,
+            sent,
             agent,
             agent_session_id,
             // Not carried: the old process's, or set afresh by the spawn.
@@ -651,6 +654,7 @@ impl Carried {
                 .then(|| transcript_path.clone())
                 .flatten(),
             inbox: if fork { Vec::new() } else { inbox.clone() },
+            sent: sent.clone(),
         }
     }
 
@@ -694,6 +698,7 @@ impl Carried {
         session.agent = self.agent;
         session.agent_session_id = self.agent_session_id;
         session.inbox = self.inbox;
+        session.sent = self.sent;
         if self.transcript.is_some() {
             session.transcript_path = self.transcript;
         }
@@ -3832,10 +3837,11 @@ mod tests {
     fn the_inbox_rides_a_resume_and_not_a_fork() {
         let mut prev = Session::new(Uuid::new_v4(), "wt".into(), PathBuf::from("/tmp"), None);
         prev.inbox = vec!["rebase on develop".into()];
+        let waits = prev.inbox.clone();
 
         let mut resumed = Session::new(prev.id, "wt".into(), PathBuf::from("/tmp"), None);
         Carried::from(Some(&prev), false).apply(&mut resumed);
-        assert_eq!(resumed.inbox, vec!["rebase on develop".to_string()]);
+        assert_eq!(resumed.inbox, waits);
 
         let mut forked = Session::new(Uuid::new_v4(), "wt".into(), PathBuf::from("/tmp"), None);
         Carried::from(Some(&prev), true).apply(&mut forked);

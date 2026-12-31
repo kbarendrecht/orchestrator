@@ -311,14 +311,17 @@ impl Inner {
                 .values_mut()
                 .filter(|s| s.workspace == ws && s.state.is_live())
             {
-                s.inbox.push(format!(
+                s.inbox.push(
+                    format!(
                     "orchd: PR #{} ({}) just merged, and it changed files you changed too:\n{}\n\
                      Rebase onto {base} now, before you build further on the old base, and \
                      settle the conflicts in your own tree.",
                     ended.number,
                     ended.title,
                     files.join("\n")
-                ));
+                )
+                    .into(),
+                );
                 told.push(s.id);
             }
         }
@@ -363,12 +366,15 @@ impl Inner {
                 "a review requesting changes".to_string()
             };
             if let Some(s) = self.sessions.get_mut(&id) {
-                s.inbox.push(format!(
+                s.inbox.push(
+                    format!(
                     "{DAEMON_NOTE}new review feedback on PR #{} ({}): {what}. Fetch the threads \
                      again and fold the new ones into this pass; a draft you already showed is \
                      shown again with them before you ask for the go.",
                     now.number, now.title
-                ));
+                )
+                    .into(),
+                );
                 told.push(id);
             }
         }
