@@ -132,6 +132,9 @@ settles at `ready`.
   the pty echo round-trip, a dropped socket reconnecting, and input banked while it
   is down). It needs Chrome, which is why it is a separate task rather than a flow
   here. See `tools/e2e/term.mjs`.
+- **A real relay.** `mise run relay-check` uses this sandbox too: it pairs a phone with the
+  host over the published `happy-server-self-host`, which is 400 packages to install, so it
+  is not in CI. What CI has is a small relay in `crates/orchd-serve/src/relay/tests.rs`.
 - **What a fix run does.** The rebase, the force-push, `fix_pr::settle` — the fake
   agent takes turns and never touches git or the forge. Only the *start* of fix-pr
   is covered: the guards, the worktree, the automation record.

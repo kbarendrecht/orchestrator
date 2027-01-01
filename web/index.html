@@ -534,6 +534,8 @@
     <button class="settings-tab" type="button" role="tab" data-tab="other">Other</button>
     <!-- Hidden until the host says this Mac can have a record button at all. -->
     <button class="settings-tab" type="button" role="tab" data-tab="voice" id="settabvoice" hidden>Voice</button>
+    <!-- Hidden until the host offers a pairing (`phone` in host.json). -->
+    <button class="settings-tab" type="button" role="tab" data-tab="phone" id="settabphone" hidden>Phone</button>
     <div class="settings-projects" id="setprojects">
       <button class="settings-tab" type="button" role="tab" data-tab="git" data-project>Git</button>
       <button class="settings-tab" type="button" role="tab" data-tab="tracker" data-project>Tracker</button>
@@ -1204,6 +1206,64 @@
         </span>
         <span class="settings-step"><code class="voice-dir" id="setvoicedir"></code></span>
       </div>
+    </section>
+    <!-- This desktop on a relay (phone.js). One of the three parts shows. -->
+    <section class="settings-sec" data-tab="phone">
+      <div class="settings-group">Phone</div>
+      <div id="setphoneoff" hidden>
+        <label class="settings-field">
+          <span class="settings-k">Relay
+            <span class="settings-hint">a happy-server you run or trust; it passes sealed
+              messages and cannot read them</span>
+          </span>
+          <input class="settings-in" id="setphoneurl" type="text" inputmode="url" spellcheck="false"
+                 autocomplete="off" placeholder="https://relay.example.com">
+        </label>
+        <label class="settings-field">
+          <span class="settings-k">Address for the phone
+            <span class="settings-hint">only when this desktop reaches the relay another way</span>
+          </span>
+          <input class="settings-in" id="setphonepublic" type="text" inputmode="url" spellcheck="false"
+                 autocomplete="off" placeholder="the same">
+        </label>
+        <div class="settings-row">
+          <span class="settings-k"></span>
+          <span class="settings-step"><button class="settings-add" id="setphonepair" type="button">Show the code</button></span>
+        </div>
+      </div>
+      <div id="setphonepairing" hidden>
+        <div class="settings-row phone-pairing">
+          <span class="settings-k">Scan this with the phone
+            <span class="settings-hint">good for five minutes, and for one phone. Who scans it
+              can talk to your agents.</span>
+          </span>
+          <span class="phone-code" id="setphonecode"></span>
+        </div>
+        <div class="settings-row">
+          <span class="settings-k">Or copy the code</span>
+          <span class="settings-step">
+            <code class="voice-dir" id="setphonelink"></code>
+            <button class="settings-reset" id="setphonecopy" type="button">Copy</button>
+            <button class="settings-reset" id="setphonecancel" type="button">Cancel</button>
+          </span>
+        </div>
+      </div>
+      <div id="setphonepaired" hidden>
+        <div class="settings-row">
+          <span class="settings-k">Relay</span>
+          <span class="settings-step">
+            <code class="voice-dir" id="setphoneat"></code>
+            <span class="voice-model" id="setphonestate"></span>
+          </span>
+        </div>
+        <div class="settings-row">
+          <span class="settings-k">Paired
+            <span class="settings-hint">a phone reaches this desktop while the app is open</span>
+          </span>
+          <span class="settings-step"><button class="settings-reset" id="setphoneunpair" type="button">Unpair</button></span>
+        </div>
+      </div>
+      <p class="settings-help" id="setphonewhy" role="status"></p>
     </section>
   </div>
   <div class="settings-foot">

@@ -20,6 +20,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Creates the parent directory. Synchronous file IO: call it from a blocking
 /// context, never from a tokio worker.
 pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    put(path, bytes, 0o666)
+}
+
+/// [`write()`], for a file only this user may read: it holds a key.
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    put(path, bytes, 0o600)
+}
+
+/// `mode` is before the umask, and the file has it from the moment it exists.
+fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
@@ -40,8 +52,13 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     );
 
     let fill = || -> Result<()> {
-        let mut f =
-            std::fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(mode)
+            .open(&tmp)
+            .with_context(|| format!("creating {}", tmp.display()))?;
         f.write_all(bytes)
             .with_context(|| format!("writing {}", tmp.display()))?;
         // The rename is atomic in the directory, but it does not promise the

@@ -218,6 +218,11 @@ impl Sessions {
         self.list.borrow().clone()
     }
 
+    /// The list, and when it moves.
+    pub fn subscribe(&self) -> watch::Receiver<Arc<List>> {
+        self.list.subscribe()
+    }
+
     /// Follow every checkout's daemon until this is dropped.
     pub async fn run(self: Arc<Self>) {
         tokio::join!(self.clone().follow(), self.publish());

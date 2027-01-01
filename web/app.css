@@ -2402,6 +2402,9 @@ button.autorun:hover{background:var(--raised)}
 .voice-model.ready::before{background:var(--ok)}
 .voice-model.failed{color:var(--bad)}
 .voice-model.failed::before{background:var(--bad)}
+/* White in every theme: a scanner reads dark squares on a light field. */
+.phone-code{justify-self:end;width:232px;max-width:100%;background:#fff;border-radius:var(--r)}
+.phone-code svg{display:block;width:100%;fill:#000}
 .voice-dir{font-family:var(--mono);font-size:var(--t-meta);color:var(--dim);overflow-wrap:anywhere}
 /* A feature is on or off for the whole install, so it is drawn as a switch.
    Still a checkbox underneath: the label, the keyboard and `checked` work as
@@ -2535,7 +2538,7 @@ select.settings-in option{color:var(--text);background-color:var(--bg)}
 /* Save belongs to a project's config, which the two App tabs have none of: it
    goes while one of those is open, unless there is a draft from another tab
    waiting. */
-.settings:is([data-tab="theme"],[data-tab="other"]) .settings-foot:not(:has(.settings-note.dirty)) .settings-save{visibility:hidden}
+.settings:is([data-tab="theme"],[data-tab="other"],[data-tab="phone"]) .settings-foot:not(:has(.settings-note.dirty)) .settings-save{visibility:hidden}
 
 /* The frame every sheet shares: settings, help and the finder. */
 .settings,.overlay.find{

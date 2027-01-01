@@ -50,6 +50,8 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",
+    # aws-lc, rustls-webpki and untrusted: the TLS to a phone's relay. MIT in other words.
+    "ISC",
     "MIT",
     "Unicode-3.0",
     "Unlicense",

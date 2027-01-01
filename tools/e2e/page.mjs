@@ -6019,6 +6019,63 @@ try {
     await refresh()
   }
 
+  /* **The Phone tab draws the one part that is true**, and is not there at all until the
+     host offers it. The host is played here: a real pairing is `relay.mjs`. */
+  {
+    const shown = () => page.$$eval('#setphoneoff,#setphonepairing,#setphonepaired', (ps) =>
+      ps.filter((p) => /** @type {HTMLElement} */ (p).offsetParent).map((p) => p.id).join())
+    await page.click('#gearbtn')
+    await page.waitForSelector('#settings:not([hidden])', { timeout: 5000 })
+    await until('the host to have answered', () => page.evaluate(async () => (await (await import('/js/phone.js')).load()) === false), { timeout: 5000 })
+    check(await page.$eval('#settabphone', (b) => b.hidden), 'a pairing nobody offers has no tab')
+
+    const url = 'https://relay.example'
+    let relay = /** @type {any} */ ({ state: 'off', why: null })
+    /** @type {any[]} */
+    const pressed = []
+    await page.route('**/api/host/relay', (r) => r.fulfill({ json: relay }))
+    await page.route('**/api/host/relay/*', (r) => {
+      pressed.push([r.request().url().split('/').pop(), r.request().postDataJSON()])
+      return r.fulfill({ json: { ok: true } })
+    })
+    const see = async (/** @type {string} */ name, /** @type {any} */ next, /** @type {string} */ part) => {
+      relay = next
+      await until(`the Phone tab to be ${name}`, async () => await shown() === part, { timeout: 6000 })
+      if (process.env.PHONE_SHOT) await page.screenshot({ path: `${process.env.PHONE_SHOT}-${name}.png` })
+    }
+    await page.click('#gearbtn')
+    await page.click('#gearbtn')
+    await page.click('#settabphone')
+    await see('off', relay, 'setphoneoff')
+    await page.fill('#setphoneurl', url)
+    await page.route('**/api/host/relay/pair', (r) => r.fulfill({ status: 400, json: { error: 'no such relay' } }), { times: 1 })
+    await page.click('#setphonepair')
+    await until('the refusal', async () => await page.textContent('#setphonewhy') === 'no such relay', { timeout: 5000 })
+    await page.evaluate(async () => (await import('/js/phone.js')).load())
+    check(await page.textContent('#setphonewhy') === 'no such relay', 'a refusal outlives the next read')
+    await page.click('#setphonepair')
+    check(JSON.stringify(pressed) === JSON.stringify([['pair', { url, public_url: null }]]), `the button asks for a code, got ${JSON.stringify(pressed)}`)
+
+    const link = `orchd:pair?key=k&secret=s&relay=${url}`
+    await see('pairing', { state: 'pairing', url, link, code: { size: 21, path: 'M0 0h1v1h-1z' }, why: 'the relay cannot be reached' }, 'setphonepairing')
+    check(await page.$$eval('#setphonecode svg', (s) => s.length) === 1, 'the code is a picture')
+    check(await page.textContent('#setphonelink') === link, 'and text, for a phone that cannot scan')
+    check((await page.textContent('#setphonewhy'))?.includes('cannot be reached'), 'and a relay that is away is said')
+
+    await see('paired', { state: 'paired', url, public_url: url, online: true, why: null }, 'setphonepaired')
+    check(await page.textContent('#setphonestate') === 'online', 'a paired desktop says that it is online')
+    check(await page.$$eval('#setphonecode svg', (s) => s.length) === 0, 'and the code is gone from the page')
+    await page.click('#setphoneunpair')
+    check(pressed.at(-1)?.[0] === 'unpair', 'Unpair asks the host')
+    await page.unroute('**/api/host/relay')
+    await page.unroute('**/api/host/relay/*')
+    await until('the tab to go again', () => page.evaluate(async () => {
+      const host = await import('/js/phone.js')
+      return (await host.load()) === false
+    }), { timeout: 5000 })
+    await page.click('#gearbtn')
+  }
+
   /* **Restart from a row's menu selects that row.** You restart a session to
      watch it come back, and a menu opened on another row left the old one on
      screen. Last, because the restart respawns that session's agent. */

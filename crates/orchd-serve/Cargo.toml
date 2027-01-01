@@ -51,10 +51,21 @@ png = "0.18"
 # The voice model's pinned hash (`voice.rs`). Already in the tree, so this adds an
 # edge rather than a version.
 sha2 = "0.10"
-# The host follows each child's `/ws/events` (`session_list.rs`). Both are in the tree
-# under axum's own sockets, so these add an edge and no version; plain loopback, no TLS.
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
-futures-util = { version = "0.3", default-features = false }
+# The host follows each child's `/ws/events` (`session_list.rs`) over plain loopback, and
+# dials a phone's relay (`relay/`) over TLS. The machine's own root certificates, because a
+# self-hosted relay may have one that only this machine trusts.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# tokio-tungstenite turns rustls on without a crypto provider, so this crate brings one and
+# installs it (`relay/mod.rs`). Not ring: rustls deprecates that one, which has no
+# post-quantum key exchange.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+# What a phone and this host say to each other (`relay/keys.rs`), from the same library.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+crypto_box = { version = "0.9", default-features = false, features = ["alloc", "salsa20"] }
+base64 = "0.22"
+# The pairing code. No dependencies of its own.
+qrcodegen = "1.8"
 
 # `orch transcribe` (`src/bin/orch/transcribe.rs`): transcribe.cpp on Metal.
 # macOS only, so Linux never builds it, which needs cmake. `hound` reads the WAVs

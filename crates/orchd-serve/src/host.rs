@@ -285,6 +285,8 @@ pub struct Host {
     launch_update: Mutex<Option<crate::launch_update::Pending>>,
     /// Every checkout's sessions as one list, for a phone ([`crate::phone`]).
     sessions: Arc<crate::session_list::Sessions>,
+    /// This host where a phone can reach it.
+    relay: Arc<crate::relay::Relay>,
 }
 
 /// Lock, and survive a poisoning.
@@ -312,6 +314,7 @@ fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Host {
     pub fn new(token: String, port: u16, chrome: orchd::window::Chrome) -> Arc<Self> {
+        let sessions = Arc::<crate::session_list::Sessions>::default();
         Arc::new(Host {
             token,
             port,
@@ -332,7 +335,11 @@ impl Host {
             labels: Mutex::new(read_host_file().map(|f| f.labels).unwrap_or_default()),
             images: Mutex::new(HashMap::new()),
             launch_update: Mutex::new(None),
-            sessions: Arc::default(),
+            relay: Arc::new(crate::relay::Relay::new(
+                sessions.clone(),
+                orchd::config::Config::config_dir().ok(),
+            )),
+            sessions,
         })
     }
 
@@ -1177,6 +1184,11 @@ pub struct HostFile {
     /// nobody should get without asking. The install's, like `usage_ping`.
     #[serde(default)]
     pub voice: bool,
+    /// Whether the settings offer a pairing with a phone ([`crate::relay`]). Off, and set
+    /// by hand: there is no app for the phone yet, and a code nothing can scan is a dead
+    /// end. It goes when there is one.
+    #[serde(default)]
+    pub phone: bool,
     /// What you renamed a checkout to and which colour you gave it, by path.
     /// Kept for a closed checkout too, so reopening it brings its name back.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -1201,6 +1213,7 @@ impl Default for HostFile {
             see_through_window: false,
             usage_ping: default_usage_ping(),
             voice: false,
+            phone: false,
             labels: std::collections::BTreeMap::new(),
         }
     }
@@ -1851,6 +1864,7 @@ pub struct Serving {
     pub host: Arc<Host>,
     task: tokio::task::JoinHandle<()>,
     sessions: tokio::task::JoinHandle<()>,
+    relay: tokio::task::JoinHandle<()>,
 }
 
 impl Serving {
@@ -1878,6 +1892,7 @@ impl Drop for Serving {
     fn drop(&mut self) {
         self.task.abort();
         self.sessions.abort();
+        self.relay.abort();
     }
 }
 
@@ -1950,10 +1965,12 @@ pub async fn serve(
     let task = crate::serving::spawn("the host", listener, router);
     tracing::info!(port = bound, "the host is serving the page");
     let sessions = tokio::spawn(host.sessions.clone().run());
+    let relay = tokio::spawn(host.relay.clone().run());
     Ok(Serving {
         host,
         task,
         sessions,
+        relay,
     })
 }
 
@@ -1978,6 +1995,9 @@ pub fn router(host: Arc<Host>) -> Router {
         .route("/api/host/project", post(open_project))
         .route("/api/host/recent", get(recent))
         .route("/api/host/phone", post(phone))
+        .route("/api/host/relay", get(get_relay))
+        .route("/api/host/relay/pair", post(pair_phone))
+        .route("/api/host/relay/unpair", post(unpair_phone))
         .route(
             "/api/host/usage-ping",
             get(get_usage_ping).post(post_usage_ping),
@@ -2109,6 +2129,7 @@ async fn module(UrlPath(file): UrlPath<String>) -> Response {
         "picture.js" => include_str!("../../../web/js/picture.js"),
         "startbox.js" => include_str!("../../../web/js/startbox.js"),
         "notes.js" => include_str!("../../../web/js/notes.js"),
+        "phone.js" => include_str!("../../../web/js/phone.js"),
         "voice.js" => include_str!("../../../web/js/voice.js"),
         "editor.js" => include_str!("../../../web/js/editor.js"),
         "editkeys.js" => include_str!("../../../web/js/editkeys.js"),
@@ -2442,6 +2463,43 @@ async fn phone(State(host): State<Arc<Host>>, Json(body): Json<PhoneRequest>) ->
     match crate::phone::call(&host.sessions, &body.method, body.params).await {
         Ok(answer) => Json(answer).into_response(),
         Err(why) => refusal(&why),
+    }
+}
+
+/// The pairing with a relay, for the settings. `null` when it is not offered.
+async fn get_relay(State(host): State<Arc<Host>>) -> Response {
+    let offered = host.relay.is_paired()
+        || orchd::proc::run_blocking("reading the host file", read_host_file)
+            .await
+            .is_ok_and(|file| file.is_some_and(|f| f.phone));
+    if !offered {
+        return Json(serde_json::Value::Null).into_response();
+    }
+    match host.relay.view() {
+        Ok(view) => Json(view).into_response(),
+        Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PairPhone {
+    url: String,
+    /// For a phone, where this desktop has a shorter way to the same relay.
+    public_url: Option<String>,
+}
+
+async fn pair_phone(State(host): State<Arc<Host>>, Json(body): Json<PairPhone>) -> Response {
+    match host.relay.pair(&body.url, body.public_url.as_deref()) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => refusal(&format!("{e:#}")),
+    }
+}
+
+/// Also the Cancel of a code on the screen.
+async fn unpair_phone(State(host): State<Arc<Host>>) -> Response {
+    match host.relay.unpair().await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => refusal(&format!("{e:#}")),
     }
 }
 

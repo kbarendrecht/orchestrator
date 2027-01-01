@@ -457,16 +457,30 @@ this file, which churned it from every build; that feature is gone.
        yes, so a session started from a phone waits there. Claude Code and Codex did not.
      - **A request that is sent twice is done twice.** A start takes seconds on a
        checkout with no spare worktree, so a phone that gives up and asks again gets two
-       sessions. The client must not repeat one by itself, or step 6 needs a request id.
+       sessions. Over a relay a request has an id (step 6); `/api/host/phone` has none.
      - The list leaves the archive out, and cuts a question's detail at 4,000
        characters. Its size on a busy desktop was not measured.
-  6. **The relay client in Rust**, in the host: v2 pairing with a QR in the
-     window, its own key in the root config dir, one machine, the RPC methods,
-     the revision number. The keys port from `packages/happy-android/crypto/`,
-     whose `TsVectorsTest.kt` checks against the TypeScript, and the framing from
-     `packages/happy-server-rs/src/{engine,sio}.rs`, both MIT.
-     Only a handful of Socket.IO events is needed. Tested against a real
-     `happy-server-self-host` on loopback, not only a fake.
+  6. **Done (2027-01-01): the relay client**, `crates/orchd-serve/src/relay/`, with the
+     pairing in Settings → Phone. The tab shows only with `"phone": true` in `host.json`,
+     because there is no app to scan the code yet. Step 7 takes that setting away.
+     `mise run relay-check` pairs a phone with it over the real server, TLS included: a
+     snapshot took 1 to 3 ms on loopback. Not tried: a relay across the internet.
+     **What the PWA has to do**, where it differs from Happy's own clients
+     (`tools/e2e/relay.mjs` is a phone in 100 lines to copy from):
+     - The code says `orchd:pair?key=…&secret=…&relay=…`, the first two in base64url. The
+       answer to `/v1/auth/response` is a box of `0x00 ‖ contentPublicKey ‖ secret`.
+       Happy has no secret, so its relay could approve a pairing by itself, and would then
+       talk to agents that run what they are told. A phone's camera does nothing with this
+       text; an `https` link to the PWA with the same words after a `#` is open.
+     - **One method, `<machine id>:orchd`**, and not one for each: the sealed params are
+       `{ id, at, method, params }`, and the sealed answer `{ id, ok }` or `{ id, error }`.
+       The relay then cannot turn a read into a stop or repeat a request. A phone that
+       lost the answer sends the same `id` again and gets the first answer, for ten
+       minutes; `at` may be ten minutes off the desktop's clock.
+     - The metadata is `{ name, orchd }`, and the state `{ rev }`, told at most every two
+       seconds.
+     - Known: a restart of the host forgets which ids it did, so a request repeated within
+       ten minutes over a restart is done again.
   7. **The PWA**, to the two screens above. Static files on GitHub Pages, an origin
      apart from the relay's, where Happy's old web client is. Android and iOS from
      the start. The mockup's own checks are the list to start its tests from: a

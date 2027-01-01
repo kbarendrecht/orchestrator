@@ -283,6 +283,16 @@ depends = ["deps"]
 dir = "{{config_root}}"
 run = "cargo build -p orchd-serve --bin orchd && node tools/e2e/term.mjs"
 
+# A phone on a real relay, against a real host: the published self-hosted server and the
+# official Socket.IO client, installed once in `~/.cache`. Run it after a change in
+# `crates/orchd-serve/src/relay/`. Not in CI; `tools/e2e/relay.mjs` says why.
+#
+#   mise run relay-check
+[tasks.relay-check]
+description = "Pair a phone with the host over a real relay"
+dir = "{{config_root}}"
+run = "cargo build -p orchd-serve --bin orchd && node tools/e2e/relay.mjs"
+
 # What the rendered page must never show: an unresolved `MOD` placeholder, the
 # word `undefined` where a person reads, two sets of window buttons, or anything
 # thrown at boot. Every one of those has happened here.

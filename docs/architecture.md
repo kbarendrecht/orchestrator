@@ -17,8 +17,10 @@ where a session's state comes from. [README.md](../README.md) is what it does;
   `/ws/events` and folds the snapshots into the session list (`session_list.rs`),
   whose revision moves only when it would draw differently. What a phone may ask is a
   list of methods (`phone.rs`), each of which names its checkout and is answered by
-  that checkout's own daemon. No relay carries it yet; `POST /api/host/phone` is the
-  same call without one.
+  that checkout's own daemon. `relay/` puts the host on a relay (Happy's server) as one
+  machine, and passes on what a paired phone seals for it; `POST /api/host/phone` is the
+  same call without one. **The relay is not trusted**: it never sees the secret in the
+  pairing code, and it cannot change, redirect or repeat a request.
 - **Sessions are the daemon's.** It never adopts a shell-started session — that
   exactness is the point. Claude Code is told the daemon's id with `--session-id`,
   so one value correlates the row and the hooks. Codex names its own conversation
@@ -194,6 +196,9 @@ crates/orchd-serve/   the daemon: the server, and everything it starts.
   loopback.rs     one HTTP request to the host or a checkout's daemon
   session_list.rs every open checkout's sessions as one list, and its revision
   phone.rs        the methods a phone may call, each to its checkout's daemon
+  relay/          the host on a relay: pairing, the connection, a request once
+    keys.rs         what is sealed, in the layouts of Happy's clients
+    wire.rs         the few Socket.IO packets, as text
   siblings.rs     the other open projects, read-only: who sleeps there, which port
   voice.rs        the record button's host half: its models, their fetch, the recording
   ws.rs           event stream + pty attach

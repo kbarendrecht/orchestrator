@@ -10,6 +10,7 @@ import { currentPreset, detectedFonts, FONTS, fontStack, onThemeChange, PRESETS,
    parser `loadTheme` uses, so the pane and the store cannot disagree about what
    counts as a colour. */
 import * as Palette from './palette.js';
+import * as Phone from './phone.js';
 import * as Voice from './voice.js';
 
 const settingsOpen = () => !$('settings').hidden;
@@ -346,6 +347,14 @@ function openSettings() {
   void loadConfigInto();
   void loadUsagePing();
   void loadVoice();
+  void loadPhone();
+}
+
+/** The Phone tab, where the host offers a pairing. */
+async function loadPhone() {
+  const offered = await Phone.load();
+  $('settabphone').hidden = !offered;
+  if (!offered && $('settings').dataset.tab === 'phone') showTab('theme');
 }
 
 /** The usage ping's last write, so a read waits for it rather than racing it. */
@@ -943,6 +952,7 @@ const TABS = {
   agent: 'This checkout\'s config. A draft until Save.',
   processes: 'This checkout\'s config. A draft until Save, and a save restarts the daemon.',
   other: 'For the whole app. Wheel speed applies at once and is kept in this browser; the usage ping applies at once; a feature applies when the app next starts.',
+  phone: 'For the whole app. Applies at once. What a phone and this desktop say is sealed: the relay cannot read it or speak for either.',
   voice: 'This Mac only. Nothing leaves it: the model runs here, the audio is deleted once it is transcribed, and a long transcript stays in the folder below.',
 };
 const TAB_KEY = 'orch.settings.tab';
@@ -1150,6 +1160,7 @@ function setupSettings() {
   $('wsup').onclick = () => saveWheel(setWheel(stepped(wheelSpeed + WHEEL.step)));
   $('wsreset').onclick = () => saveWheel(setWheel(WHEEL.def));
   ctl('setping').onchange = () => void saveUsagePing();
+  Phone.wire();
   ctl('setvoice').onchange = () => void saveVoice();
   $('setvoiceremove').onclick = () => void removeVoiceModel();
   ctl('thcompact').checked = railCompact();

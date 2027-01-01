@@ -18,6 +18,7 @@ pub mod link;
 pub mod loopback;
 pub mod phone;
 pub mod ping;
+pub mod relay;
 pub mod serving;
 pub mod session_list;
 pub mod siblings;
