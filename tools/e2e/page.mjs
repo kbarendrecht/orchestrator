@@ -6067,6 +6067,17 @@ try {
     check(pressed.at(-1)?.[0] === 'unpair', 'Unpair asks the host')
     await page.unroute('**/api/host/relay')
     await page.unroute('**/api/host/relay/*')
+    // A phone is notified only when nobody is here, and this page is what knows.
+    const said = /** @type {boolean[]} */ ([])
+    await page.route('**/api/host/desk', (r) => { said.push(r.request().postDataJSON().here); return r.fulfill({ json: { ok: true } }) })
+    await page.evaluate(() => { document.hasFocus = () => false; dispatchEvent(new Event('blur')) })
+    await until('the page to say that you left', () => said.at(-1) === false)
+    await page.evaluate(() => { document.hasFocus = () => true })
+    await page.mouse.move(300, 300)
+    await page.mouse.move(310, 310)
+    await until('and that you are back', () => said.at(-1) === true)
+    check(said.filter((here) => here).length === 1, 'the host hears that somebody is at the desktop, and not for each move')
+    await page.unroute('**/api/host/desk')
     await until('the real host, which is on no relay', async () => await shown() === 'setphoneoff', { timeout: 5000 })
     await page.click('#gearbtn')
   }

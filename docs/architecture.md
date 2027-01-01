@@ -21,6 +21,8 @@ where a session's state comes from. [README.md](../README.md) is what it does;
   machine, and passes on what a paired phone seals for it; `POST /api/host/phone` is the
   same call without one. **The relay is not trusted**: it never sees the secret in the
   pairing code, and it cannot change, redirect or repeat a request.
+  When a session stops and nobody is at the desktop, the host notifies the phone itself
+  (`relay/push.rs`), because the relay can only push to Happy's own app.
   The app itself is `phone/`, a static site with no build step but a list of its files
   (`tools/phone-site.mjs`). It takes the row's words and colours from `web/js/`, so the
   phone and the rail cannot say different things of one session.
@@ -202,6 +204,7 @@ crates/orchd-serve/   the daemon: the server, and everything it starts.
   relay/          the host on a relay: pairing, the connection, a request once
     keys.rs         what is sealed, in the layouts of Happy's clients
     wire.rs         the few Socket.IO packets, as text
+    push.rs         a notification on the phone when a session stops and nobody is here
   siblings.rs     the other open projects, read-only: who sleeps there, which port
   voice.rs        the record button's host half: its models, their fetch, the recording
   ws.rs           event stream + pty attach

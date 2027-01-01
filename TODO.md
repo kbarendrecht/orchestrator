@@ -401,7 +401,7 @@ this file, which churned it from every build; that feature is gone.
   the agents reporting their own state (build step 2), it has one job left: what is in
   the prompt box, for the shared draft and the stash.
 
-  **Build order** (revised 2026-12-31). **Steps 1 to 7 are built; step 8 is next.**
+  **Build order** (revised 2026-12-31). **All eight steps are built.**
   The desktop page shows no conversation, sender, reply or shared draft: the phone does.
   1. **Done (2026-12-31): what a question asks, not only that one was asked.**
      `Session::asking` holds the questions, their options and an id, the
@@ -489,8 +489,15 @@ this file, which churned it from every build; that feature is gone.
        the relay says only that the list moved.
      - The code stays plain text. A link would open Safari, and an app on the home screen
        of iOS does not share Safari's storage, so the pairing would be in the wrong one.
-  8. **Web Push from the host**, on blocked and on done, when you are away and no
-     device has that session in front. iOS allows it only for a PWA on the home screen.
+  8. **Built (2027-01-01): Web Push from the host**, `crates/orchd-serve/src/relay/push.rs`,
+     turned on in the app's own settings. Turning it on sends one, so "on" means that one
+     arrived at the push service. Run through Google's with a real Chrome on this desktop, and
+     `mise run relay-check` has the rules with a real host. Open:
+     - **No phone has had one.** Apple's service is unseen, and so is a press on a
+       notification in an installed app.
+     - It waits 5 seconds after a session stops. An open chat reads the conversation
+       within them, and that is how the host knows you have it in front.
+     - A turn shorter than half a second is not announced: the list never said "working".
 
   Dropped from the order: mirroring sessions into the Happy app. The PWA replaces
   that app for this, and the mirror would store every conversation on the relay. The

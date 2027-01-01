@@ -66,5 +66,11 @@ The app is at `kbarendrecht.github.io`, so any other page published under that n
 read them. Everything there is from this one GitHub account. The app runs no script of
 another origin, and the text of an agent is drawn without HTML.
 
+**A notification goes through the browser's maker**, Google, Apple or Mozilla. It is
+sealed for that phone, so they see that one came and when, and not what it says. It has
+the session's name, its project and its state, because a lock screen shows it. The
+question itself is never in it. `push.json` holds the phone's address and goes with the
+pairing.
+
 The conversations a phone keeps to read offline are not encrypted. The lock of the phone
 is what protects them, and "Remove chats from this phone" takes them away.

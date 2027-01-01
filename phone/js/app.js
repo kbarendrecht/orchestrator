@@ -9,6 +9,7 @@ import * as chat from './chat.js';
 import * as host from './host.js';
 import * as list from './list.js';
 import * as pair from './pair.js';
+import * as push from './push.js';
 import { keepOnly } from './store.js';
 import { $ } from './ui.js';
 
@@ -58,6 +59,7 @@ function route() {
   else if (kind === 'a') void archive.show(decodeURIComponent(a), go);
   else if (kind === 's') {
     list.opened(a);
+    void push.seen(a);
     void chat.openSession(a);
   } else if (kind === 'p') {
     void chat.openSession(b);
@@ -87,6 +89,7 @@ host.onChange(() => {
   chat.update();
   if (turned && host.state === 'on') {
     void chat.sync(true);
+    void push.renew();
     // A chat of a session that is gone has no row that leads to it.
     void keepOnly(new Set(host.list.checkouts.flatMap((c) => c.sessions).map((s) => s.id)));
   }
@@ -97,6 +100,7 @@ const awake = () => {
   if (document.hidden) return;
   host.wake();
   void chat.sync(true);
+  if (location.hash.startsWith('#s/')) void push.seen(location.hash.slice(3));
 };
 document.addEventListener('visibilitychange', awake);
 addEventListener('pageshow', (e) => { if (e.persisted) awake(); });

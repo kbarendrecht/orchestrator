@@ -2,6 +2,7 @@
 
 import * as host from './host.js';
 import { approval, b64, contentPair, unb64 } from './keys.js';
+import * as push from './push.js';
 import * as store from './store.js';
 import { $, button, el, mark, why } from './ui.js';
 import { clock, outage } from './words.js';
@@ -213,10 +214,35 @@ const policy = /** @type {any} */ (window).trustedTypes?.createPolicy('orchd', {
 }) ?? { createScriptURL: (/** @type {string} */ url) => url };
 export const ownScript = (/** @type {string} */ url) => /** @type {string} */ (policy.createScriptURL(url));
 
+/** @param {() => void} again Draw the page again. */
+function notifications(again) {
+  const state = push.state();
+  const say = el('div');
+  const head = el('h2', '', 'Notifications');
+  if (state === 'none') {
+    return el('section', '', head, el('p', '', isApple && !installed()
+      ? 'They need this app on the home screen. In Safari: Share, then Add to Home Screen.'
+      : 'This browser has none.'));
+  }
+  if (state === 'refused') {
+    return el('section', '', head, el('p', '', 'This phone does not allow them for this app. Allow them in the settings of the phone.'));
+  }
+  const b = button('pb', [state === 'on' ? 'Turn notifications off' : 'Turn notifications on'], () => {
+    b.disabled = true;
+    say.replaceChildren();
+    void (state === 'on' ? push.off() : push.on()).then(again, (e) => {
+      b.disabled = false;
+      say.replaceChildren(why(e instanceof Error ? e.message : String(e)));
+    });
+  });
+  return el('section', '', head,
+    el('p', '', 'When a session is done or waits for you, and you are not at the desktop. It says the name and the state of the session, and not the question.'), b, say);
+}
+
 /** The settings. Drawn again on every change of the connection, and not while you type. */
 export function showSettings(/** @type {() => void} */ back) {
   const p = host.pairing;
-  const sig = `settings ${host.state} ${host.seen ? clock(host.seen) : ''}`;
+  const sig = `settings ${push.state()} ${host.state} ${host.seen ? clock(host.seen) : ''}`;
   if (!p || drawn === sig || document.activeElement?.id === 'from') return;
   drawn = sig;
   const name = el('input');
@@ -237,7 +263,7 @@ export function showSettings(/** @type {() => void} */ back) {
       end.textContent = 'Press again to remove the keys, the chats and your drafts';
       return;
     }
-    void host.forget().then(() => location.replace('./'));
+    void push.off().catch(() => { /* the desktop hears it from the push service */ }).then(host.forget).then(() => location.replace('./'));
   });
   $('page').replaceChildren(el('div', '',
     button('pb back-to', ['All sessions'], back),
@@ -245,6 +271,7 @@ export function showSettings(/** @type {() => void} */ back) {
     el('section', '', el('h2', '', p.desktop), el('p', '', `${outage() ?? 'Connected.'} ${host.seen ? `Last contact ${clock(host.seen)}.` : ''}`),
       el('p', '', `Over ${p.relay}. The relay passes sealed messages and cannot read them.`)),
     el('section', '', el('h2', '', 'The name of this phone'), el('p', '', 'The desktop shows it at each line that you send from here.'), name),
+    notifications(() => { drawn = ''; showSettings(back); }),
     el('section', '', el('h2', '', 'Chats on this phone'),
       el('p', '', 'The newest part of each chat that you opened stays here, so you can read it when the desktop is closed. It is not encrypted: the lock of the phone protects it.'), wipe),
     el('section', '', el('h2', '', 'Pairing'), el('p', '', 'Unpair it on the desktop as well, in Settings, Phone.'), end),

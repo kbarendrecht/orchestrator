@@ -60,6 +60,15 @@ pub struct List {
     pub checkouts: Vec<Project>,
 }
 
+impl List {
+    pub fn find(&self, session: uuid::Uuid) -> Option<(&Project, &Row)> {
+        self.checkouts.iter().find_map(|p| {
+            let row = p.said.sessions.iter().find(|row| row.id == session)?;
+            Some((p, row))
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Project {
     pub path: String,

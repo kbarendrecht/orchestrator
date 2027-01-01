@@ -15,6 +15,7 @@
 //! No relay is suggested anywhere. The person who pairs types an address.
 
 mod keys;
+mod push;
 mod wire;
 
 use crate::session_list::Sessions;
@@ -166,6 +167,7 @@ pub struct Relay {
     now: watch::Sender<Now>,
     link: Mutex<Link>,
     asked: Mutex<HashMap<Uuid, Asked>>,
+    push: push::Push,
 }
 
 impl Relay {
@@ -173,6 +175,7 @@ impl Relay {
     pub fn new(sessions: Arc<Sessions>, dir: Option<PathBuf>) -> Self {
         Self {
             sessions,
+            push: push::Push::new(dir.as_ref().map(|dir| dir.join("push.json"))),
             file: dir.map(|dir| dir.join("relay.json")),
             now: watch::Sender::new(Now::Off),
             link: Mutex::default(),
@@ -180,8 +183,17 @@ impl Relay {
         }
     }
 
-    /// Be on the relay this host is paired with, until this is dropped.
+    /// Be on the relay this host is paired with, and notify its phone, until this is dropped.
     pub async fn run(self: Arc<Self>) {
+        tokio::join!(self.clone().follow(), self.push.watch(&self.sessions));
+    }
+
+    /// Somebody is at this desktop, or its window lost the focus.
+    pub fn desk(&self, here: bool) {
+        self.push.desk(here);
+    }
+
+    async fn follow(self: Arc<Self>) {
         // Without one the first TLS connection panics. An error says there is one already.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let file = self.file.clone();
@@ -269,6 +281,7 @@ impl Relay {
         let now = self.now.borrow().clone();
         let file = self.file()?;
         orchd::proc::run_blocking("removing the relay's file", || remove(file)).await??;
+        self.push.forget().await?;
         self.set(Now::Off, None);
         let Now::Paired(paired) = now else {
             return Ok(());
@@ -520,7 +533,14 @@ impl Relay {
         let Request {
             id, method, params, ..
         } = request;
-        let answer = match crate::phone::call(&self.sessions, &method, params).await {
+        if method == "orchd.thread" {
+            self.push.read(&params["session"]);
+        }
+        let said = match self.push.call(&method, &params).await {
+            Some(said) => said,
+            None => crate::phone::call(&self.sessions, &method, params).await,
+        };
+        let answer = match said {
             Ok(ok) => json!({ "ok": ok }),
             Err(why) => json!({ "error": why }),
         };
@@ -599,7 +619,7 @@ impl Paired {
     }
 }
 
-fn load(file: PathBuf) -> Result<Option<Paired>> {
+fn load<T: serde::de::DeserializeOwned>(file: PathBuf) -> Result<Option<T>> {
     match std::fs::read(file) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

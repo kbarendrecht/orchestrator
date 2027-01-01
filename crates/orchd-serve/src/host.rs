@@ -1997,6 +1997,7 @@ pub fn router(host: Arc<Host>) -> Router {
         .route("/api/host/relay", get(get_relay))
         .route("/api/host/relay/pair", post(pair_phone))
         .route("/api/host/relay/unpair", post(unpair_phone))
+        .route("/api/host/desk", post(desk))
         .route(
             "/api/host/usage-ping",
             get(get_usage_ping).post(post_usage_ping),
@@ -2487,6 +2488,17 @@ async fn pair_phone(State(host): State<Arc<Host>>, Json(body): Json<PairPhone>) 
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => refusal(&format!("{e:#}")),
     }
+}
+
+#[derive(serde::Deserialize)]
+struct AtDesk {
+    here: bool,
+}
+
+/// The page says whether somebody is at it, which holds back a phone's notifications.
+async fn desk(State(host): State<Arc<Host>>, Json(body): Json<AtDesk>) -> Response {
+    host.relay.desk(body.here);
+    Json(json!({ "ok": true })).into_response()
 }
 
 /// Also the Cancel of a code on the screen.

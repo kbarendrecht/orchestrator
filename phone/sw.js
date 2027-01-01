@@ -25,3 +25,24 @@ sw.addEventListener('fetch', (/** @type {any} */ e) => {
     .then((c) => c.match(e.request.mode === 'navigate' ? './' : e.request, { ignoreSearch: true }))
     .then((had) => had ?? fetch(e.request)));
 });
+
+// Always shown, also over the session that is on the screen: iOS takes the permission from
+// an app that gets one and shows nothing. The desktop sends none for a chat you read.
+sw.addEventListener('push', (/** @type {any} */ e) => {
+  const { session, title, body } = e.data.json();
+  e.waitUntil(sw.registration.showNotification(title, {
+    body, icon: 'icons/192.png', badge: 'icons/badge.png', data: { session },
+    // One for each session, which sounds again when it is another one.
+    ...(session && { tag: session, renotify: true }),
+  }));
+});
+sw.addEventListener('notificationclick', (/** @type {any} */ e) => {
+  e.notification.close();
+  const { session } = e.notification.data ?? {};
+  e.waitUntil(sw.clients.matchAll({ type: 'window' }).then((/** @type {any[]} */ open) => {
+    const [app] = open;
+    if (!app) return sw.clients.openWindow(session ? `./#s/${session}` : './');
+    if (session) app.postMessage({ open: session });
+    return app.focus();
+  }));
+});

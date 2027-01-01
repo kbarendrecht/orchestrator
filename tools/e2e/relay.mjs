@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -178,7 +179,29 @@ async function theApp(t, code) {
     site.close()
   }
 }
+
+/** A browser that takes notifications, with the push service behind it. It opens them as
+ *  RFC 8291 says, in code that is not the host's. */
+async function aBrowser() {
+  const mine = crypto.createECDH('prime256v1')
+  const auth = crypto.randomBytes(16)
+  const got = []
+  const expand = (secret, salt, info, n) => Buffer.from(crypto.hkdfSync('sha256', secret, salt, info, n))
+  const server = http.createServer(async (req, res) => {
+    const body = Buffer.concat(await req.toArray())
+    const [salt, theirs, sealed] = [body.subarray(0, 16), body.subarray(21, 86), body.subarray(86)]
+    const secret = expand(mine.computeSecret(theirs), auth, Buffer.concat([Buffer.from('WebPush: info\0'), mine.getPublicKey(), theirs]), 32)
+    const d = crypto.createDecipheriv('aes-128-gcm', expand(secret, salt, 'Content-Encoding: aes128gcm\0', 16), expand(secret, salt, 'Content-Encoding: nonce\0', 12))
+    d.setAuthTag(sealed.subarray(-16))
+    got.push(JSON.parse(Buffer.concat([d.update(sealed.subarray(0, -16)), d.final()]).subarray(0, -1)))
+    res.writeHead(201).end()
+  })
+  const p256dh = mine.generateKeys('base64url')
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return { got, close: () => server.close(), address: { endpoint: `http://127.0.0.1:${server.address().port}/1`, p256dh, auth: auth.toString('base64url') } }
+}
 let socket
+let browser
 let failed = false
 try {
   execFileSync(process.execPath, [bin, 'migrate'], { env, stdio: 'ignore' })
@@ -287,6 +310,41 @@ try {
   assert.match((await send(request('shell'))).error, /does not know/)
   say('what is not on the list of methods is refused')
 
+  browser = await aBrowser()
+  assert.ok((await send(request('push_key'))).ok.key)
+  assert.deepEqual((await send(request('push_on', { ...browser.address, hello: true }))).ok, { on: true })
+  assert.equal(browser.got.length, 1, 'turning them on shows one')
+  const to = { checkout: list.checkouts[0].path, session: first.ok.session }
+  /** A turn of the agent, and what came of it 8 s after it ended. */
+  const turn = async (meanwhile) => {
+    browser.got.length = 0
+    const is = (what) => until(what, async () => {
+      const { state } = (await send(request('snapshot'))).ok.checkouts[0].sessions[0]
+      return (state.reason ?? state.state) === what
+    })
+    // Held, because this agent's turn is 60 ms and the list moves twice a second.
+    t.hold(true)
+    assert.ok((await send(request('send', { ...to, text: 'another turn' }))).ok)
+    await is('working')
+    t.hold(false)
+    await is('turn_complete')
+    for (const until = Date.now() + 8_000; Date.now() < until;) {
+      await meanwhile()
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+    return browser.got
+  }
+  const [one, ...more] = await turn(() => {})
+  assert.equal(one?.session, to.session)
+  assert.match(one.body, /^is done · /)
+  assert.deepEqual(more, [])
+  say('a session that is done tells the phone, by its name and state')
+  assert.deepEqual(await turn(() => t.host('/api/host/desk', { here: true })), [])
+  await t.host('/api/host/desk', { here: false })
+  say('and not while somebody is at the desktop')
+  assert.deepEqual(await turn(() => send(request('thread', to))), [])
+  say('or while the phone reads that conversation')
+
   await stop()
   await becomes('the desktop off the relay', (v) => !v.online && v.why)
   await serve()
@@ -298,7 +356,7 @@ try {
   await t.host('/api/host/relay/unpair', {})
   assert.equal((await view()).state, 'off')
   assert.deepEqual(await machines(), [])
-  assert.ok(!fs.existsSync(path.join(t.cfg, 'relay.json')))
+  for (const f of ['relay.json', 'push.json']) assert.ok(!fs.existsSync(path.join(t.cfg, f)), f)
   say('unpairing removes the key here and the machine there')
 
   await t.host('/api/host/relay/pair', { url: secure })
@@ -311,6 +369,7 @@ try {
   console.error(fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').slice(-15).join('\n') : '')
 } finally {
   socket?.disconnect()
+  browser?.close()
   relay?.kill('SIGKILL')
   proxy.close()
   await t.stop()

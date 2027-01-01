@@ -86,6 +86,7 @@ const S = (name, n, title, state, more) => {
 }
 const desk = {
   there: true, relay: true, /** @type {null | string} */ refuse: null, drop: false, rev: 1,
+  push: /** @type {any} */ (null), vapid: Buffer.concat([Buffer.from([4]), crypto.randomBytes(64)]),
   calls: /** @type {any[]} */ ([]), machine: /** @type {any} */ (null), boxes: {}, queues: {}, past: [],
   list: {
     rev: 1, checkouts: [
@@ -199,6 +200,9 @@ const METHODS = {
   choose: () => ({ chosen: true }),
   answer: () => ({ ok: true }),
   interrupt: () => ({ stopped: true }),
+  push_key: () => ({ key: url64(desk.vapid) }),
+  push_on: (p) => { desk.push = p; return { on: true } },
+  push_off: () => { desk.push = null; return { on: false } },
   archived: () => ({ sessions: desk.past }),
   resume: ({ session }) => ({ session }),
   start: ({ checkout, text, from, in: place }) => {
@@ -324,6 +328,51 @@ async function main() {
   }
   /** What a notification does to the app that is open. */
   const push = (name) => page.evaluate((id) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: id } })), ids[name])
+
+  /** The browser's own push service is not asked for an address: it is another company's.
+   *  The message itself is put in by Chrome, so the service worker that ships shows it. */
+  const notifications = async () => {
+    await context.grantPermissions(['notifications'], { origin: new URL(site.at).origin })
+    await page.evaluate(() => {
+      const given = (/** @type {any} */ { applicationServerKey }) => ({
+        options: { applicationServerKey: applicationServerKey.buffer }, unsubscribe: async () => { window.sub = null },
+        toJSON: () => ({ endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } }),
+      })
+      PushManager.prototype.getSubscription = async () => window.sub ?? null
+      PushManager.prototype.subscribe = async (o) => { window.sub = given(o); return window.sub }
+    })
+    const shown = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications())
+      .map((n) => ({ title: n.title, body: n.body, tag: n.tag })))
+    await page.click('.back')
+    await page.click('#tosettings')
+    await page.click('text=Turn notifications on')
+    await see('Turn notifications off', '.pb')
+    check(desk.push?.endpoint === 'https://push.example/1' && desk.push.hello === true, 'the desktop gets the address, and is asked to say hello')
+    await shot('notifications')
+    const cdp = await context.newCDPSession(page)
+    /** @type {string | undefined} */
+    let registrationId
+    cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => { registrationId = registrations.find((r) => !r.isDeleted)?.registrationId })
+    await cdp.send('ServiceWorker.enable')
+    await until('the service worker', () => registrationId)
+    const deliver = (words) => cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(site.at).origin, registrationId, data: JSON.stringify(words) })
+    const words = { session: ids.dates, title: 'Fix the export dates', body: 'has a question · web-app' }
+    await deliver(words)
+    await deliver(words)
+    await deliver({ ...words, session: ids.cart, title: 'Round the cart totals' })
+    await until('the notifications', async () => (await shown()).length === 2)
+    check((await shown()).some((n) => n.title === words.title && n.body === words.body), 'one shows the name and the state, once for each session')
+    await page.click('.back-to')
+    await open('dates')
+    await until('it to go', async () => (await shown()).length === 1)
+    check((await shown())[0].tag === ids.cart, 'and goes when you open its session')
+    await page.click('.back')
+    await page.click('#tosettings')
+    await page.click('text=Turn notifications off')
+    await see('Turn notifications on', '.pb')
+    check(desk.push === null, 'and they can be turned off')
+    await page.click('.back-to')
+  }
 
   try {
     console.log('pairing')
@@ -546,6 +595,9 @@ async function main() {
     // once, in WebKit on the CI runner, and could not be made to fail again.
     await until('its own address', () => page.evaluate((id) => location.hash === `#s/${id}`, ids.old))
     check(calls('resume')[0].params.session === ids.old, 'and to go on with')
+
+    console.log('notifications')
+    if (!apple) await notifications()
 
     console.log('away')
     await open('search')

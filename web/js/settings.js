@@ -1154,6 +1154,7 @@ function setupSettings() {
   $('wsreset').onclick = () => saveWheel(setWheel(WHEEL.def));
   ctl('setping').onchange = () => void saveUsagePing();
   Phone.wire();
+  Phone.watchDesk();
   ctl('setvoice').onchange = () => void saveVoice();
   $('setvoiceremove').onclick = () => void removeVoiceModel();
   ctl('thcompact').checked = railCompact();

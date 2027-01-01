@@ -91,3 +91,21 @@ export function wire() {
   }
   ctl('setphonecopy').onclick = () => void copyText(drawn);
 }
+
+/** Between two times that the host hears you are here. It forgets you after two minutes. */
+const HERE_MS = 20_000;
+/** Tell the host whether somebody is at this desktop: then a phone gets no notification. */
+export function watchDesk() {
+  let last = 0;
+  const tell = (/** @type {boolean} */ here) => {
+    last = here ? Date.now() : 0;
+    void callHost('/api/host/desk', { here }).catch(() => { /* the next key says it again */ });
+  };
+  const used = () => { if (document.hasFocus() && Date.now() - last > HERE_MS) tell(true); };
+  for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel']) {
+    addEventListener(type, used, { capture: true, passive: true });
+  }
+  addEventListener('focus', used);
+  // Later, because a frame in this page takes the focus from the window too.
+  addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) tell(false); }));
+}

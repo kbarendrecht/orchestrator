@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { change, items, lasted, merge, replies, summary, unheard } from '../phone/js/thread.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,5 +76,28 @@ assert.deepEqual(change({ file_path: 'a', old_string: 'x\ny', new_string: 'z' })
 assert.deepEqual(change('*** Begin Patch\n*** Update File: a.rs\n@@\n-x\n+y\n*** End Patch'), { file: 'a.rs', lines: ['@@', '-x', '+y'] });
 assert.deepEqual(change({ file_path: 'a', content: 'x\n' }), { file: 'a', lines: ['+x'] });
 assert.equal(change({ command: 'ls' }), null);
+
+// --- a press on a notification, which no browser here can be made to do ---
+/** @type {Record<string, (e: any) => void>} */
+const on = {};
+const press = async (/** @type {any[]} */ open, /** @type {any} */ data) => {
+  /** @type {any[]} */
+  const did = [];
+  const app = { postMessage: (/** @type {any} */ m) => did.push(m), focus: () => did.push('focus') };
+  const self = {
+    addEventListener: (/** @type {string} */ name, /** @type {any} */ fn) => { on[name] = fn; },
+    clients: { matchAll: async () => open.map(() => app), openWindow: async (/** @type {string} */ to) => did.push(to) },
+  };
+  runInNewContext(read('phone/sw.js'), { self, location: { origin: 'https://x' } });
+  /** @type {Promise<any> | undefined} */
+  let all;
+  on.notificationclick?.({ notification: { close: () => did.push('close'), data }, waitUntil: (/** @type {any} */ p) => { all = p; } });
+  await all;
+  // Through JSON, because what the worker made has another realm's prototypes.
+  return JSON.parse(JSON.stringify(did));
+};
+assert.deepEqual(await press([], { session: 's1' }), ['close', './#s/s1'], 'it starts the app on its session');
+assert.deepEqual(await press([1], { session: 's1' }), ['close', { open: 's1' }, 'focus'], 'or the app that is open goes there');
+assert.deepEqual(await press([], {}), ['close', './'], 'and one that names no session opens the list');
 
 console.log(`check-phone: ok (${ours.size} colours, ${classes.size} classes)`);
