@@ -29,10 +29,13 @@ pub struct Checkout {
 }
 
 /// What the other daemon's `/api/spawn` takes: the caller's spawn, plus the
-/// caller's agent, which that daemon has no session to read it from.
+/// caller's agent, which that daemon has no session to read it from. The host sends it
+/// for a phone too, with `from`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Forwarded {
-    pub agent: crate::agent::Agent,
+    /// Absent means the one a plain `+` starts.
+    #[serde(default)]
+    pub agent: Option<crate::agent::Agent>,
     #[serde(default)]
     pub workspace: Option<String>,
     #[serde(default)]
@@ -43,6 +46,9 @@ pub struct Forwarded {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// The device the prompt was written on ([`crate::sender`]).
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 /// The checkout called `name`, or `None` when it is this daemon's own.

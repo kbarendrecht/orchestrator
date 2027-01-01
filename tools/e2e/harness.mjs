@@ -14,7 +14,8 @@
 //   * `PATH` is prefixed with a shim directory, which is how the fake agent takes
 //     the place of `claude` without the daemon knowing.
 
-import { spawn, spawnSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -51,10 +52,12 @@ function freePort() {
  *
  *  Worth knowing beyond here. `git rebase --exec` sets these too, which is the
  *  likeliest explanation for this repo's long-standing note about a
- *  `rebase --exec 'cargo test'` that wrote commits into the repo and moved HEAD. */
-const cleanEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
-)
+ *  `rebase --exec 'cargo test'` that wrote commits into the repo and moved HEAD.
+ *
+ *  **Out of this process, and not only out of a copy of its environment.** A flow that
+ *  ran `git init` past [`git`] made the real repository bare from the hook. */
+for (const k of Object.keys(process.env)) if (k.startsWith('GIT_')) delete process.env[k]
+const cleanEnv = { ...process.env }
 
 /** Run git in a checkout the daemon is also using, and retry the one collision.
  *
@@ -109,6 +112,17 @@ export function gitMayFail(cwd, args, { tries = 20 } = {}) {
 
 export const branchOf = (cwd) => git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])
 export const isDirty = (cwd) => git(cwd, ['status', '--porcelain']) !== ''
+
+/** The one child daemon this host runs for `checkout`: its own child, never a match
+ *  on the command line alone, or it could be the daemon you are working in. */
+function childOf(hostPid, checkout) {
+  const kids = execFileSync('ps', ['-axo', 'pid=,ppid=,args='], { encoding: 'utf8' })
+    .split('\n')
+    .map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/))
+    .filter((m) => m && Number(m[2]) === hostPid && m[3].includes(`--main ${checkout}`))
+  assert.equal(kids.length, 1, `the host has ${kids.length} daemons for ${checkout}`)
+  return Number(kids[0][1])
+}
 
 /** Wait for something to become true, or say what it still was when time ran out.
  *
@@ -271,7 +285,8 @@ export async function sandbox({
   // What the daemon's clock says when it starts, `HH:MM:SS`; unset is this machine's.
   clock = '',
   // Run `orchd --host` over the repo rather than one daemon that serves its own page.
-  // The flow then talks to `hostUrl` and the child behind it: `api` has no token here.
+  // The flow then talks to `hostUrl` or `host`, and the child behind it: `api` has no
+  // token here.
   host = false,
 } = {}) {
   // The flow that was interrupted ends in an error, and the runner would start the next.
@@ -530,7 +545,22 @@ export async function sandbox({
     ...dirs,
     port,
     get hostUrl() { return hostUrl },
-    get hostPid() { return live?.proc.pid },
+
+    /** The pid of the host's daemon for `checkout`. */
+    daemonOf: (checkout) => childOf(live?.proc.pid, checkout),
+
+    /** A request to the host, on its token and as no page sends it: a phone's door. */
+    async host(route, body) {
+      const { origin, searchParams } = new URL(hostUrl)
+      const res = await fetch(origin + route, {
+        method: 'POST',
+        headers: { 'x-orch-token': searchParams.get('token'), 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error)
+      return json
+    },
     api,
     state,
     log: () => fs.readFileSync(logPath, 'utf8'),

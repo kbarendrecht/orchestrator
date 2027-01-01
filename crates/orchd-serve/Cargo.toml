@@ -51,6 +51,10 @@ png = "0.18"
 # The voice model's pinned hash (`voice.rs`). Already in the tree, so this adds an
 # edge rather than a version.
 sha2 = "0.10"
+# The host follows each child's `/ws/events` (`session_list.rs`). Both are in the tree
+# under axum's own sockets, so these add an edge and no version; plain loopback, no TLS.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false }
 
 # `orch transcribe` (`src/bin/orch/transcribe.rs`): transcribe.cpp on Metal.
 # macOS only, so Linux never builds it, which needs cmake. `hound` reads the WAVs

@@ -12,7 +12,7 @@
 //! the host takes the link once it is up.
 
 use anyhow::{bail, Context, Result};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
 
 /// The scheme, without `://`.
@@ -186,33 +186,10 @@ pub fn open_project(port: u16, path: &str) -> Result<()> {
     )
 }
 
-/// One POST to the host, by hand: this runs from a second process with no
-/// runtime, and a `200` is the only answer that counts as done.
+/// A server on this machine that takes longer than this is not there.
 pub(crate) fn post(port: u16, token: &str, route: &str, body: &serde_json::Value) -> Result<()> {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let timeout = std::time::Duration::from_secs(2);
-    let mut stream = std::net::TcpStream::connect_timeout(&addr, timeout)
-        .with_context(|| format!("nothing is listening on port {port}"))?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
-    let body = body.to_string();
-    write!(
-        stream,
-        "POST {route} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-orch-token: {token}\r\n\
-         content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    )?;
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer)?;
-    let status = answer.split_whitespace().nth(1).unwrap_or("");
-    if status != "200" {
-        // A refusal's body is `{"error": …}`, and the sentence is what gets printed.
-        let last = answer.lines().last().unwrap_or("");
-        let said = serde_json::from_str::<serde_json::Value>(last)
-            .ok()
-            .and_then(|v| v.get("error")?.as_str().map(str::to_string));
-        bail!("{}", said.as_deref().unwrap_or(last));
-    }
+    let to = crate::loopback::To { port, token };
+    crate::loopback::call(to, route, Some(body), std::time::Duration::from_secs(2))?;
     Ok(())
 }
 

@@ -1094,8 +1094,8 @@ pub struct Session {
     ///
     /// `initialUserMessage` is only honoured in non-interactive mode, and a
     /// `/resolve` session is interactive so you can take it over mid-flight — so
-    /// the invocation is typed in instead (§8).
-    pub pending_prompt: Option<String>,
+    /// the invocation is typed in instead (§8). Taken with [`Session::first_prompt`].
+    pub pending_prompt: Option<crate::sender::Waiting>,
     /// Respawn this session once it is safe to interrupt, so it picks up the
     /// `claude` installed now rather than the one it started with.
     ///
@@ -1406,6 +1406,14 @@ impl Session {
             });
             self.set_state(rest);
         }
+    }
+
+    /// The prompt it was started with, now that the agent can have it. Who sent it is kept
+    /// here, on the clock the agent's own copy of it is compared with.
+    pub fn first_prompt(&mut self) -> Option<String> {
+        let line = self.pending_prompt.take()?;
+        crate::sender::keep(&mut self.sent, std::slice::from_ref(&line));
+        Some(line.text)
     }
 
     /// Whether the work this session was given is over: `orch wait-for` returns on it.

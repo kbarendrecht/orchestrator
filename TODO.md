@@ -37,8 +37,7 @@ this file, which churned it from every build; that feature is gone.
   `Host::changes` says when that set moves, and a child admits a caller with its
   token and no `Origin` (`api::origin_ok`).
   - The host subscribes to each child's `/ws/events`, as the page does today, and
-    folds the snapshots into one session list. That client is new: nothing in the host
-    reads a child's snapshot now, only the page does.
+    folds the snapshots into one session list (`session_list.rs`).
   - An action names its checkout path as well as its session or PR number (`#12`
     exists in two projects), and the host calls that child's existing route.
   - A checkout whose daemon is down stays in the list, marked down, and its rows
@@ -193,10 +192,8 @@ this file, which churned it from every build; that feature is gone.
   - **There is no fix-PR verb**, nor any other button that starts a run. A failing
     PR is a chat, and a suggested reply is the short way to ask.
   - **A session starts from the phone** (decided 2026-12-31): `+ Worktree` and
-    `+ Main` under each project, as on the rail. The child's `/api/worktree` and
-    `/api/session` start one but take no first message, though
-    `spawn_worktree_session_with` under the first already has a `prompt`. The phone
-    writes the message first and `orchd.start` carries both, so a session nobody
+    `+ Main` under each project, as on the rail. The phone writes the
+    message first and `orchd.start` carries both, so a session nobody
     wrote to is never made. **The test is that the agent got it**, read back from
     `UserPromptSubmit` and not from the start's answer: Happy has an open report of
     a new session that ignored its first message (`slopus/happy` #349).
@@ -404,7 +401,7 @@ this file, which churned it from every build; that feature is gone.
   the agents reporting their own state (build step 2), it has one job left: what is in
   the prompt box, for the shared draft and the stash.
 
-  **Build order** (revised 2026-12-31). **Steps 1 to 4 are on `main`; step 5 is next and
+  **Build order** (revised 2026-12-31). **Steps 1 to 5 are built; step 6 is next and
   nothing of it is built.** Steps 3 and 4 are routes with no client: the desktop page shows
   no conversation, sender, reply or shared draft.
   1. **Done (2026-12-31): what a question asks, not only that one was asked.**
@@ -449,14 +446,20 @@ this file, which churned it from every build; that feature is gone.
      several lines was back after it. Not done: a long paste in `agy`, or a draft taller
      than a third of the pane outside Claude Code, is still sent with the line, because
      neither is on the screen whole. A restart of the daemon loses the shared draft.
-  5. **The host's session list**: the `/ws/events` clients, the fold over every
-     checkout, and the router from checkout path to child, starting a session
-     included. Testable with no relay, over two checkouts on `orchd --host`.
-     Start in `crates/orchd-serve/src/host.rs`, which has the children and their tokens.
-     A child's snapshot already carries what a row needs: the state, `asking`, `inbox`
-     (how many lines wait) and `draft` (its revision, so a device knows to read again).
-     Starting a session needs the first message with it: see "A session starts from the
-     phone" above, and `spawn_worktree_session_with`, which has a `prompt` already.
+  5. **Done (2027-01-01): the host's session list**, and every method but
+     `orchd.subscribe`. `phone::call(sessions, method, params)` is what the relay client
+     calls, and `Sessions::list` is a `watch` whose `rev` is the number to announce.
+     `POST /api/host/phone` is the same call with no relay, for the flows (78 and 79).
+     What `orchd.start` needed was there: `/api/spawn`, from `orch new --project`.
+     Measured with the real agents: Claude Code, Codex and Antigravity all got the first
+     message and answered with replies.
+     - **A new Antigravity worktree asks for trust first**, and only the desktop can say
+       yes, so a session started from a phone waits there. Claude Code and Codex did not.
+     - **A request that is sent twice is done twice.** A start takes seconds on a
+       checkout with no spare worktree, so a phone that gives up and asks again gets two
+       sessions. The client must not repeat one by itself, or step 6 needs a request id.
+     - The list leaves the archive out, and cuts a question's detail at 4,000
+       characters. Its size on a busy desktop was not measured.
   6. **The relay client in Rust**, in the host: v2 pairing with a QR in the
      window, its own key in the root config dir, one machine, the RPC methods,
      the revision number. The keys port from `packages/happy-android/crypto/`,

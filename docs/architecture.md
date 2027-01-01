@@ -13,6 +13,12 @@ where a session's state comes from. [README.md](../README.md) is what it does;
   frameless and the web UI draws its own titlebar (real traffic lights on macOS);
   window controls go over the same authenticated HTTP as everything else, never
   Tauri IPC.
+- **A phone gets one list over every checkout.** The host follows each child's
+  `/ws/events` and folds the snapshots into the session list (`session_list.rs`),
+  whose revision moves only when it would draw differently. What a phone may ask is a
+  list of methods (`phone.rs`), each of which names its checkout and is answered by
+  that checkout's own daemon. No relay carries it yet; `POST /api/host/phone` is the
+  same call without one.
 - **Sessions are the daemon's.** It never adopts a shell-started session — that
   exactness is the point. Claude Code is told the daemon's id with `--session-id`,
   so one value correlates the row and the hooks. Codex names its own conversation
@@ -185,6 +191,9 @@ crates/orchd-serve/   the daemon: the server, and everything it starts.
   link.rs         orchestrator://open?file=… links, and a second launch handing one over
   ping.rs         the daily usage ping: install id, version, platform
   hooks.rs        hook receiver and the generated settings file
+  loopback.rs     one HTTP request to the host or a checkout's daemon
+  session_list.rs every open checkout's sessions as one list, and its revision
+  phone.rs        the methods a phone may call, each to its checkout's daemon
   siblings.rs     the other open projects, read-only: who sleeps there, which port
   voice.rs        the record button's host half: its models, their fetch, the recording
   ws.rs           event stream + pty attach

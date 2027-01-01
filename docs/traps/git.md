@@ -15,6 +15,13 @@ the e2e suite, run from the hook, died on
 `tools/e2e/harness.mjs` does, and that is the only reason the suite can run
 there.
 
+**It took them out of a copy, and a flow used the original.** On 2027-01-01 a flow ran
+`git init` with its own `execFileSync`. From a linked worktree the hook has `GIT_DIR`
+too, so the init ran on the real repository and set `core.bare = true`: the main
+checkout answered `this operation must be run in a work tree`. The commit after it was
+stopped by the identity check. The harness now deletes them from its own process, so a
+flow has nothing to inherit.
+
 ## `git rebase --exec 'cargo test'` did something unexplained.
 It put test
 fixture commits into the repo and moved its HEAD. Recovered fully, and the

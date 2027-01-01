@@ -595,7 +595,7 @@ async fn fresh(
         agent,
         workspace,
         tree,
-        Some(line_for(&rule.action, agent, fire)?),
+        Some(line_for(&rule.action, agent, fire)?.into()),
         rule.action.launch(),
     )
     .await

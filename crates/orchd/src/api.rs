@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::forge::Forge;
 use crate::lifecycle::{self, refuse_if_occupied};
 use crate::model::*;
+use crate::sender;
 use crate::spawn;
 use crate::state::AppState;
 use crate::worktree;
@@ -2002,8 +2003,8 @@ pub async fn tell_session(
             text.len() / 1024
         );
     }
-    let line = crate::sender::Waiting::new(text, device(body.from));
-    let wait = |s: &mut Session, line: crate::sender::Waiting| {
+    let line = sender::Waiting::new(text, device(body.from));
+    let wait = |s: &mut Session, line: sender::Waiting| {
         s.draft.was_sent(&line.text);
         s.inbox.push(line);
     };
@@ -2571,12 +2572,13 @@ pub async fn spawn_from_session(
         .map_err(ApiError)?;
         if let Some(to) = found {
             let forwarded = crate::elsewhere::Forwarded {
-                agent,
+                agent: Some(agent),
                 workspace: named.clone(),
                 name: trimmed(&body.name),
                 prompt: trimmed(&body.prompt),
                 model: launch.model.clone(),
                 effort: launch.effort.clone(),
+                from: None,
             };
             {
                 let mut inner = app.inner.write().await;
@@ -2621,7 +2623,7 @@ pub async fn spawn_from_session(
         agent,
         named.as_deref(),
         trimmed(&body.name).as_deref(),
-        trimmed(&body.prompt),
+        trimmed(&body.prompt).map(sender::Waiting::from),
         launch,
     )
     .await?;
@@ -2642,9 +2644,9 @@ pub async fn spawn_from_session(
 }
 
 /// Another checkout's daemon starting a session here, after its own session's
-/// person said yes ([`crate::elsewhere`]). On the app token, which only the host
-/// and the page hold; no `spawned_by`, because the caller is not a session of this
-/// daemon.
+/// person said yes ([`crate::elsewhere`]), or the host for a phone. On the app token,
+/// which only the host and the page hold; no `spawned_by`, because the caller is not a
+/// session of this daemon.
 pub async fn spawn_for_another_project(
     State(app): State<Arc<AppState>>,
     Json(body): Json<crate::elsewhere::Forwarded>,
@@ -2653,15 +2655,19 @@ pub async fn spawn_for_another_project(
         model: trimmed(&body.model),
         effort: trimmed(&body.effort),
     };
-    if let Err(why) = launch.check(body.agent) {
+    let agent = match body.agent {
+        Some(agent) => agent,
+        None => app.agent_for(None).await?,
+    };
+    if let Err(why) = launch.check(agent) {
         refuse!("{why}");
     }
     let (child, workspace, path) = spawn_here(
         &app,
-        body.agent,
+        agent,
         trimmed(&body.workspace).as_deref(),
         trimmed(&body.name).as_deref(),
-        trimmed(&body.prompt),
+        trimmed(&body.prompt).map(|text| sender::Waiting::new(text, device(body.from))),
         launch,
     )
     .await?;
@@ -2692,7 +2698,7 @@ pub(crate) async fn spawn_here(
     agent: crate::agent::Agent,
     named: Option<&str>,
     name: Option<&str>,
-    prompt: Option<String>,
+    prompt: Option<sender::Waiting>,
     launch: crate::agent::Launch,
 ) -> Result<(Uuid, String, String), ApiError> {
     // An unknown name is an error, and it now says what the names *are*. The old

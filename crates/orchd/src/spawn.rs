@@ -737,7 +737,7 @@ pub async fn spawn_session_with(
     pass: Option<Pass>,
     source: Source,
     launch: crate::agent::Launch,
-    prompt: Option<String>,
+    prompt: Option<crate::sender::Waiting>,
 ) -> Result<SessionId> {
     let id = match source {
         Source::Resume(prev) => prev,
@@ -788,7 +788,7 @@ async fn spawn_session_claimed(
     source: Source,
     id: SessionId,
     launch: crate::agent::Launch,
-    prompt: Option<String>,
+    prompt: Option<crate::sender::Waiting>,
 ) -> Result<SessionId> {
     // Main is exclusive, and the claim is taken before anything is created so a
     // refusal costs no worktree and no pty. The claim is *given back* here rather
@@ -819,7 +819,7 @@ async fn spawn_session_with_id(
     source: Source,
     id: SessionId,
     launch: crate::agent::Launch,
-    prompt: Option<String>,
+    prompt: Option<crate::sender::Waiting>,
 ) -> Result<SessionId> {
     // The centre pane is empty until this returns, so this is the number people
     // mean by "the terminal takes ages to appear". Three of the phases below are
@@ -1148,7 +1148,7 @@ pub async fn spawn_worktree_session_with(
     agent: crate::agent::Agent,
     fork: Option<SessionId>,
     launch: crate::agent::Launch,
-    prompt: Option<String>,
+    prompt: Option<crate::sender::Waiting>,
 ) -> Result<SessionId> {
     // Before a tree is cut for it.
     if let Some(parent) = fork {
@@ -1510,7 +1510,8 @@ impl RunSpec {
         session.pending_prompt = Some(
             self.prompt
                 .clone()
-                .unwrap_or_else(|| self.agent.skill_line(&self.skill, &self.args)),
+                .unwrap_or_else(|| self.agent.skill_line(&self.skill, &self.args))
+                .into(),
         );
         session.agent = self.agent;
         session.launch = self.launch.clone();
@@ -1580,7 +1581,7 @@ async fn agent_argv(
         _ => Start::New,
     };
     let prompt = if agent.hooks_wait_for_a_prompt() {
-        session.pending_prompt.take()
+        session.first_prompt()
     } else {
         None
     };
@@ -2080,7 +2081,7 @@ fn watch_ready(app: Arc<AppState>, id: SessionId, handle: Arc<PtyHandle>) {
                 return;
             }
             s.opened();
-            s.pending_prompt.take()
+            s.first_prompt()
         };
         if let Some(line) = typed {
             crate::state::send_line(&handle, &line);
@@ -3694,7 +3695,10 @@ mod tests {
         };
         let id = Uuid::new_v4();
         let s = spec.session(id, "pr-7", PathBuf::from("/tmp"), 7);
-        assert_eq!(s.pending_prompt.as_deref(), Some("/orchd:fix-pr 7"));
+        assert_eq!(
+            s.pending_prompt.as_ref().map(|l| l.text.as_str()),
+            Some("/orchd:fix-pr 7")
+        );
         assert_eq!(s.id, id);
         assert_eq!(s.launch, spec.launch);
         assert!(matches!(
@@ -3710,7 +3714,10 @@ mod tests {
         };
         let session = codex.session(id, "pr-7", PathBuf::from("/tmp"), 7);
         assert_eq!(session.agent, crate::agent::Agent::Codex);
-        assert_eq!(session.pending_prompt.as_deref(), Some("orchd:fix-pr 7"));
+        assert_eq!(
+            session.pending_prompt.as_ref().map(|l| l.text.as_str()),
+            Some("orchd:fix-pr 7")
+        );
 
         // A repo's own first turn is typed as written, on either agent: it names
         // the repo's command, not one of ours.
@@ -3719,7 +3726,10 @@ mod tests {
             ..codex
         }
         .session(id, "review-7", PathBuf::from("/tmp"), 7);
-        assert_eq!(own.pending_prompt.as_deref(), Some("/review 7"));
+        assert_eq!(
+            own.pending_prompt.as_ref().map(|l| l.text.as_str()),
+            Some("/review 7")
+        );
     }
 
     /// Every field a resume carries actually lands on the record that continues it.

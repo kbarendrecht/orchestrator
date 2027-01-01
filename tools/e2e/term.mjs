@@ -23,7 +23,6 @@
 // WebKitGTK-only concerns are rendering (the DOM-renderer garble), not this.
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { sandbox, until } from './harness.mjs'
 
@@ -129,7 +128,7 @@ async function killedDaemon(browser) {
         if (s && core.isArchived(s)) window.__waited__ = true
       }, 20)
     })
-    process.kill(childOf(t.hostPid, t.repo), 'SIGKILL')
+    process.kill(t.daemonOf(t.repo), 'SIGKILL')
     const now = await until('the host to restart the daemon', async () => {
       const c = await checkout()
       return c.live && c.token !== was.token ? c : null
@@ -155,17 +154,6 @@ async function killedDaemon(browser) {
   } finally {
     await t.finish({ keep: failed || keep })
   }
-}
-
-/** The one child daemon this host runs for `checkout`: its own child, never a match
- *  on the command line alone, or it could be the daemon you are working in. */
-function childOf(hostPid, checkout) {
-  const kids = execFileSync('ps', ['-axo', 'pid=,ppid=,args='], { encoding: 'utf8' })
-    .split('\n')
-    .map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/))
-    .filter((m) => m && Number(m[2]) === hostPid && m[3].includes(`--main ${checkout}`))
-  assert.equal(kids.length, 1, `the host has ${kids.length} daemons for ${checkout}`)
-  return Number(kids[0][1])
 }
 
 async function main() {

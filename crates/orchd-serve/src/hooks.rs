@@ -461,7 +461,7 @@ pub async fn session_start(
             // respawn under the same id goes back to where it stood instead,
             // clock and all (`Session::comes_back_as`).
             s.opened();
-            s.pending_prompt.take().map(|p| (p, s.pty.clone()))
+            s.first_prompt().map(|p| (p, s.pty.clone()))
         })
     };
 
@@ -2501,7 +2501,7 @@ mod tests {
             let mut inner = app.inner.write().await;
             let mut s = Session::new(id, MAIN.to_string(), dir.clone(), None);
             s.pty = Some(spawned.handle.clone());
-            s.pending_prompt = Some("/resolve 4812".to_string());
+            s.pending_prompt = Some("/resolve 4812".into());
             inner.sessions.insert(id, s);
         }
 

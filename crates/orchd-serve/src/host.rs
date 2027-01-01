@@ -283,6 +283,8 @@ pub struct Host {
     images: Mutex<HashMap<String, Image>>,
     /// The update offered at launch, while the page is asking (`launch_update`).
     launch_update: Mutex<Option<crate::launch_update::Pending>>,
+    /// Every checkout's sessions as one list, for a phone ([`crate::phone`]).
+    sessions: Arc<crate::session_list::Sessions>,
 }
 
 /// Lock, and survive a poisoning.
@@ -330,6 +332,7 @@ impl Host {
             labels: Mutex::new(read_host_file().map(|f| f.labels).unwrap_or_default()),
             images: Mutex::new(HashMap::new()),
             launch_update: Mutex::new(None),
+            sessions: Arc::default(),
         })
     }
 
@@ -415,7 +418,16 @@ impl Host {
     /// Called from every path that changes it. A send with no subscribers is not
     /// an error — the app's own window may not have loaded the page yet.
     fn announce(&self) {
-        let _ = self.changes.send(self.checkouts());
+        let now = self.checkouts();
+        let at = |c: &Checkout| crate::session_list::At {
+            path: c.path.clone(),
+            name: c.name.clone(),
+            port: c.port,
+            token: c.token.clone(),
+            live: c.live,
+        };
+        self.sessions.set_checkouts(now.iter().map(at).collect());
+        let _ = self.changes.send(now);
     }
 
     /// Open every remembered checkout, each on its own thread.
@@ -1838,6 +1850,7 @@ fn seed_from(old: &Path, dir: &Path, checkout: &Path) {
 pub struct Serving {
     pub host: Arc<Host>,
     task: tokio::task::JoinHandle<()>,
+    sessions: tokio::task::JoinHandle<()>,
 }
 
 impl Serving {
@@ -1864,6 +1877,7 @@ pub fn mint_token() -> String {
 impl Drop for Serving {
     fn drop(&mut self) {
         self.task.abort();
+        self.sessions.abort();
     }
 }
 
@@ -1935,7 +1949,12 @@ pub async fn serve(
     // The host serves no pty, but it serves the page that opens them.
     let task = crate::serving::spawn("the host", listener, router);
     tracing::info!(port = bound, "the host is serving the page");
-    Ok(Serving { host, task })
+    let sessions = tokio::spawn(host.sessions.clone().run());
+    Ok(Serving {
+        host,
+        task,
+        sessions,
+    })
 }
 
 pub fn router(host: Arc<Host>) -> Router {
@@ -1958,6 +1977,7 @@ pub fn router(host: Arc<Host>) -> Router {
         .route("/api/host/open", post(open_link))
         .route("/api/host/project", post(open_project))
         .route("/api/host/recent", get(recent))
+        .route("/api/host/phone", post(phone))
         .route(
             "/api/host/usage-ping",
             get(get_usage_ping).post(post_usage_ping),
@@ -2408,6 +2428,21 @@ async fn recent(State(host): State<Arc<Host>>) -> Json<serde_json::Value> {
         .filter(|r| !open.contains(&r.path))
         .collect();
     Json(json!({ "recent": recent }))
+}
+
+#[derive(serde::Deserialize)]
+struct PhoneRequest {
+    method: String,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+/// What a phone asks over the relay, asked here: the same call with no relay under it.
+async fn phone(State(host): State<Arc<Host>>, Json(body): Json<PhoneRequest>) -> Response {
+    match crate::phone::call(&host.sessions, &body.method, body.params).await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(why) => refusal(&why),
+    }
 }
 
 /// Whether the daily usage ping is on, for the checkbox in Settings.
