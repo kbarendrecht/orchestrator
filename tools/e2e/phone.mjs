@@ -542,6 +542,9 @@ async function main() {
     await shot('archived')
     await page.click('text=Continue this chat')
     await until('the resume', () => calls('resume').length === 1)
+    // The answer moves the address, so leave after it. Going back in the same moment failed
+    // once, in WebKit on the CI runner, and could not be made to fail again.
+    await until('its own address', () => page.evaluate((id) => location.hash === `#s/${id}`, ids.old))
     check(calls('resume')[0].params.session === ids.old, 'and to go on with')
 
     console.log('away')

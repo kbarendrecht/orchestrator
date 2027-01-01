@@ -481,9 +481,8 @@ this file, which churned it from every build; that feature is gone.
   7. **Built (2027-01-01): the PWA**, in `phone/`. `mise run phone-check` has the mockup's
      checks and the rest, in Chrome and in WebKit, and `mise run relay-check` pairs it by
      camera with a real host over the real server. Open:
-     - **It is not published.** `pages.yml` does that when it is dispatched, and GitHub
-       Pages has to be switched on for the repo first. Until then the address in
-       Settings → Phone answers nothing.
+     - **It is at `kbarendrecht.github.io/orchestrator/phone` since 2027-01-01**, and a new
+       one goes out only when `pages.yml` is dispatched.
      - **No real phone has run it.** Unseen: the keyboard of iOS over the field, the
        camera of an app on the home screen, and storage that the system clears.
      - The open conversation is read every two seconds while its agent works, because

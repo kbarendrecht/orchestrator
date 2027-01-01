@@ -73,7 +73,9 @@ pair.wire(() => {
   history.replaceState(null, '', '#');
   route();
 });
-addEventListener('hashchange', route);
+// `popstate`, because Chrome runs other code between a new address and its `hashchange`. An
+// answer that came in between still saw the chat you had left, and went back to it.
+addEventListener('popstate', route);
 
 /** @type {typeof host.state} */
 let stateWas = host.state;
