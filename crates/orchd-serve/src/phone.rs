@@ -22,6 +22,13 @@ enum Method {
     /// The session list.
     #[serde(rename = "orchd.snapshot")]
     Snapshot {},
+    /// The past conversations of one checkout. Asked for, because they are hundreds and
+    /// the list is sent again with every change.
+    #[serde(rename = "orchd.archived")]
+    Archived { checkout: String },
+    /// Go on with one of them.
+    #[serde(rename = "orchd.resume")]
+    Resume(Target),
     #[serde(rename = "orchd.start")]
     Start {
         checkout: String,
@@ -148,6 +155,16 @@ impl Method {
     fn ask(self) -> Result<Option<Ask>, String> {
         Ok(Some(match self {
             Method::Snapshot {} => return Ok(None),
+            Method::Archived { checkout } => Ask {
+                checkout,
+                route: "/api/state".into(),
+                body: None,
+                within: ANSWER,
+            },
+            Method::Resume(to) => Ask {
+                within: START,
+                ..to.post("resume", json!({}))
+            },
             Method::Start {
                 checkout,
                 r#in,
@@ -264,6 +281,7 @@ fn daemon_of(checkouts: Vec<At>, path: &str) -> Result<At, String> {
 pub async fn call(sessions: &Sessions, method: &str, params: Value) -> Result<Value, String> {
     let method: Method = serde_json::from_value(json!({ "method": method, "params": params }))
         .map_err(|e| format!("this desktop does not know that request: {e}"))?;
+    let archive = matches!(method, Method::Archived { .. });
     let Some(ask) = method.ask()? else {
         return serde_json::to_value(&*sessions.list()).map_err(|e| e.to_string());
     };
@@ -273,7 +291,11 @@ pub async fn call(sessions: &Sessions, method: &str, params: Value) -> Result<Va
             port: at.port,
             token: &at.token,
         };
-        loopback::call(to, &ask.route, ask.body.as_ref(), ask.within)
+        let answer = loopback::call(to, &ask.route, ask.body.as_ref(), ask.within)?;
+        if !archive {
+            return Ok(answer);
+        }
+        Ok(json!({ "sessions": crate::session_list::archive(answer)? }))
     })
     .await
     .and_then(|answer| answer)

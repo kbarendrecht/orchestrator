@@ -54,3 +54,17 @@ own. Nothing persists it, so a restart asks again. Read all three as a
 git server, or a script the agent writes and then runs all go around it. It is there
 because a fix-pr run force-pushes with nobody watching, and that is the mistake
 worth catching — not because an agent could be prevented from pushing.
+
+## A paired phone
+
+A paired phone can read every open project's conversations and write to its agents, and
+an agent runs what it is told. So a phone is as good as your login here: unpair one that
+is lost, in Settings → Phone. It cannot answer a permission prompt.
+
+**The keys are in the browser's storage, and that belongs to an origin and not to a path.**
+The app is at `kbarendrecht.github.io`, so any other page published under that name could
+read them. Everything there is from this one GitHub account. The app runs no script of
+another origin, and the text of an agent is drawn without HTML.
+
+The conversations a phone keeps to read offline are not encrypted. The lock of the phone
+is what protects them, and "Remove chats from this phone" takes them away.

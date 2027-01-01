@@ -15,19 +15,15 @@ let drawn = '';
 /** Why the last press was refused. It stays until the next one: the host does not keep it. */
 let refused = '';
 
-/** Ask the host and draw the answer. False when it does not offer a pairing. */
+/** Ask the host and draw the answer. */
 export async function load() {
   clearTimeout(poll);
-  let offered = true;
   try {
-    const relay = /** @type {Relay | null} */ (await getHost('/api/host/relay'));
-    offered = !!relay;
-    if (relay) draw(relay);
+    draw(/** @type {Relay} */ (await getHost('/api/host/relay')));
   } catch (e) {
     say(`could not read the pairing: ${reason(e)}`);
   }
-  if (offered && !$('settings').hidden) poll = window.setTimeout(() => void load(), 2000);
-  return offered;
+  if (!$('settings').hidden) poll = window.setTimeout(() => void load(), 2000);
 }
 
 function say(/** @type {string} */ why) {

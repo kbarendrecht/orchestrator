@@ -18,8 +18,8 @@ git diff --exit-code --stat web/snapshot.d.ts web/base.d.ts web/repo.d.ts web/se
   || { echo 'the generated types were stale — the regenerated copies are in your tree; commit them.'; exit 1; }
 
 npx --prefix tools tsc -p tools/tsconfig.json
-npx --prefix tools depcruise --config tools/.dependency-cruiser.cjs web/app.js
-npx --prefix tools eslint --config tools/eslint.config.mjs web
+npx --prefix tools depcruise --config tools/.dependency-cruiser.cjs web/app.js phone/js/app.js
+npx --prefix tools eslint --config tools/eslint.config.mjs web phone
 node tools/check-palette.mjs
 node tools/check-dead-css.mjs
 node tools/check-drop-lists.mjs
@@ -31,3 +31,4 @@ node tools/check-editkeys.mjs
 node tools/check-merge.mjs
 node tools/check-seek.mjs
 node tools/check-markdown.mjs
+node tools/check-phone.mjs

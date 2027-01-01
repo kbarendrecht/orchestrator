@@ -293,6 +293,17 @@ description = "Pair a phone with the host over a real relay"
 dir = "{{config_root}}"
 run = "cargo build -p orchd-serve --bin orchd && node tools/e2e/relay.mjs"
 
+# The phone's app in a phone-sized browser, with a desktop that the check plays. WebKit is
+# the engine of every browser on iOS: `npx --prefix tools playwright-core install webkit`.
+#
+#   mise run phone-check
+#   mise run phone-check -- --webkit
+[tasks.phone-check]
+description = "Drive the phone's app against a played desktop"
+depends = ["deps"]
+dir = "{{config_root}}"
+run = "node tools/e2e/phone.mjs"
+
 # What the rendered page must never show: an unresolved `MOD` placeholder, the
 # word `undefined` where a person reads, two sets of window buttons, or anything
 # thrown at boot. Every one of those has happened here.

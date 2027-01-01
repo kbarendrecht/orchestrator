@@ -24,6 +24,14 @@ so the next person can answer "which one is this" without repeating that work.
 | `web/vendor/addon-unicode-graphemes.js` | [`@xterm/addon-unicode-graphemes`](https://github.com/xtermjs/xterm.js), bundling [`tiny-inflate`](https://github.com/foliojs/tiny-inflate) and [`unicode-trie`](https://github.com/foliojs/unicode-trie) | 0.4.0 | MIT |
 | `web/vendor/prism.min.js` | [`prismjs`](https://github.com/PrismJS/prism) | 1.29.0 | MIT |
 
+The phone's app is a site of its own and not in the binary. It ships two files more, each
+with its licence beside it, and the Geist and JetBrains Mono fonts below:
+
+| File | Package | Version | Licence |
+| --- | --- | --- | --- |
+| `phone/vendor/nacl.min.js` | [`tweetnacl`](https://github.com/dchest/tweetnacl-js) | 1.0.3 | Unlicense — `nacl-LICENSE.txt` |
+| `phone/vendor/jsqr.js` | [`jsqr`](https://github.com/cozmo/jsQR) | 1.4.0 | Apache-2.0 — `jsqr-LICENSE.txt` |
+
 The Prism build is the full-language download build — 230 grammars — because the
 diff viewer highlights whatever the repository happens to contain.
 

@@ -347,14 +347,7 @@ function openSettings() {
   void loadConfigInto();
   void loadUsagePing();
   void loadVoice();
-  void loadPhone();
-}
-
-/** The Phone tab, where the host offers a pairing. */
-async function loadPhone() {
-  const offered = await Phone.load();
-  $('settabphone').hidden = !offered;
-  if (!offered && $('settings').dataset.tab === 'phone') showTab('theme');
+  void Phone.load();
 }
 
 /** The usage ping's last write, so a read waits for it rather than racing it. */

@@ -1093,7 +1093,7 @@ try {
      white reads on it, whatever hue a path or a pick gives. 4.5 is WCAG's bar for
      small text. */
   const unreadable = await page.evaluate(async () => {
-    const { gradientStops } = await import('/js/badges.js')
+    const { gradientStops } = await import('/js/badge-art.js')
     const contrast = (/** @type {{ h: number, s: number, l: number }} */ { h, s, l }) => {
       const a = (s / 100) * Math.min(l / 100, 1 - l / 100)
       const f = (/** @type {number} */ n) => {
@@ -6019,15 +6019,13 @@ try {
     await refresh()
   }
 
-  /* **The Phone tab draws the one part that is true**, and is not there at all until the
-     host offers it. The host is played here: a real pairing is `relay.mjs`. */
+  /* **The Phone tab draws the one part that is true**. The host is played here: a
+     real pairing is `relay.mjs`. */
   {
     const shown = () => page.$$eval('#setphoneoff,#setphonepairing,#setphonepaired', (ps) =>
       ps.filter((p) => /** @type {HTMLElement} */ (p).offsetParent).map((p) => p.id).join())
     await page.click('#gearbtn')
     await page.waitForSelector('#settings:not([hidden])', { timeout: 5000 })
-    await until('the host to have answered', () => page.evaluate(async () => (await (await import('/js/phone.js')).load()) === false), { timeout: 5000 })
-    check(await page.$eval('#settabphone', (b) => b.hidden), 'a pairing nobody offers has no tab')
 
     const url = 'https://relay.example'
     let relay = /** @type {any} */ ({ state: 'off', why: null })
@@ -6069,10 +6067,7 @@ try {
     check(pressed.at(-1)?.[0] === 'unpair', 'Unpair asks the host')
     await page.unroute('**/api/host/relay')
     await page.unroute('**/api/host/relay/*')
-    await until('the tab to go again', () => page.evaluate(async () => {
-      const host = await import('/js/phone.js')
-      return (await host.load()) === false
-    }), { timeout: 5000 })
+    await until('the real host, which is on no relay', async () => await shown() === 'setphoneoff', { timeout: 5000 })
     await page.click('#gearbtn')
   }
 

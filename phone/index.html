@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- This page holds the keys of a desktop. So: its own files and nothing else, no markup
+     made from text, and a connection to whichever relay you paired with. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types orchd">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0C0C0C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="orchestrator">
+<title>orchestrator</title>
+<link rel="manifest" href="app.webmanifest">
+<link rel="icon" href="icons/192.png">
+<link rel="apple-touch-icon" href="icons/180.png">
+<link rel="stylesheet" href="app.css">
+<script src="vendor/nacl.min.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div id="app">
+  <nav class="rail" aria-label="Sessions">
+    <div class="top"><span id="mark"></span><span class="sp">orchestrator</span><button id="tosettings" type="button" aria-label="Phone settings"></button></div>
+    <div class="bar" id="listbar" role="status" hidden></div>
+    <div class="scroll">
+      <label class="find" id="find"><input id="q" type="search" placeholder="search conversations" autocomplete="off" aria-label="Search conversations"></label>
+      <div id="rows"></div>
+    </div>
+    <div class="pane" id="prs" hidden></div>
+  </nav>
+  <main class="sess">
+    <div class="none" id="none">Choose a session.</div>
+    <div id="open" hidden>
+      <div class="head" id="head"></div>
+      <dl class="facts" id="facts" hidden></dl>
+      <div class="bar" id="sessbar" role="status" hidden></div>
+      <div class="scroll thread" id="th"><div class="col" id="col"></div></div>
+      <div class="comp">
+        <div class="sug" id="sug" role="group" aria-label="Suggested replies"></div>
+        <div id="dr"></div>
+        <div class="box"><textarea id="msg" rows="1" aria-label="Message"></textarea><button id="go" type="button"></button></div>
+      </div>
+    </div>
+  </main>
+  <div class="page" id="page"></div>
+</div>
+</body>
+</html>

@@ -77,6 +77,7 @@ mise run types                      # regenerate the four generated .d.ts, in th
 mise run notices                    # regenerate THIRD-PARTY-RUST.md
 mise run e2e                        # 79 flows against a real daemon
 mise run relay-check                # a phone on a real relay, after a change in relay/
+mise run phone-check                # the phone's app, `-- --webkit` for iOS's engine
 mise run deflake                    # each flow 8x, to name the flaky ones
 cargo run -p orchestrator-desktop   # the app, daemon embedded in-process
 mise run shot                       # screenshot the running SPA (drives Chrome)

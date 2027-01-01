@@ -9,7 +9,7 @@
 // shares code or an assumption with the host.
 //
 // Not in CI, because the server is 400 packages from a registry for one check. Run it after
-// a change in `relay/`, and after raising `SERVER`.
+// a change in `relay/` or in `phone/js/{keys,socket,host}.js`, and after raising `SERVER`.
 
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
@@ -106,6 +106,8 @@ const secure = `https://localhost:${proxy.address().port}`
 
 // Only now: the harness takes the environment of its daemons when it is loaded.
 const { sandbox, until } = await import('./harness.mjs')
+const { serveSite } = await import('./phone.mjs')
+const { chromium } = await import('playwright-core')
 const t = await sandbox({ host: true, turns: 0 })
 const env = {
   ...process.env, HANDY_MASTER_SECRET: 'for this check only', HOST: '127.0.0.1', PORT: String(port),
@@ -122,6 +124,60 @@ const serve = async () => {
 }
 const stop = () => new Promise((resolve) => { relay.once('exit', resolve); relay.kill('SIGKILL') })
 const say = (what) => console.log(`  ok  ${what}`)
+
+/** The code on the desktop's screen, as a film for the camera of Chrome. */
+function film({ size, path: squares }) {
+  const scale = 8
+  const side = (size + 8) * scale
+  const luma = Buffer.alloc(side * side, 255)
+  for (const [, x, y, w] of squares.matchAll(/M(\d+),? ?(\d+)h(\d+)v1h-\d+z/g)) {
+    for (let row = 0; row < scale; row++) {
+      const from = ((+y + 4) * scale + row) * side + (+x + 4) * scale
+      luma.fill(0, from, from + +w * scale)
+    }
+  }
+  const file = path.join(data, 'code.y4m')
+  const grey = Buffer.alloc((side / 2) ** 2 * 2, 128)
+  fs.writeFileSync(file, Buffer.concat([Buffer.from(`YUV4MPEG2 W${side} H${side} F10:1 Ip A1:1 C420jpeg\nFRAME\n`), luma, grey]))
+  return file
+}
+
+/** The app itself in Chrome: it scans the code, starts a session and writes to it. */
+async function theApp(t, code) {
+  const site = await serveSite()
+  const browser = await chromium.launch({ channel: 'chrome', args: ['--no-sandbox',
+    '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${film(code)}`] })
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true })
+  const page = await context.newPage()
+  const wrong = []
+  page.on('pageerror', (e) => wrong.push(String(e)))
+  try {
+    await page.goto(site.at)
+    await page.fill('#from', 'Pixel')
+    await page.click('text=Scan the code >> nth=-1')
+    await page.locator('.rail .co').waitFor({ timeout: 40_000 })
+    say('the app scans the code with its camera, and has the list')
+    await page.locator('.add button', { hasText: 'Worktree' }).click()
+    await page.fill('#msg', 'hello from the app')
+    await page.click('#go')
+    await page.locator('.me', { hasText: 'hello from the app' }).waitFor({ timeout: 40_000 })
+    await page.locator('.ag').waitFor({ timeout: 40_000 })
+    await until('the line to be the host\'s own', async () => await page.locator('.me').count() === 1 && await page.locator('.stat').count() === 0)
+    say('it starts a session, and shows what the agent answers')
+    await page.fill('#msg', 'and once more')
+    await page.click('#go')
+    await until('the second answer', async () => await page.locator('.ag').count() === 2, { timeout: 40_000, context: () => page.locator('#col').innerText() })
+    say('a line goes to the agent, and its answer comes back')
+    assert.deepEqual(wrong, [])
+  } catch (e) {
+    console.error(await page.locator('#app').innerText().catch(() => ''), wrong)
+    await page.screenshot({ path: 'target/relay-check-failed.png' }).catch(() => {})
+    throw e
+  } finally {
+    await browser.close()
+    site.close()
+  }
+}
 let socket
 let failed = false
 try {
@@ -169,9 +225,6 @@ try {
     publicKey, response: sealBox(Buffer.concat([Buffer.from([0]), content.publicKey, secret]), bytes(publicKey)),
   }, token)
 
-  assert.equal(await view(), null, 'not offered until host.json says so')
-  // `--host` writes no such file.
-  fs.writeFileSync(path.join(t.cfg, 'host.json'), '{"phone":true}')
   assert.equal((await view()).state, 'off')
 
   await approve(await code(), crypto.randomBytes(32))
@@ -247,6 +300,10 @@ try {
   assert.deepEqual(await machines(), [])
   assert.ok(!fs.existsSync(path.join(t.cfg, 'relay.json')))
   say('unpairing removes the key here and the machine there')
+
+  await t.host('/api/host/relay/pair', { url: secure })
+  const shown = await becomes('a code the relay knows', (v) => v.state === 'pairing' && v.why === null)
+  await theApp(t, shown.code)
 } catch (e) {
   failed = true
   console.error(e)

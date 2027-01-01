@@ -974,7 +974,7 @@ function renderContext() {
     ? `orchd ${snap.version || ''}\n\n${repoSummary(activeCheckout())}`.trim()
     : `orchd ${snap.version || ''}`.trim();
   $('ctxcrumb').textContent = (s && checkoutOf(s.id)?.name) || activeCheckout().name || '';
-  $('ctxname').textContent = s ? Rail.rowName(s, { id: wsId }) : (wsId || 'no session');
+  $('ctxname').textContent = s ? Rail.rowName(s) : (wsId || 'no session');
   // The split under a diff or a file (#52) is this same session, so it wears the same name.
   $('agentname').textContent = $('ctxname').textContent;
   $('ctxforked').hidden = !(s && s.forked_from);
@@ -2672,7 +2672,7 @@ function announceWaiting() {
     if (fresh.length) {
       const names = fresh.map((id) => {
         const s = all.find((x) => x.id === id);
-        return s ? Rail.rowName(s, { id: s.workspace }) : id;
+        return s ? Rail.rowName(s) : id;
       });
       $('live').textContent = names.length === 1
         ? `${names[0]} needs you`

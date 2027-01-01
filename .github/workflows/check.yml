@@ -261,6 +261,15 @@ jobs:
         if: runner.os == 'Linux'
         run: node tools/e2e/term.mjs
 
+      # The phone's app, in the two engines it runs in. WebKit is every browser on iOS, and
+      # it has failed alone: a step back there left the app, and Chrome was green for it.
+      - name: Drive the phone's app
+        if: runner.os == 'Linux'
+        run: |
+          npx --prefix tools playwright-core install --with-deps webkit
+          node tools/e2e/phone.mjs
+          node tools/e2e/phone.mjs --webkit
+
       # The flows, which until now ran **only** in a per-clone pre-commit hook,
       # and there only every fifth qualifying commit. So a fresh clone, a
       # `--no-verify` habit or a contributor who never ran

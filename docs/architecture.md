@@ -21,6 +21,9 @@ where a session's state comes from. [README.md](../README.md) is what it does;
   machine, and passes on what a paired phone seals for it; `POST /api/host/phone` is the
   same call without one. **The relay is not trusted**: it never sees the secret in the
   pairing code, and it cannot change, redirect or repeat a request.
+  The app itself is `phone/`, a static site with no build step but a list of its files
+  (`tools/phone-site.mjs`). It takes the row's words and colours from `web/js/`, so the
+  phone and the rail cannot say different things of one session.
 - **Sessions are the daemon's.** It never adopts a shell-started session — that
   exactness is the point. Claude Code is told the daemon's id with `--session-id`,
   so one value correlates the row and the hooks. Codex names its own conversation
@@ -208,6 +211,8 @@ crates/orchd-serve/   the daemon: the server, and everything it starts.
 web/            the SPA (vanilla, xterm.js vendored) — one module graph under js/,
                 booted by app.js; the *.d.ts files are generated from the Rust
                 structs, one per crate that exports any
+phone/          the phone's app: keys and socket to the relay, host.js for what the host
+                says, chat.js and list.js for the two screens, sw.js for offline
 desktop/src/    the Tauri shell: main.rs (window, boot, splash), launcher.rs (the
                 .desktop entry and the macOS .app bundle), login_path.rs (the
                 login shell's PATH, adopted before the runtime exists), voice.rs

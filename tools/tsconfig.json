@@ -20,6 +20,6 @@
     "moduleResolution": "bundler",
     "skipLibCheck": false
   },
-  "include": ["../web/**/*.js", "../web/**/*.d.ts"],
-  "exclude": ["../web/vendor/**"]
+  "include": ["../web/**/*.js", "../web/**/*.d.ts", "../phone/**/*.js", "../phone/**/*.d.ts"],
+  "exclude": ["../web/vendor/**", "../phone/vendor/**"]
 }

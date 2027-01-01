@@ -32,6 +32,16 @@ pub struct At {
     pub port: u16,
     pub token: String,
     pub live: bool,
+    pub badge: Badge,
+}
+
+/// What a checkout's badge is drawn from besides its name. An image is not in it: the
+/// page loads that from this host, where a phone cannot.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Badge {
+    pub identicon: bool,
+    pub band: Option<u8>,
+    pub colour: Option<String>,
 }
 
 impl At {
@@ -56,6 +66,8 @@ pub struct Project {
     pub name: String,
     /// Its daemon answers. When it does not, the rest is what it said last.
     pub live: bool,
+    #[serde(flatten)]
+    pub badge: Badge,
     #[serde(flatten)]
     pub said: Said,
 }
@@ -83,6 +95,8 @@ pub struct Row {
     pub workspace: String,
     pub branch: Option<String>,
     pub title: Option<String>,
+    /// The name you gave it, which a pass shows before its PR's title.
+    pub name: Option<String>,
     pub agent: Value,
     pub state: Value,
     pub killed: Option<Value>,
@@ -96,6 +110,8 @@ pub struct Row {
     pub pass: Option<Value>,
     pub pr: Option<u64>,
     pub prs: Value,
+    #[serde(default)]
+    pub prs_unlinked: Vec<u64>,
     pub inbox: usize,
     pub draft: u32,
 }
@@ -147,6 +163,35 @@ impl Said {
             prs: s.prs,
         })
     }
+}
+
+/// A conversation you can come back to, which is not in [`List`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Past {
+    #[serde(flatten)]
+    pub row: Row,
+    /// Its age.
+    pub created_ms: u64,
+    pub resumable: bool,
+    #[serde(skip_serializing)]
+    has_transcript: bool,
+}
+
+/// How many of them a phone gets. The newest ones, which is where you look first.
+const PAST_MAX: usize = 100;
+
+/// A checkout's archive, newest first, from its daemon's state.
+pub fn archive(state: Value) -> serde_json::Result<Vec<Past>> {
+    #[derive(Deserialize)]
+    struct State {
+        sessions: Vec<Past>,
+    }
+    let State { sessions: mut past } = serde_json::from_value(state)?;
+    // One that never had a turn has nothing to read (`isConversation` in `core.js`).
+    past.retain(|p| p.row.is_archived() && p.has_transcript);
+    past.sort_by_key(|p| p.created_ms);
+    past.truncate(PAST_MAX);
+    Ok(past)
 }
 
 impl Row {
@@ -313,6 +358,7 @@ impl Sessions {
             Project {
                 path: c.path.clone(),
                 name: c.name.clone(),
+                badge: c.badge.clone(),
                 live: c.live && h.is_some_and(|h| h.open && h.from.is(c)),
                 said: h.map(|h| h.said.clone()).unwrap_or_default(),
             }
@@ -339,6 +385,7 @@ mod tests {
             port: 1,
             token: token.into(),
             live: true,
+            badge: Badge::default(),
         }
     }
 
@@ -392,11 +439,36 @@ mod tests {
             }
         }
 
+        let past = archive(sent.clone()).unwrap();
+        assert!(past.is_empty(), "nothing was said in the one that ended");
+
         // The ages in a snapshot go on, and nothing a phone draws does.
         tokio::time::sleep(Duration::from_millis(20)).await;
         let later = serde_json::to_string(&app.snapshot().await).unwrap();
         assert_eq!(Said::read(&later).unwrap(), said);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_archive_is_what_was_said_and_ended_newest_first() {
+        let row = |age: u64, state: &str, said: bool| {
+            json!({
+                "id": uuid::Uuid::from_u128(age.into()), "workspace": "main", "agent": "claude",
+                "state": { "state": state }, "asleep": false, "queue": {}, "prs": [],
+                "inbox": 0, "draft": 0, "created_ms": age, "resumable": true,
+                "has_transcript": said,
+            })
+        };
+        let state = json!({ "sessions": [
+            row(3, "exited", true), row(1, "archived", true), row(2, "exited", false),
+            row(4, "working", true),
+        ]});
+        let ages: Vec<_> = archive(state)
+            .unwrap()
+            .iter()
+            .map(|p| p.created_ms)
+            .collect();
+        assert_eq!(ages, [1, 3]);
     }
 
     #[test]

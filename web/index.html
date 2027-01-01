@@ -535,7 +535,7 @@
     <!-- Hidden until the host says this Mac can have a record button at all. -->
     <button class="settings-tab" type="button" role="tab" data-tab="voice" id="settabvoice" hidden>Voice</button>
     <!-- Hidden until the host offers a pairing (`phone` in host.json). -->
-    <button class="settings-tab" type="button" role="tab" data-tab="phone" id="settabphone" hidden>Phone</button>
+    <button class="settings-tab" type="button" role="tab" data-tab="phone" id="settabphone">Phone</button>
     <div class="settings-projects" id="setprojects">
       <button class="settings-tab" type="button" role="tab" data-tab="git" data-project>Git</button>
       <button class="settings-tab" type="button" role="tab" data-tab="tracker" data-project>Tracker</button>
@@ -1211,6 +1211,8 @@
     <section class="settings-sec" data-tab="phone">
       <div class="settings-group">Phone</div>
       <div id="setphoneoff" hidden>
+        <p class="settings-help">Open <code>kbarendrecht.github.io/orchestrator/phone</code> on the
+          phone and add it to the home screen. Then show the code here and scan it there.</p>
         <label class="settings-field">
           <span class="settings-k">Relay
             <span class="settings-hint">a happy-server you run or trust; it passes sealed

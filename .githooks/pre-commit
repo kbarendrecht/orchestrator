@@ -127,7 +127,7 @@ fi
 web=0
 rust=0
 e2e=0
-if printf '%s\n' "$staged" | grep -qE '^web/'; then web=1; fi
+if printf '%s\n' "$staged" | grep -qE '^(web|phone)/'; then web=1; fi
 # A generated type file counts as a Rust change for the regeneration below: a
 # hand-edited or stale copy staged on its own is still checked against the structs.
 if printf '%s\n' "$staged" | grep -qE '\.rs$|^web/.*\.d\.ts$'; then rust=1; fi
@@ -191,10 +191,11 @@ fi
 
 if [ "$web" = 1 ]; then
   npx --prefix tools tsc -p tools/tsconfig.json
-  npx --prefix tools depcruise --config tools/.dependency-cruiser.cjs web/app.js >/dev/null
+  npx --prefix tools depcruise --config tools/.dependency-cruiser.cjs web/app.js phone/js/app.js >/dev/null
   # What `tsc` cannot see: a promise nobody awaited, and a reach for
   # `confirm`/`prompt`/`alert`. `tools/eslint.config.mjs` has the account.
-  npx --prefix tools eslint --config tools/eslint.config.mjs web
+  npx --prefix tools eslint --config tools/eslint.config.mjs web phone
+  node tools/check-phone.mjs >/dev/null || exit 1
   node tools/check-ids.mjs >/dev/null || { node tools/check-ids.mjs; exit 1; }
 fi
 

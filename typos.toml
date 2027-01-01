@@ -37,6 +37,7 @@ extend-exclude = [
     # What a terminal was sent, where a word follows its cursor move.
     "crates/orchd-base/tests/prompts/**",
     "web/vendor/**",
+    "phone/vendor/**",
     "web/snapshot.d.ts",
     "THIRD-PARTY-RUST.md",
     "tools/node_modules/**",

@@ -273,6 +273,7 @@ async fn a_scanned_code_becomes_a_desktop_that_answers_and_stays_one() {
         port: 1,
         token: "t".into(),
         live: false,
+        badge: Default::default(),
     }]);
     until("the next revision", || {
         fake.rev(&key).filter(|rev| *rev > first)

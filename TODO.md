@@ -401,9 +401,8 @@ this file, which churned it from every build; that feature is gone.
   the agents reporting their own state (build step 2), it has one job left: what is in
   the prompt box, for the shared draft and the stash.
 
-  **Build order** (revised 2026-12-31). **Steps 1 to 5 are built; step 6 is next and
-  nothing of it is built.** Steps 3 and 4 are routes with no client: the desktop page shows
-  no conversation, sender, reply or shared draft.
+  **Build order** (revised 2026-12-31). **Steps 1 to 7 are built; step 8 is next.**
+  The desktop page shows no conversation, sender, reply or shared draft: the phone does.
   1. **Done (2026-12-31): what a question asks, not only that one was asked.**
      `Session::asking` holds the questions, their options and an id, the
      snapshot carries it as `asking`, and the row's card in the rail says it. Read
@@ -461,17 +460,15 @@ this file, which churned it from every build; that feature is gone.
      - The list leaves the archive out, and cuts a question's detail at 4,000
        characters. Its size on a busy desktop was not measured.
   6. **Done (2027-01-01): the relay client**, `crates/orchd-serve/src/relay/`, with the
-     pairing in Settings → Phone. The tab shows only with `"phone": true` in `host.json`,
-     because there is no app to scan the code yet. Step 7 takes that setting away.
-     `mise run relay-check` pairs a phone with it over the real server, TLS included: a
-     snapshot took 1 to 3 ms on loopback. Not tried: a relay across the internet.
+     pairing in Settings → Phone. A snapshot took 1 to 3 ms on loopback. Not tried: a relay
+     across the internet.
      **What the PWA has to do**, where it differs from Happy's own clients
      (`tools/e2e/relay.mjs` is a phone in 100 lines to copy from):
      - The code says `orchd:pair?key=…&secret=…&relay=…`, the first two in base64url. The
        answer to `/v1/auth/response` is a box of `0x00 ‖ contentPublicKey ‖ secret`.
        Happy has no secret, so its relay could approve a pairing by itself, and would then
        talk to agents that run what they are told. A phone's camera does nothing with this
-       text; an `https` link to the PWA with the same words after a `#` is open.
+       text; the app has its own.
      - **One method, `<machine id>:orchd`**, and not one for each: the sealed params are
        `{ id, at, method, params }`, and the sealed answer `{ id, ok }` or `{ id, error }`.
        The relay then cannot turn a read into a stop or repeat a request. A phone that
@@ -481,10 +478,18 @@ this file, which churned it from every build; that feature is gone.
        seconds.
      - Known: a restart of the host forgets which ids it did, so a request repeated within
        ten minutes over a restart is done again.
-  7. **The PWA**, to the two screens above. Static files on GitHub Pages, an origin
-     apart from the relay's, where Happy's old web client is. Android and iOS from
-     the start. The mockup's own checks are the list to start its tests from: a
-     double tap on Send, a draft over a closed app, three pushes and one back.
+  7. **Built (2027-01-01): the PWA**, in `phone/`. `mise run phone-check` has the mockup's
+     checks and the rest, in Chrome and in WebKit, and `mise run relay-check` pairs it by
+     camera with a real host over the real server. Open:
+     - **It is not published.** `pages.yml` does that when it is dispatched, and GitHub
+       Pages has to be switched on for the repo first. Until then the address in
+       Settings → Phone answers nothing.
+     - **No real phone has run it.** Unseen: the keyboard of iOS over the field, the
+       camera of an app on the home screen, and storage that the system clears.
+     - The open conversation is read every two seconds while its agent works, because
+       the relay says only that the list moved.
+     - The code stays plain text. A link would open Safari, and an app on the home screen
+       of iOS does not share Safari's storage, so the pairing would be in the wrong one.
   8. **Web Push from the host**, on blocked and on done, when you are away and no
      device has that session in front. iOS allows it only for a PWA on the home screen.
 

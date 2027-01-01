@@ -432,6 +432,11 @@ impl Host {
             port: c.port,
             token: c.token.clone(),
             live: c.live,
+            badge: crate::session_list::Badge {
+                identicon: c.icon == Some(IconStyle::Identicon),
+                band: c.band,
+                colour: c.colour.clone(),
+            },
         };
         self.sessions.set_checkouts(now.iter().map(at).collect());
         let _ = self.changes.send(now);
@@ -1184,11 +1189,6 @@ pub struct HostFile {
     /// nobody should get without asking. The install's, like `usage_ping`.
     #[serde(default)]
     pub voice: bool,
-    /// Whether the settings offer a pairing with a phone ([`crate::relay`]). Off, and set
-    /// by hand: there is no app for the phone yet, and a code nothing can scan is a dead
-    /// end. It goes when there is one.
-    #[serde(default)]
-    pub phone: bool,
     /// What you renamed a checkout to and which colour you gave it, by path.
     /// Kept for a closed checkout too, so reopening it brings its name back.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -1213,7 +1213,6 @@ impl Default for HostFile {
             see_through_window: false,
             usage_ping: default_usage_ping(),
             voice: false,
-            phone: false,
             labels: std::collections::BTreeMap::new(),
         }
     }
@@ -2103,6 +2102,8 @@ async fn module(UrlPath(file): UrlPath<String>) -> Response {
     }
     let body = match file.as_str() {
         "core.js" => include_str!("../../../web/js/core.js"),
+        "row.js" => include_str!("../../../web/js/row.js"),
+        "badge-art.js" => include_str!("../../../web/js/badge-art.js"),
         "badges.js" => include_str!("../../../web/js/badges.js"),
         "zoom.js" => include_str!("../../../web/js/zoom.js"),
         "palette.js" => include_str!("../../../web/js/palette.js"),
@@ -2466,15 +2467,8 @@ async fn phone(State(host): State<Arc<Host>>, Json(body): Json<PhoneRequest>) ->
     }
 }
 
-/// The pairing with a relay, for the settings. `null` when it is not offered.
+/// The pairing with a relay, for the settings.
 async fn get_relay(State(host): State<Arc<Host>>) -> Response {
-    let offered = host.relay.is_paired()
-        || orchd::proc::run_blocking("reading the host file", read_host_file)
-            .await
-            .is_ok_and(|file| file.is_some_and(|f| f.phone));
-    if !offered {
-        return Json(serde_json::Value::Null).into_response();
-    }
     match host.relay.view() {
         Ok(view) => Json(view).into_response(),
         Err(e) => refusal(&format!("{e:#}")),

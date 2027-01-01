@@ -1,7 +1,7 @@
 // The rail: what is running, what is waiting on you, and the PRs beside it.
 // Twenty-four names, three out; the rest is how a row decides what it says.
 
-import { awaitsAnswer, leave, EASE_OUT, $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
+import { awaitsAnswer, leave, EASE_OUT, $, GLYPH, quietState, activeCheckout, borrowFocus, returnFocus, gateOf, AGENT_LABEL, ageLabel, byNewest, call, callFor, callOn, caret, checkoutOf, CHECKOUTS, chooseBox, clock, confirmBox, copyRow, foldPane, markAt, settle, arrive, waited, creating, creatingIn, dotClass, el, icon, iconLabel, getOn, handedToPr, wordsPr, hasPr, inTrouble, isArchived, isRunning, isConversation, isStopped, isWaiting, keyChips, looseReviews, mainWorkspace, MOD_LABEL, newSession, newWorktree, openMenu, pending, QUEUE_MAX, reason, refreshButton, repoSummary, rollCount, rowName, safeHref, selected, sessionDot, sessionsOf, sessionOrder, setLooseReviews, setPendingSelect, setSelected, setSessionOrder, slideMark, snap, snapshotFor, snapshotOf, startingShown, stillMotion, stateClass, stateLabel, toast, paintSig, placeholderHeir, reconcile, unchanged, watchStarting } from './core.js';
 import { badgesShown, badgeKey, checkoutBadge } from './badges.js';
 import * as Term from './term.js';
 import * as Settings from './settings.js';
@@ -857,7 +857,7 @@ function groupHead(/** @type {string} */ path, /** @type {RailGroup} */ g, /** @
     if (members.some((m) => isRecorded(m.id))) sub.appendChild(recordMark());
     const word = stateLabel(top);
     const st = sub.appendChild(el('span', `sess-state ${stateClass(top)}`, word));
-    st.title = `${railName(top, { id: top.workspace })}: ${stateLabel(top, true)}`;
+    st.title = `${rowName(top)}: ${stateLabel(top, true)}`;
     btn.appendChild(sub);
   }
   btn.onclick = () => foldGroup(path, g.g, !g.folded);
@@ -1552,7 +1552,7 @@ function fillSessions(/** @type {HTMLElement} */ group, /** @type {import('./cor
   for (const it of layout) if ('g' in it) for (const m of it.members) memberOf.set(m.id, it.g.g);
   const nameOf = (/** @type {string} */ id) => {
     const s = rows.find((x) => x.id === id);
-    return s ? railName(s, { id: s.workspace }) : 'group';
+    return s ? rowName(s) : 'group';
   };
   const place = (/** @type {{ id: string | null, g: string | null }} */ moved, /** @type {{ id: string | null, g: string | null, zone: DropZone }} */ onto) => {
     const placed = placeRow(entries, moved, onto, nameOf);
@@ -1819,10 +1819,10 @@ function searchResults(c, state) {
   /** @type {Result[]} */
   const out = [];
   for (const s of [...mainActive, ...treeActive].sort(byNewest)) {
-    if (named(railName(s, { id: s.workspace })) || hits[s.id]) out.push({ kind: 'live', s, hit: hits[s.id] ?? null });
+    if (named(rowName(s)) || hits[s.id]) out.push({ kind: 'live', s, hit: hits[s.id] ?? null });
   }
   for (const s of [...archived].sort(byNewest)) {
-    if (named(railName(s, { id: s.workspace })) || hits[s.id]) out.push({ kind: 'arc', s, hit: hits[s.id] ?? null });
+    if (named(rowName(s)) || hits[s.id]) out.push({ kind: 'arc', s, hit: hits[s.id] ?? null });
   }
   for (const x of external) {
     if (named(x.title || '') || hits[x.id]) out.push({ kind: 'ext', x, hit: hits[x.id] ?? null });
@@ -1868,7 +1868,7 @@ function browseResults(c, state) {
 const PAL_TABS = /** @type {const} */ (['all', 'live', 'past']);
 
 /** The name a result's row and the foot show. */
-const resultName = (/** @type {Result} */ r) => (r.kind === 'ext' ? (r.x.title || 'untitled') : railName(r.s, { id: r.s.workspace }));
+const resultName = (/** @type {Result} */ r) => (r.kind === 'ext' ? (r.x.title || 'untitled') : rowName(r.s));
 
 /** A result's identity in `pal.order`, whatever its row draws. */
 const resultKey = (/** @type {Result} */ r) => (r.kind === 'ext' ? `ext:${r.x.id}` : `${r.kind}:${r.s.id}`);
@@ -2153,7 +2153,7 @@ export function renderPalette() {
   if (pal.sel > rows.length - 1) pal.sel = Math.max(0, rows.length - 1);
   const sig = paintSig([q, pal.tab, pal.sel, busy, counts, rows.map((r) => (r.kind === 'ext'
     ? [r.x.id, r.x.title, r.hit]
-    : [r.s.id, railName(r.s, { id: r.s.workspace }), r.kind === 'live' ? [stateLabel(r.s), sessionDot(r.s)] : r.s.created_ms, r.hit]))]);
+    : [r.s.id, rowName(r.s), r.kind === 'live' ? [stateLabel(r.s), sessionDot(r.s)] : r.s.created_ms, r.hit]))]);
   if (sig === pal.sig) return;
   pal.sig = sig;
 
@@ -2486,7 +2486,7 @@ function archivedRow(/** @type {import('../snapshot').SessionView} */ s) {
 
   const row = el('div', 'sess-row');
   row.appendChild(el('span', 'dot archived'));
-  const arcName = railName(s, { id: s.workspace });
+  const arcName = rowName(s);
   row.appendChild(el('span', 'sess-name', arcName, arcName));
   const forked = forkBadge(s);
   if (forked) row.appendChild(forked);
@@ -2643,34 +2643,6 @@ async function openExternal(/** @type {import('./core.js').Target} */ c, /** @ty
 /** Two lines: dot + name, then state and duration. No dirty-file count — that
  *  lives in the right column, one click away (§9). */
 
-/** What the row calls itself.
- *
- *  In order of how much it tells you: the PR a pass is working on, the
- *  name Claude Code gave the conversation, then the workspace it sits in. The
- *  workspace is last because it is the coarsest — a worktree holds one session at a
- *  time, so its name says where, not which conversation.
- *
- *  The placeholder workspace id is the daemon's own bookkeeping, so a worktree
- *  still being cut says what is happening instead. */
-function railName(/** @type {import('../snapshot').SessionView} */ s, /** @type {{ id: string | null } | undefined} */ w) {
-  if (pending(s)) return 'creating worktree';
-  // A pass's workspace is `pr-10006`, which repeats the number it is about to
-  // print and says nothing else. The PR's own title is already in the snapshot,
-  // put there for the pane at the bottom of this rail.
-  // A name you typed wins over the PR's title, and keeps the number in front: the
-  // row below says only which pass it is, so the number is what says which PR.
-  // It used to be ignored here, so a rename saved and the row never changed.
-  // A review's PR is somebody else's, so it is not in `prs` and has no title to
-  // borrow: the word says what the row is doing with the number.
-  if (s.pass) {
-    const pr = (snapshotFor(s.id).prs || []).find((p) => p.number === s.pass?.pr);
-    const called = s.name || pr?.title;
-    const label = s.pass.command === 'review' ? `Review #${s.pass.pr}` : `#${s.pass.pr}`;
-    return called ? `${label} ${called}` : label;
-  }
-  return s.title || w?.id || '';
-}
-
 /** Marks a conversation that was cut from another one.
  *
  *  A fork keeps its parent's title, so two rows read identically and the only
@@ -2798,7 +2770,7 @@ function sessionRow(/** @type {import('../snapshot').SessionView} */ s, /** @typ
      ring used to be drawn only while the session was parked, so it disappeared the
      moment the agent started working. */
   row.appendChild(el('span', sessionDot(s)));
-  const liveName = railName(s, w);
+  const liveName = rowName(s);
   row.appendChild(el('span', 'sess-name' + (pending(s) ? ' pending' : ''), liveName));
   const forked = forkBadge(s);
   if (forked) row.appendChild(forked).dataset.fact = s.id;
@@ -3354,7 +3326,7 @@ function renameSession(/** @type {import('../snapshot').SessionView} */ s) {
  *  wording says what survives, so "delete" does not have to be read as deleting
  *  the conversation itself. */
 async function deleteSession(/** @type {import('../snapshot').SessionView} */ s) {
-  const name = railName(s, { id: s.workspace });
+  const name = rowName(s);
   const ending = s.alive ? 'It is still running, so this ends it first. ' : '';
   if (!await confirmBox(`Delete "${name}"${inCheckout(s)}?\n\n${ending}The row and orchd's copy of the `
     + `transcript go for good. ${AGENT_LABEL[s.agent]}'s own transcript is left where it is.`,
@@ -3708,7 +3680,7 @@ function fillRowCard(state, s, mine) {
   const { above } = stackChain(state, mine.id);
   const nameOf = (/** @type {string} */ ws) => {
     const who = liveIn(state, ws)[0];
-    return who ? railName(who, { id: ws }) : (state.workspaces.find((w) => w.id === ws)?.branch ?? ws);
+    return who ? rowName(who) : (state.workspaces.find((w) => w.id === ws)?.branch ?? ws);
   };
   const lower = stack ? nameOf(stack.on) : '';
   const partners = [...new Set(mine.overlaps.map((o) => o.with))];
@@ -3716,12 +3688,12 @@ function fillRowCard(state, s, mine) {
   const files = new Set([...mine.overlaps.map((o) => o.path), ...mine.upstream_conflicts]).size;
   const since = sinceLine(s);
   const asks = asksOf(s);
-  const sig = paintSig(['row', railName(s, mine), stateLabel(s, true), stateClass(s), since, asks, inMain, running,
+  const sig = paintSig(['row', rowName(s), stateLabel(s, true), stateClass(s), since, asks, inMain, running,
     !!s.forked_from, rule?.id, rule?.name, stack, lower, above.length, sides, files, isRecorded(s.id)]);
   if (sig === ovSig) return true;
   ovSig = sig;
   // The PR is said in full on its own line, so the title does not say it twice.
-  const card = cardFrame(railName(s, mine), handed ? '' : stateLabel(s, true), since);
+  const card = cardFrame(rowName(s), handed ? '' : stateLabel(s, true), since);
   /* To read, not to press: Claude's own question is answered by a key in its pane,
      and a button here would type one without seeing which menu is up. */
   for (const { question, options } of asks) {
@@ -3783,7 +3755,7 @@ function fillStackCard(
   if (!stack && !above.length) return false;
   const prOf = (/** @type {string} */ ws) => state.prs.find((p) => p.workspace === ws)?.number ?? null;
   const rows = [...[...above].reverse(), mine, ...below];
-  const sig = paintSig(['stack', rows.map((w) => [w.id, w.stacked_on, prOf(w.id), liveIn(state, w.id).map((x) => [x.id, railName(x, { id: w.id })])]), state.upstream_ref]);
+  const sig = paintSig(['stack', rows.map((w) => [w.id, w.stacked_on, prOf(w.id), liveIn(state, w.id).map((x) => [x.id, rowName(x)])]), state.upstream_ref]);
   if (sig === ovSig) return true;
   ovSig = sig;
   const base = state.upstream_ref.replace(/^[^/]+\//, '');
@@ -3809,7 +3781,7 @@ function fillStackCard(
        any more (a lower branch in review); the number always goes to the PR. */
     const name = r.appendChild(el('button', 'ovc-rname'));
     name.type = 'button';
-    name.append(el('span', 'ovc-node' + (me ? ' fill' : '')), el('span', 'ovc-name', who ? railName(who, { id: w.id }) : w.id),
+    name.append(el('span', 'ovc-node' + (me ? ' fill' : '')), el('span', 'ovc-name', who ? rowName(who) : w.id),
       el('span', 'ovc-state' + (moved ? ' behind' : ''), stackLink(w.stacked_on)));
     name.onclick = () => {
       closeOverlapCard();
@@ -3875,7 +3847,7 @@ function fillConflictCard(
   const partners = [...new Set(list.map((o) => o.with))];
   const theirs = partners.flatMap((ws) => (state.workspaces.find((w) => w.id === ws)?.overlaps ?? []).filter((o) => o.with === mine.id));
   const sig = paintSig(['conflict', list, upstream, theirs, s.inbox, state.upstream_ref, state.prs.map((p) => [p.workspace, p.number]),
-    partners.map((ws) => liveIn(state, ws).map((x) => [x.id, railName(x, { id: ws }), sessionDot(x), x.inbox]))]);
+    partners.map((ws) => liveIn(state, ws).map((x) => [x.id, rowName(x), sessionDot(x), x.inbox]))]);
   if (sig === ovSig) return true;
   ovSig = sig;
 
@@ -3905,7 +3877,7 @@ function fillConflictCard(
       const r = rows.appendChild(el('div', 'ovc-cfl'));
       const b = r.appendChild(el('button', 'ovc-who'));
       b.type = 'button';
-      b.append(el('span', sessionDot(x)), el('span', 'ovc-name', railName(x, { id: ws })), el('span', 'ovc-state', plural(k, 'file')));
+      b.append(el('span', sessionDot(x)), el('span', 'ovc-name', rowName(x)), el('span', 'ovc-state', plural(k, 'file')));
       b.onclick = () => { closeOverlapCard(); setSelected(x.id); };
       if (pr) {
         const p = r.appendChild(el('button', 'ovc-prn', `#${pr}`));
@@ -3937,7 +3909,7 @@ function fillConflictCard(
   }
   if (queued) {
     actions.push(['Send waiting',
-      `${plural(queued, 'message')} for ${waiting.map((x) => x === s ? 'this session' : railName(x, { id: x.workspace })).join(', ')} `
+      `${plural(queued, 'message')} for ${waiting.map((x) => x === s ? 'this session' : rowName(x)).join(', ')} `
         + 'still wait: orchd types a message in when a turn ends, and a turn stopped with Escape never says it ended. This types them in now.',
       async () => {
         try {
@@ -4073,4 +4045,4 @@ document.addEventListener('scroll', (ev) => {
 window.addEventListener('blur', () => { if (ovFor !== null || ovOpenT) closeOverlapCard(); });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && ovFor !== null) closeOverlapCard(); }, true);
 
-export { renderRail as render, railName as rowName, closeSession, wake as resume };
+export { renderRail as render, rowName, closeSession, wake as resume };

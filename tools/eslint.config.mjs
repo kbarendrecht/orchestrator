@@ -15,9 +15,9 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   // `web/vendor/` is other people's code, shipped as it was downloaded.
-  { ignores: ['web/vendor/**'] },
+  { ignores: ['web/vendor/**', 'phone/vendor/**'] },
   {
-    files: ['web/**/*.js'],
+    files: ['web/**/*.js', 'phone/**/*.js'],
     extends: [tseslint.configs.recommendedTypeChecked],
     languageOptions: {
       parserOptions: {
